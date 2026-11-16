@@ -1,0 +1,200 @@
+{
+  "columns": 6,
+  "cell": {
+    "width": 200,
+    "height": 180
+  },
+  "entries": [
+    {
+      "type": "nigiri",
+      "file": "nigiri"
+    },
+    {
+      "type": "nigiri",
+      "variant": 1,
+      "file": "nigiri-1"
+    },
+    {
+      "type": "nigiri",
+      "variant": 2,
+      "file": "nigiri-2"
+    },
+    {
+      "type": "nigiri",
+      "variant": 3,
+      "file": "nigiri-3"
+    },
+    {
+      "type": "maki-roll",
+      "file": "maki-roll"
+    },
+    {
+      "type": "maki-roll",
+      "variant": 1,
+      "file": "maki-roll-1"
+    },
+    {
+      "type": "maki-roll",
+      "variant": 2,
+      "file": "maki-roll-2"
+    },
+    {
+      "type": "maki-roll",
+      "variant": 3,
+      "file": "maki-roll-3"
+    },
+    {
+      "type": "temaki",
+      "file": "temaki"
+    },
+    {
+      "type": "uramaki",
+      "file": "uramaki"
+    },
+    {
+      "type": "uramaki",
+      "variant": 3,
+      "file": "uramaki-3"
+    },
+    {
+      "type": "uramaki",
+      "variant": 4,
+      "file": "uramaki-4"
+    },
+    {
+      "type": "uramaki",
+      "variant": 5,
+      "file": "uramaki-5"
+    },
+    {
+      "type": "tempura",
+      "file": "tempura"
+    },
+    {
+      "type": "sashimi",
+      "file": "sashimi"
+    },
+    {
+      "type": "dumpling",
+      "file": "dumpling"
+    },
+    {
+      "type": "eel",
+      "file": "eel"
+    },
+    {
+      "type": "tofu",
+      "file": "tofu"
+    },
+    {
+      "type": "onigiri",
+      "file": "onigiri"
+    },
+    {
+      "type": "onigiri",
+      "variant": 0,
+      "file": "onigiri-0"
+    },
+    {
+      "type": "onigiri",
+      "variant": 1,
+      "file": "onigiri-1"
+    },
+    {
+      "type": "onigiri",
+      "variant": 2,
+      "file": "onigiri-2"
+    },
+    {
+      "type": "onigiri",
+      "variant": 3,
+      "file": "onigiri-3"
+    },
+    {
+      "type": "edamame",
+      "file": "edamame"
+    },
+    {
+      "type": "miso-soup",
+      "file": "miso-soup"
+    },
+    {
+      "type": "chopsticks",
+      "file": "chopsticks"
+    },
+    {
+      "type": "soy-sauce",
+      "file": "soy-sauce"
+    },
+    {
+      "type": "tea",
+      "file": "tea"
+    },
+    {
+      "type": "menu",
+      "file": "menu"
+    },
+    {
+      "type": "spoon",
+      "file": "spoon"
+    },
+    {
+      "type": "special-order",
+      "file": "special-order"
+    },
+    {
+      "type": "takeout-box",
+      "file": "takeout-box"
+    },
+    {
+      "type": "wasabi",
+      "file": "wasabi"
+    },
+    {
+      "type": "pudding",
+      "file": "pudding"
+    },
+    {
+      "type": "green-tea-ice-cream",
+      "file": "green-tea-ice-cream"
+    },
+    {
+      "type": "fruit",
+      "file": "fruit"
+    },
+    {
+      "type": "fruit",
+      "variant": 0,
+      "file": "fruit-0"
+    },
+    {
+      "type": "fruit",
+      "variant": 1,
+      "file": "fruit-1"
+    },
+    {
+      "type": "fruit",
+      "variant": 2,
+      "file": "fruit-2"
+    },
+    {
+      "type": "fruit",
+      "variant": 3,
+      "file": "fruit-3"
+    },
+    {
+      "type": "fruit",
+      "variant": 4,
+      "file": "fruit-4"
+    },
+    {
+      "type": "fruit",
+      "variant": 5,
+      "file": "fruit-5"
+    },
+    {
+      "type": "flipped",
+      "file": "flipped"
+    }
+  ]
+}
