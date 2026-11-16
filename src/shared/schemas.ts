@@ -1,0 +1,76 @@
+import { z } from 'zod';
+import { CANDIDATE_MAX, NAME_MAX, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH, SDP_MAX, TOKEN_MAX, TOKEN_MIN } from './limits';
+
+/** Runtime validation for every client request. Request types are inferred from these schemas. */
+
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+const cleanName = (raw: string): string => raw.normalize('NFC').replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
+
+export const nameSchema = z
+  .string()
+  .max(NAME_MAX * 4)
+  .transform(cleanName)
+  .refine((name) => name.length >= 1 && [...name].length <= NAME_MAX, `Name must be 1-${NAME_MAX} characters.`);
+
+const codeAlphabet = new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`);
+
+/** Accepts "abc-de", " ABCDE "; yields the canonical uppercase code. */
+export const codeSchema = z
+  .string()
+  .max(32)
+  .transform((raw) => raw.toUpperCase().replace(/[\s-]/g, ''))
+  .refine((code) => codeAlphabet.test(code), 'Invalid table code.');
+
+export const tokenSchema = z
+  .string()
+  .min(TOKEN_MIN)
+  .max(TOKEN_MAX)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
+const dishKey = z.string().min(1).max(40);
+
+export const menuSchema = z.strictObject({
+  roll: dishKey,
+  appetizers: z.array(dishKey).max(8),
+  specials: z.array(dishKey).max(8),
+  dessert: dishKey,
+});
+
+export const roomCreateSchema = z.strictObject({ name: nameSchema, token: tokenSchema.optional() });
+export const roomJoinSchema = z.strictObject({ code: codeSchema, name: nameSchema, token: tokenSchema.optional() });
+export const roomMenuSchema = z.strictObject({ menu: menuSchema });
+export const emptySchema = z.strictObject({});
+export const gameActionSchema = z.strictObject({ action: z.unknown(), revision: z.number().int().nonnegative() });
+
+const description = z.strictObject({
+  type: z.enum(['offer', 'answer', 'pranswer', 'rollback']),
+  sdp: z.string().max(SDP_MAX).optional(),
+});
+
+const candidate = z.strictObject({
+  candidate: z.string().max(CANDIDATE_MAX),
+  sdpMid: z.string().max(64).nullish(),
+  sdpMLineIndex: z.number().int().min(0).max(255).nullish(),
+  usernameFragment: z.string().max(256).nullish(),
+});
+
+/**
+ * WebRTC signaling payloads relayed between seats. `hello` announces "I am in voice" (value = per-session nonce),
+ * `bye` announces leaving voice; the rest are perfect-negotiation messages.
+ */
+export const voiceSignalSchema = z.union([
+  z.strictObject({ description }),
+  z.strictObject({ candidate: candidate.nullable() }),
+  z.strictObject({ hello: z.string().min(8).max(64) }),
+  z.strictObject({ bye: z.literal(true) }),
+]);
+
+export const voiceRequestSchema = z.strictObject({ to: z.string().min(1).max(40), signal: voiceSignalSchema });
+
+export type RoomCreateRequest = z.input<typeof roomCreateSchema>;
+export type RoomJoinRequest = z.input<typeof roomJoinSchema>;
+export type RoomMenuRequest = z.input<typeof roomMenuSchema>;
+export type GameActionRequest = { action: unknown; revision: number };
+export type VoiceSignal = z.infer<typeof voiceSignalSchema>;
+export type VoiceRequest = z.input<typeof voiceRequestSchema>;

@@ -1,0 +1,18 @@
+{
+  "scope": "Three independent RoomConnection identities in private Chromium, real Socket.IO and WebRTC; generated test tones; includes mid-game leave, seat reclaim and voice rejoin",
+  "seats": 3,
+  "directedLinks": 6,
+  "inboundAudioPackets": [
+    9,
+    8,
+    8,
+    5,
+    8,
+    5
+  ],
+  "mute": "passed",
+  "leave": "passed",
+  "limitations": "Local host networking; physical microphone, audible speaker output and cross-NAT TURN routing not established by this check",
+  "reproduce": "pnpm dev, then in a task-owned browser on localhost:5173: await (await import('/scripts/verify-voice-browser.js')).default()",
+  "rejoin": "passed"
+}

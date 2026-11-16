@@ -1,0 +1,74 @@
+▶ RoomConnection client
+  ✖ creates, joins, plays and keeps the token only in storage (86.67705ms)
+  ✖ preserves the recoverable seat when the server refuses a leave request (22.584204ms)
+✖ RoomConnection client (111.078986ms)
+▶ voice mesh over the room socket
+  ✖ stops a late microphone after disable, leaving the room, or disposal (4.786685ms)
+✖ voice mesh over the room socket (6.426814ms)
+ℹ tests 3
+ℹ suites 2
+ℹ pass 0
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 763.816258
+
+✖ failing tests:
+
+test at src/server/rooms.test.ts:475:3
+✖ creates, joins, plays and keeps the token only in storage (86.67705ms)
+  AssertionError [ERR_ASSERTION]: a visible seat already has its recovery credential
+  + actual - expected
+
+    [
+  +   false,
+      true
+    ]
+
+      at TestContext.<anonymous> (/home/hieul/sushi-go-party/src/server/rooms.test.ts:484:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1869:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ false, true ],
+    expected: [ true ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/server/rooms.test.ts:541:3
+✖ preserves the recoverable seat when the server refuses a leave request (22.584204ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (/home/hieul/sushi-go-party/src/server/rooms.test.ts:547:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at src/server/voice.test.ts:215:3
+✖ stops a late microphone after disable, leaving the room, or disposal (4.786685ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  'on' !== 'off'
+
+      at TestContext.<anonymous> (/home/hieul/sushi-go-party/src/server/voice.test.ts:225:14)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Promise.all (index 3)
+      at async Suite.run (node:internal/test_runner/test:1869:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'on',
+    expected: 'off',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

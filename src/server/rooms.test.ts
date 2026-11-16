@@ -1,0 +1,600 @@
+import assert from 'node:assert/strict';
+import { after, describe, it } from 'node:test';
+import { io, type Socket } from 'socket.io-client';
+import { RequestError, RoomConnection, type KeyValueStorage } from '../client/connection';
+import { DEFAULT_MENU } from '../game/catalog';
+import type { Card } from '../game/types';
+import type { Ack, Joined, RoomView, VoiceSignal } from '../shared/protocol';
+import { createSushiServer, type ServerOptions, type SushiServer } from './app';
+import { iceConfigFromEnv, iceServersFor } from './ice';
+
+const servers: SushiServer[] = [];
+const sockets: Socket[] = [];
+const connections: RoomConnection[] = [];
+
+after(async () => {
+  connections.forEach((c) => c.dispose());
+  sockets.forEach((s) => s.disconnect());
+  await Promise.all(servers.map((s) => s.close()));
+});
+
+async function startServer(options: ServerOptions = {}): Promise<{ server: SushiServer; url: string }> {
+  const server = createSushiServer({ ice: iceConfigFromEnv({}), ...options });
+  servers.push(server);
+  const { url } = await server.listen(0, '127.0.0.1');
+  return { server, url };
+}
+
+/** A raw protocol client that records every event it receives. */
+class Client {
+  readonly views: RoomView[] = [];
+  readonly signals: { from: string; signal: VoiceSignal }[] = [];
+  replaced = false;
+  closedReason: string | null = null;
+  token = '';
+  selfId = '';
+  code = '';
+
+  constructor(readonly socket: Socket) {
+    socket.on('room:view', (view: RoomView) => this.views.push(view));
+    socket.on('voice:signal', (msg: { from: string; signal: VoiceSignal }) => this.signals.push(msg));
+    socket.on('room:replaced', () => (this.replaced = true));
+    socket.on('room:closed', (reason: string) => (this.closedReason = reason));
+  }
+
+  get view(): RoomView {
+    const last = this.views.at(-1);
+    assert.ok(last, 'no room:view received yet');
+    return last;
+  }
+
+  ask<T extends object = object>(event: string, payload: unknown): Promise<Ack<T>> {
+    return this.socket.timeout(3000).emitWithAck(event, payload) as Promise<Ack<T>>;
+  }
+
+  async create(name: string): Promise<Joined> {
+    const res = await this.ask<Joined>('room:create', { name });
+    if (!res.ok) throw new Error(JSON.stringify(res));
+    this.remember(res);
+    return res;
+  }
+
+  async join(code: string, name: string, token?: string): Promise<Ack<Joined>> {
+    const res = await this.ask<Joined>('room:join', { code, name, token });
+    if (res.ok) this.remember(res);
+    return res;
+  }
+
+  private remember(res: Joined): void {
+    this.token = res.token;
+    this.selfId = res.selfId;
+    this.code = res.code;
+  }
+
+  pickFirst(): Promise<Ack> {
+    const card = this.view.game?.hand[0];
+    assert.ok(card, 'no card to pick');
+    return this.ask('game:action', { action: { type: 'pick', cardIds: [card.id] }, revision: this.view.revision });
+  }
+}
+
+async function connect(url: string, headers: Record<string, string> = {}): Promise<Client> {
+  const socket = io(url, { transports: ['websocket'], forceNew: true, reconnection: false, extraHeaders: headers });
+  sockets.push(socket);
+  await new Promise<void>((resolve, reject) => {
+    socket.once('connect', resolve);
+    socket.once('connect_error', reject);
+  });
+  return new Client(socket);
+}
+
+async function until(condition: () => boolean, label: string, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+async function table(url: string, names: string[]): Promise<Client[]> {
+  const host = await connect(url);
+  const created = await host.create(names[0]!);
+  const guests: Client[] = [];
+  for (const name of names.slice(1)) {
+    const guest = await connect(url);
+    const res = await guest.join(created.code, name);
+    assert.equal(res.ok, true, JSON.stringify(res));
+    guests.push(guest);
+  }
+  const all = [host, ...guests];
+  await until(() => all.every((c) => c.views.at(-1)?.players.length === names.length), 'full roster');
+  return all;
+}
+
+describe('rooms over real sockets', () => {
+  it('creates a table: code, host seat, token kept out of every view', async () => {
+    const { url } = await startServer();
+    const host = await connect(url);
+    const joined = await host.create('  Hana   Sato ');
+    assert.match(joined.code, /^[A-HJKMNP-Z2-9]{5}$/);
+    assert.equal(joined.view.selfId, joined.selfId);
+    assert.equal(joined.view.hostId, joined.selfId);
+    assert.deepEqual(joined.view.players, [{ id: joined.selfId, name: 'Hana Sato', connected: true }]);
+    assert.equal(joined.view.game, null);
+    assert.deepEqual(joined.view.menu, DEFAULT_MENU);
+    assert.ok(joined.token.length >= 32);
+    await until(() => host.views.length > 0, 'initial view');
+    assert.ok(!JSON.stringify(host.views).includes(joined.token), 'token leaked into a public view');
+    assert.deepEqual(joined.iceServers, [{ urls: ['stun:stun.l.google.com:19302'] }]);
+  });
+
+  it('rejects malformed requests without crashing the room', async () => {
+    const { url } = await startServer();
+    const a = await connect(url);
+    assert.deepEqual(await a.ask('room:create', { name: '' }), { ok: false, error: 'Name must be 1-20 characters.', code: 'invalid' });
+    assert.equal((await a.ask('room:create', { name: 'x'.repeat(21) })).ok, false);
+    assert.equal((await a.ask('room:create', { name: 'ok', extra: 1 })).ok, false);
+    assert.equal((await a.ask('room:create', 'nope')).ok, false);
+    assert.equal((await a.ask('room:join', { code: 'zz', name: 'Al' })).ok, false);
+    assert.deepEqual(await a.ask('game:start', {}), { ok: false, error: 'You are not seated at a table.', code: 'not-found' });
+    assert.equal((await a.create('Ok')).view.players.length, 1);
+    a.socket.emit('room:create');
+    a.socket.emit('game:action', null);
+    assert.equal((await a.ask('game:next', {})).ok, false);
+  });
+
+  it('enforces access: unknown code, full table, taken name, started game', async () => {
+    const { url } = await startServer();
+    const [host] = await table(url, ['Host']);
+    const stranger = await connect(url);
+    assert.deepEqual(await stranger.join('ABCDE', 'Zed'), { ok: false, error: 'No table with that code.', code: 'not-found' });
+    const taken = await stranger.join(host!.code, 'host');
+    assert.deepEqual(taken, { ok: false, error: 'That name is already taken at this table.', code: 'conflict' });
+    for (let i = 2; i <= 8; i += 1) assert.equal((await (await connect(url)).join(host!.code, `Guest${i}`)).ok, true);
+    const ninth = await stranger.join(host!.code, 'Ninth');
+    assert.deepEqual(ninth, { ok: false, error: 'This table is full (8 players).', code: 'full' });
+    assert.equal((await host!.ask('game:start', {})).ok, true);
+    const late = await stranger.join(host!.code, 'Late');
+    assert.equal(late.ok, false);
+    assert.equal(late.ok === false && late.code, 'forbidden');
+  });
+
+  it('seats one table per socket and repeated join with the same token is idempotent', async () => {
+    const { url } = await startServer();
+    const [host, guest] = await table(url, ['Host', 'Guest']);
+    assert.deepEqual(await host!.ask('room:create', { name: 'Again' }), { ok: false, error: 'Leave your current table first.', code: 'conflict' });
+    const other = await connect(url);
+    const second = await other.create('Other');
+    assert.deepEqual(await guest!.join(second.code, 'Guest'), { ok: false, error: 'Leave your current table first.', code: 'conflict' });
+    const again = await guest!.join(host!.code, 'Guest', guest!.token);
+    assert.equal(again.ok && again.selfId, guest!.selfId);
+    assert.equal(again.ok && again.token, guest!.token);
+    assert.equal(host!.view.players.length, 2);
+  });
+
+  it('only the host can change the menu or start, and menus are validated', async () => {
+    const { url } = await startServer();
+    const [host, guest] = await table(url, ['Host', 'Guest']);
+    const menu = { roll: 'uramaki', appetizers: ['onigiri', 'tofu', 'miso-soup'], specials: ['special-order', 'menu'], dessert: 'fruit' };
+    assert.deepEqual(await guest!.ask('room:menu', { menu }), { ok: false, error: 'Only the host can change the menu.', code: 'forbidden' });
+    assert.deepEqual(await guest!.ask('game:start', {}), { ok: false, error: 'Only the host can start the game.', code: 'forbidden' });
+    const bad = await host!.ask('room:menu', { menu: { ...menu, appetizers: ['tofu'] } });
+    assert.deepEqual(bad, { ok: false, error: 'Pick exactly 3 different appetizers.', code: 'invalid' });
+    assert.equal((await host!.ask('room:menu', { menu })).ok, true);
+    await until(() => guest!.views.at(-1)?.menu.roll === 'uramaki', 'menu broadcast');
+    assert.deepEqual(guest!.view.menu, menu);
+    const lonely = await connect(url);
+    const solo = await lonely.create('Solo');
+    void solo;
+    assert.deepEqual(await lonely.ask('game:start', {}), { ok: false, error: 'Need at least 2 players to start.', code: 'conflict' });
+  });
+
+  it('starts a normal game and shows each seat only its own hand', async () => {
+    const { url } = await startServer();
+    const clients = await table(url, ['Ann', 'Ben', 'Cy']);
+    const [ann, ben, cy] = clients as [Client, Client, Client];
+    assert.equal((await ann.ask('game:start', {})).ok, true);
+    await until(() => clients.every((c) => c.view.game !== null), 'game views');
+    for (const c of clients) {
+      const game = c.view.game!;
+      assert.equal(game.phase, 'draft');
+      assert.equal(game.round, 1);
+      assert.equal(game.hand.length, 10);
+      assert.deepEqual(game.players.map((p) => p.handCount), [10, 10, 10]);
+    }
+    const ids = (c: Client) => c.view.game!.hand.map((card: Card) => card.id);
+    const benCards = ids(ben);
+    const annJson = JSON.stringify(ann.view);
+    for (const id of benCards) assert.ok(!annJson.includes(`"${id}"`), `ann can see ben's card ${id}`);
+    assert.ok(!('deck' in ann.view.game!), 'deck exposed');
+    assert.equal(ann.view.game!.players.find((p) => p.id === cy.selfId)!.name, 'Cy');
+
+    const stale = ben.view.revision;
+    assert.equal((await ann.pickFirst()).ok, true);
+    await until(() => ben.view.game!.players.find((p) => p.id === ann.selfId)!.ready, 'ann ready seen by ben');
+    assert.deepEqual(ben.view.game!.myPick, null);
+    assert.equal(ann.view.game!.myPick, ann.view.game!.hand[0]!.id);
+    assert.ok(ben.view.revision > stale);
+    const simultaneous = await Promise.all([
+      ben.ask('game:action', { action: { type: 'pick', cardIds: [ben.view.game!.hand[0]!.id] }, revision: stale }),
+      cy.ask('game:action', { action: { type: 'pick', cardIds: [cy.view.game!.hand[0]!.id] }, revision: stale }),
+    ]);
+    assert.deepEqual(simultaneous.map((r) => r.ok), [true, true], 'concurrent picks by different seats must not collide');
+    assert.equal(((await ann.ask('game:action', { action: { type: 'unpick' }, revision: stale })) as { code?: string }).code, 'stale', 'ann already acted since that revision');
+    await until(() => clients.every((c) => c.view.game!.turn === 2), 'turn 2');
+    for (const c of clients) assert.equal(c.view.game!.hand.length, 9);
+  });
+
+  it('rejects stale and repeated requests', async () => {
+    const { url } = await startServer();
+    const [host, guest] = await table(url, ['Host', 'Guest']);
+    assert.equal((await host!.ask('game:start', {})).ok, true);
+    assert.deepEqual(await host!.ask('game:start', {}), { ok: false, error: 'The game has already started.', code: 'conflict' });
+    assert.deepEqual(await host!.ask('room:menu', { menu: DEFAULT_MENU }), { ok: false, error: 'The menu is locked once the game has started.', code: 'conflict' });
+    await until(() => guest!.view.game !== null, 'game');
+    const card = guest!.view.game!.hand[0]!;
+    const revision = guest!.view.revision;
+    assert.equal((await guest!.ask('game:action', { action: { type: 'pick', cardIds: [card.id] }, revision })).ok, true);
+    const before = guest!.views.length;
+    const repeat = await guest!.ask('game:action', { action: { type: 'unpick' }, revision });
+    assert.deepEqual(repeat, { ok: false, error: 'The table changed. Try again.', code: 'stale' });
+    await until(() => guest!.views.length > before, 'resync view after stale');
+    assert.equal(guest!.view.game!.myPick, card.id, 'stale unpick must not have been applied');
+    const future = await guest!.ask('game:action', { action: { type: 'unpick' }, revision: revision + 99 });
+    assert.equal(future.ok === false && future.code, 'stale');
+    const illegal = await guest!.ask('game:action', { action: { type: 'pick', cardIds: ['nope'] }, revision: guest!.view.revision });
+    assert.equal(illegal.ok === false && illegal.code, 'invalid');
+    assert.deepEqual(await host!.ask('game:next', {}), { ok: false, error: 'The round is not over.', code: 'conflict' });
+  });
+
+  it('keeps tables isolated from each other', async () => {
+    const { url } = await startServer();
+    const [a1, a2] = await table(url, ['A1', 'A2']);
+    const [b1, b2] = await table(url, ['B1', 'B2']);
+    assert.notEqual(a1!.code, b1!.code);
+    const bViews = b1!.views.length;
+    assert.equal((await a1!.ask('game:start', {})).ok, true);
+    await until(() => a2!.view.game !== null, 'a started');
+    assert.equal(b1!.views.length, bViews, 'table B received table A traffic');
+    assert.equal(b1!.view.game, null);
+    assert.deepEqual(await b2!.ask('game:next', {}), { ok: false, error: 'Only the host can continue.', code: 'forbidden' });
+    const cross = await a1!.ask('voice:signal', { to: b1!.selfId, signal: { hello: 'abcdefgh' } });
+    assert.deepEqual(cross, { ok: false, error: 'That player is not connected.', code: 'not-found' });
+    assert.equal(b1!.signals.length, 0);
+    assert.ok(!JSON.stringify(a1!.views).includes(b1!.selfId));
+  });
+
+  it('reclaims the same seat after a disconnect and replaces duplicate sockets', async () => {
+    const { url } = await startServer();
+    const [host, guest] = await table(url, ['Host', 'Guest']);
+    assert.equal((await host!.ask('game:start', {})).ok, true);
+    await until(() => guest!.view.game !== null, 'game');
+    const hand = guest!.view.game!.hand.map((c) => c.id);
+
+    guest!.socket.disconnect();
+    await until(() => host!.view.players.find((p) => p.id === guest!.selfId)?.connected === false, 'guest offline');
+    assert.equal(host!.view.hostId, host!.selfId);
+
+    const stranger = await connect(url);
+    assert.equal((await stranger.join(host!.code, 'Guest')).ok, false, 'a seat cannot be claimed without its token');
+    assert.equal((await stranger.join(host!.code, 'Guest', 'x'.repeat(43))).ok, false, 'wrong token');
+
+    const back = await connect(url);
+    const res = await back.join(host!.code, 'whatever', guest!.token);
+    assert.equal(res.ok && res.selfId, guest!.selfId);
+    assert.deepEqual(res.ok && res.view.game!.hand.map((c) => c.id), hand);
+    await until(() => host!.view.players.find((p) => p.id === guest!.selfId)?.connected === true, 'guest back');
+
+    const duplicate = await connect(url);
+    const taken = await duplicate.join(host!.code, 'Guest', guest!.token);
+    assert.equal(taken.ok, true);
+    await until(() => back.replaced && !back.socket.connected, 'old socket replaced');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(host!.view.players.find((p) => p.id === guest!.selfId)?.connected, true, 'closing the stale socket must not mark the seat offline');
+    assert.equal(back.socket.connected, false, 'replaced socket is cut off');
+    assert.equal((await duplicate.pickFirst()).ok, true);
+  });
+
+  it('migrates the host in the lobby and drops offline lobby seats after the grace period', async () => {
+    const { url, server } = await startServer({ registry: { lobbyGraceMs: 150 }, sweepMs: 20 });
+    const [host, guest, third] = await table(url, ['Host', 'Guest', 'Third']);
+    host!.socket.disconnect();
+    await until(() => guest!.view.hostId === guest!.selfId, 'host migrated');
+    assert.equal((await guest!.ask('game:start', {})).ok === false, true, 'host offline seat blocks start until it is dropped');
+    await until(() => guest!.view.players.length === 2, 'offline seat dropped');
+    assert.deepEqual(guest!.view.players.map((p) => p.name), ['Guest', 'Third']);
+    assert.equal((await guest!.ask('game:start', {})).ok, true);
+    void third;
+    const stale = await connect(url);
+    const res = await stale.join(host!.code, 'Host', host!.token);
+    assert.equal(res.ok, false);
+    assert.equal(server.registry.size, 1);
+  });
+
+  it('leaves: lobby seats are removed, in-game seats are kept', async () => {
+    const { url, server } = await startServer();
+    const [host, guest, third] = await table(url, ['Host', 'Guest', 'Third']);
+    assert.deepEqual(await guest!.ask('room:leave', {}), { ok: true, seatKept: false });
+    await until(() => host!.view.players.length === 2, 'guest removed');
+    assert.deepEqual(await guest!.ask('room:leave', {}), { ok: true, seatKept: false });
+    assert.equal((await guest!.join(host!.code, 'Guest', guest!.token)).ok, true, 'token of a removed seat starts a fresh seat');
+    await until(() => host!.view.players.length === 3, 'rejoined');
+    assert.equal((await host!.ask('game:start', {})).ok, true);
+    const left = await third!.ask('room:leave', {});
+    assert.deepEqual(left, { ok: true, seatKept: true });
+    await until(() => host!.view.players.find((p) => p.id === third!.selfId)?.connected === false, 'third offline');
+    assert.equal(host!.view.players.length, 3);
+    const back = await connect(url);
+    assert.equal((await back.join(host!.code, 'Third', third!.token)).ok, true);
+    const solo = await connect(url);
+    const only = await solo.create('Only');
+    assert.deepEqual(await solo.ask('room:leave', {}), { ok: true, seatKept: false });
+    assert.equal(server.registry.get(only.code), undefined, 'empty table is deleted');
+  });
+
+  it('closes idle tables and forgets abandoned games', async () => {
+    const { url, server } = await startServer({ registry: { abandonedMs: 120, idleMs: 400 }, sweepMs: 20 });
+    const [host, guest] = await table(url, ['Host', 'Guest']);
+    assert.equal((await host!.ask('game:start', {})).ok, true);
+    const code = host!.code;
+    host!.socket.disconnect();
+    guest!.socket.disconnect();
+    await until(() => server.registry.get(code) === undefined, 'abandoned room removed');
+    const back = await connect(url);
+    assert.deepEqual(await back.join(code, 'Host', host!.token), { ok: false, error: 'No table with that code.', code: 'not-found' });
+
+    const [live] = await table(url, ['Live', 'Mate']);
+    await until(() => live!.closedReason !== null, 'idle close notice', 2000);
+    assert.equal(server.registry.get(live!.code), undefined);
+    assert.deepEqual(await live!.ask('game:next', {}), { ok: false, error: 'You are not seated at a table.', code: 'not-found' });
+  });
+
+  it('rate limits floods and bounds payloads', async () => {
+    const { url } = await startServer({ rate: { events: { capacity: 5, perSecond: 0.01 } } });
+    const flood = await connect(url);
+    const results = await Promise.all(Array.from({ length: 12 }, () => flood.ask('game:next', {})));
+    assert.equal(results.filter((r) => r.ok === false && r.code === 'rate-limited').length, 7);
+
+    const { url: url2 } = await startServer();
+    const big = await connect(url2);
+    await big.create('Big');
+    const oversized = { to: 'x', signal: { description: { type: 'offer', sdp: 'v'.repeat(20_000) } } };
+    assert.equal((await big.ask('voice:signal', oversized)).ok, false);
+    const huge = await big.ask('game:action', { action: { junk: 'z'.repeat(200_000) }, revision: 0 }).catch(() => 'closed');
+    assert.equal(huge, 'closed', 'oversized message must close the socket, not be processed');
+    assert.equal(big.socket.connected, false);
+  });
+
+  it('limits table creation per address', async () => {
+    const { url } = await startServer({ rate: { create: { capacity: 2, perSecond: 0.001 } } });
+    const outcomes: boolean[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const c = await connect(url);
+      const res = await c.ask('room:create', { name: `P${i}` });
+      outcomes.push(res.ok);
+      if (!res.ok) assert.equal(res.code, 'rate-limited');
+    }
+    assert.deepEqual(outcomes, [true, true, false, false]);
+  });
+
+  it('throttles table-code guessing', async () => {
+    const { url } = await startServer({ rate: { joinFailure: { capacity: 3, perSecond: 0.001 } } });
+    const guesser = await connect(url);
+    const codes = [] as string[];
+    for (const code of ['AAAAA', 'BBBBB', 'CCCCC', 'DDDDD']) {
+      const res = await guesser.join(code, 'Guess');
+      codes.push(res.ok ? 'ok' : res.code);
+    }
+    assert.deepEqual(codes, ['not-found', 'not-found', 'not-found', 'rate-limited']);
+  });
+
+  it('refuses cross-origin sockets and serves a health check', async () => {
+    const { url } = await startServer({ allowedOrigins: ['https://friend.example'] });
+    await assert.rejects(connect(url, { Origin: 'https://evil.example' }));
+    await assert.rejects(connect(url, { Origin: 'null' }));
+    const sameOrigin = await connect(url, { Origin: url });
+    assert.equal(sameOrigin.socket.connected, true);
+    const allowed = await connect(url, { Origin: 'https://friend.example' });
+    assert.equal(allowed.socket.connected, true);
+    const health = await fetch(`${url}/healthz`);
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true });
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal((await fetch(`${url}/anything`)).status, 404);
+  });
+
+  it('relays voice signals only inside a table, tagged with the real sender', async () => {
+    const { url } = await startServer();
+    const [a, b, c] = await table(url, ['A', 'B', 'C']);
+    const offer: VoiceSignal = { description: { type: 'offer', sdp: 'v=0\r\n' } };
+    assert.equal((await a!.ask('voice:signal', { to: b!.selfId, signal: offer })).ok, true);
+    await until(() => b!.signals.length === 1, 'signal delivered');
+    assert.deepEqual(b!.signals[0], { from: a!.selfId, signal: offer });
+    assert.equal(c!.signals.length, 0);
+    assert.equal((await a!.ask('voice:signal', { to: b!.selfId, signal: { hello: 'nonce-123' }, from: c!.selfId })).ok, false, 'sender cannot be spoofed');
+    assert.equal((await a!.ask('voice:signal', { to: a!.selfId, signal: { bye: true } })).ok, false);
+    assert.equal((await a!.ask('voice:signal', { to: b!.selfId, signal: { candidate: { candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 } } })).ok, true);
+    assert.equal((await a!.ask('voice:signal', { to: b!.selfId, signal: { script: '<x>' } })).ok, false);
+    b!.socket.disconnect();
+    await until(() => a!.view.players.find((p) => p.id === b!.selfId)?.connected === false, 'b offline');
+    assert.deepEqual(await a!.ask('voice:signal', { to: b!.selfId, signal: { bye: true } }), { ok: false, error: 'That player is not connected.', code: 'not-found' });
+  });
+
+  it('plays a full game to the end, then returns to the lobby for a rematch', async () => {
+    const { url } = await startServer({ rate: { events: { capacity: 10_000, perSecond: 10_000 } } });
+    const clients = await table(url, ['Host', 'Guest']);
+    const [host] = clients as [Client, Client];
+    assert.equal((await host.ask('game:start', {})).ok, true);
+    for (let guard = 0; guard < 200 && host.view.game?.phase !== 'finished'; guard += 1) {
+      await until(() => clients.every((c) => c.view.game !== null), 'views');
+      const phase = host.view.game!.phase;
+      if (phase === 'round-end') {
+        assert.equal((await clients[1]!.ask('game:next', {})).ok, false, 'guest cannot advance the round');
+        const round = host.view.game!.round;
+        assert.equal((await host.ask('game:next', {})).ok, true);
+        await until(() => host.view.game!.round === round + 1, 'next round');
+      } else if (phase === 'draft') {
+        const turn = host.view.game!.turn;
+        const round = host.view.game!.round;
+        for (const c of clients) {
+          const res = await c.pickFirst();
+          assert.equal(res.ok, true, `${JSON.stringify(res)} round ${round} turn ${turn} hand ${c.view.game!.hand.length}`);
+        }
+        await until(() => clients.every((c) => c.view.game!.turn !== turn || c.view.game!.round !== round || c.view.game!.phase !== 'draft'), 'turn advanced');
+      } else {
+        assert.fail(`unexpected phase ${phase}`);
+      }
+    }
+    assert.equal(host.view.game!.phase, 'finished');
+    assert.ok(host.view.game!.winners.length >= 1);
+    assert.equal((await clients[1]!.ask('game:next', {})).ok, false);
+    assert.equal((await host.ask('game:next', {})).ok, true);
+    await until(() => clients.every((c) => c.view.game === null), 'back to lobby');
+    assert.equal(host.view.players.length, 2);
+    assert.equal((await host.ask('game:start', {})).ok, true);
+    await until(() => host.view.game?.phase === 'draft' && host.view.game.round === 1, 'rematch');
+  });
+});
+
+describe('RoomConnection client', () => {
+  const memoryStorage = (): KeyValueStorage & { dump(): Record<string, string> } => {
+    const map = new Map<string, string>();
+    return {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => void map.set(k, v),
+      removeItem: (k) => void map.delete(k),
+      dump: () => Object.fromEntries(map),
+    };
+  };
+  const connection = (url: string, storage = memoryStorage()): RoomConnection => {
+    const c = new RoomConnection({ url, storage, reconnectDelayMs: 20, requestTimeoutMs: 3000 });
+    connections.push(c);
+    return c;
+  };
+
+  it('creates, joins, plays and keeps the token only in storage', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const host = connection(url, storage);
+    const authenticatedViews: boolean[] = [];
+    host.subscribe((state) => {
+      if (state.view) authenticatedViews.push(storage.getItem(`sushi:session:${state.view.code}`) !== null);
+    });
+    const view = await host.create('Host');
+    assert.deepEqual(authenticatedViews, [true], 'a visible seat already has its recovery credential');
+    assert.equal(host.state.view?.code, view.code);
+    const stored = JSON.parse(storage.dump()[`sushi:session:${view.code}`]!) as { token: string; name: string };
+    assert.equal(stored.name, 'Host');
+    assert.ok(stored.token.length >= 32);
+    assert.equal(host.lastRoomCode(), view.code);
+    assert.ok(!JSON.stringify(host.state.view).includes(stored.token));
+
+    const guest = connection(url);
+    await guest.join(view.code.toLowerCase(), 'Guest');
+    await until(() => host.state.view?.players.length === 2, 'roster');
+    await host.start();
+    await until(() => guest.state.view?.game?.phase === 'draft', 'guest sees game');
+    const card = guest.state.view!.game!.hand[0]!;
+    await guest.act({ type: 'pick', cardIds: [card.id] });
+    await assert.rejects(guest.act({ type: 'unpick' }, 0), (error: unknown) => error instanceof RequestError && error.code === 'stale');
+    await assert.rejects(guest.setMenu(DEFAULT_MENU), (error: unknown) => error instanceof RequestError && error.code === 'forbidden');
+  });
+
+  it('can retry seat creation after its initial acknowledgement is lost', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const host = new RoomConnection({ url, storage, requestTimeoutMs: 200 });
+    connections.push(host);
+    const wire = (host as unknown as { socket: { onack(packet: unknown): void } }).socket;
+    const acceptAck = wire.onack;
+    wire.onack = () => {};
+    await assert.rejects(host.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'timeout');
+    wire.onack = acceptAck;
+    assert.equal(host.state.view, null);
+    assert.deepEqual(storage.dump(), {});
+    const view = await host.create('Host');
+    assert.deepEqual(host.state.view, view);
+    assert.equal(view.players[0]?.name, 'Host');
+  });
+
+  it('survives a network drop and resumes the same seat; reload recovery via resume()', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const host = connection(url);
+    await host.create('Host');
+    const guest = connection(url, storage);
+    const view = await guest.join(host.state.view!.code, 'Guest');
+    const seat = view.selfId;
+    await host.start();
+    await until(() => guest.state.view?.game !== null && guest.state.view?.game !== undefined, 'game');
+    const hand = guest.state.view!.game!.hand.map((c) => c.id);
+
+    const engine = (guest as unknown as { socket: { io: { engine: { close(): void } } } }).socket.io.engine;
+    engine.close();
+    await until(() => host.state.view?.players.find((p) => p.id === seat)?.connected === false, 'guest shown offline');
+    await until(() => host.state.view?.players.find((p) => p.id === seat)?.connected === true, 'guest reclaimed seat');
+    await until(() => guest.state.link === 'online' && !guest.state.resuming, 'guest settled');
+    assert.equal(guest.state.view?.selfId, seat);
+    assert.deepEqual(guest.state.view?.game?.hand.map((c) => c.id), hand);
+
+    const reloaded = connection(url, storage);
+    assert.equal(await reloaded.resume('ZZZZZ'), null);
+    const again = await reloaded.resume(view.code);
+    assert.equal(again?.selfId, seat);
+    await until(() => guest.state.ended === 'replaced', 'old tab replaced');
+    assert.equal(guest.state.view, null);
+  });
+
+  it('forgets a token the server no longer honours', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    storage.setItem('sushi:session:ABCDE', JSON.stringify({ token: 'x'.repeat(43), name: 'Ghost' }));
+    const c = connection(url, storage);
+    assert.equal(await c.resume('abcde'), null);
+    assert.equal(storage.getItem('sushi:session:ABCDE'), null);
+    await assert.rejects(c.join('ABCDE', 'Ghost'), (error: unknown) => error instanceof RequestError && error.code === 'not-found');
+  });
+
+  it('preserves the recoverable seat when the server refuses a leave request', async () => {
+    const { url } = await startServer({ rate: { events: { capacity: 2, perSecond: 0 } } });
+    const storage = memoryStorage();
+    const host = connection(url, storage);
+    const view = await host.create('Host');
+    await host.setMenu(DEFAULT_MENU);
+    await assert.rejects(host.leave(), (error: unknown) => error instanceof RequestError && error.code === 'rate-limited');
+    assert.equal(host.state.view?.selfId, view.selfId);
+    assert.notEqual(storage.getItem(`sushi:session:${view.code}`), null);
+    const recovered = connection(url, storage);
+    assert.equal((await recovered.resume(view.code))?.selfId, view.selfId);
+  });
+
+  it('keeps the token when leaving a running game and drops it from a lobby', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const host = connection(url);
+    const code = (await host.create('Host')).code;
+    const guest = connection(url, storage);
+    await guest.join(code, 'Guest');
+    await guest.leave();
+    assert.equal(storage.getItem(`sushi:session:${code}`), null);
+    assert.equal(guest.state.view, null);
+    await guest.join(code, 'Guest');
+    await host.start();
+    await guest.leave();
+    assert.notEqual(storage.getItem(`sushi:session:${code}`), null);
+    assert.ok((await guest.resume(code))?.game);
+  });
+});
+
+describe('ice configuration', () => {
+  it('builds static and expiring TURN credentials', () => {
+    const env = { TURN_URLS: 'turn:t.example:3478, turns:t.example:5349', TURN_USERNAME: 'u', TURN_CREDENTIAL: 'c', STUN_URLS: 'stun:s.example:3478' };
+    assert.deepEqual(iceServersFor(iceConfigFromEnv(env), 0, 'p1'), [
+      { urls: ['stun:s.example:3478'] },
+      { urls: ['turn:t.example:3478', 'turns:t.example:5349'], username: 'u', credential: 'c' },
+    ]);
+    const [, turn] = iceServersFor(iceConfigFromEnv({ ...env, TURN_SECRET: 'shh', TURN_TTL_SECONDS: '60' }), 1_000_000, 'p1');
+    assert.equal(turn?.username, '1060:p1');
+    assert.equal(turn?.credential, 'TGQG8CYDpFOpV14ZX9uGYazWmTI=');
+  });
+});

@@ -1,0 +1,50 @@
+> sushi-go-party@0.1.0 test:rooms /home/hieul/sushi-go-party
+> tsx --test src/server/*.test.ts
+
+▶ rooms over real sockets
+  ✔ creates a table: code, host seat, token kept out of every view (42.182256ms)
+  ✔ rejects malformed requests without crashing the room (16.979604ms)
+  ✔ enforces access: unknown code, full table, taken name, started game (38.063681ms)
+  ✔ seats one table per socket and repeated join with the same token is idempotent (9.182265ms)
+  ✔ only the host can change the menu or start, and menus are validated (25.13945ms)
+  ✔ starts a normal game and shows each seat only its own hand (59.022557ms)
+  ✔ rejects stale and repeated requests (13.078034ms)
+  ✔ keeps tables isolated from each other (26.500874ms)
+  ✔ reclaims the same seat after a disconnect and replaces duplicate sockets (89.3433ms)
+  ✔ migrates the host in the lobby and drops offline lobby seats after the grace period (192.867253ms)
+  ✔ leaves: lobby seats are removed, in-game seats are kept (15.030269ms)
+  ✔ closes idle tables and forgets abandoned games (570.372813ms)
+  ✔ rate limits floods and bounds payloads (30.576348ms)
+  ✔ limits table creation per address (12.888531ms)
+  ✔ throttles table-code guessing (10.088781ms)
+  ✔ refuses cross-origin sockets and serves a health check (29.090221ms)
+  ✔ relays voice signals only inside a table, tagged with the real sender (21.833791ms)
+  ✔ plays a full game to the end, then returns to the lobby for a rematch (88.146778ms)
+✔ rooms over real sockets (1293.956469ms)
+▶ RoomConnection client
+  ✔ creates, joins, plays and keeps the token only in storage (44.836603ms)
+  ✔ can retry seat creation after its initial acknowledgement is lost (232.650766ms)
+  ✔ survives a network drop and resumes the same seat; reload recovery via resume() (87.463366ms)
+  ✔ forgets a token the server no longer honours (10.971396ms)
+  ✔ preserves the recoverable seat when the server refuses a leave request (17.730717ms)
+  ✔ keeps the token when leaving a running game and drops it from a lobby (21.311782ms)
+✔ RoomConnection client (415.895747ms)
+▶ ice configuration
+  ✔ builds static and expiring TURN credentials (0.657211ms)
+✔ ice configuration (0.737013ms)
+▶ voice mesh over the room socket
+  ✔ connects two seats that enable voice at the same instant (offer collision) and delivers audio (86.388247ms)
+  ✔ only connects seats that opted in, and lets a late joiner connect to everyone (158.467537ms)
+  ✔ rejoins voice after leaving and reclaiming a reserved game seat (52.50074ms)
+  ✔ tears down on disable (bye), on leaving the table and on dispose (50.2627ms)
+  ✔ stops a late microphone after disable, leaving the room, or disposal (1.095019ms)
+  ✔ explains why voice is unavailable instead of failing silently (57.811835ms)
+✔ voice mesh over the room socket (408.432713ms)
+ℹ tests 31
+ℹ suites 4
+ℹ pass 31
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2169.577148
