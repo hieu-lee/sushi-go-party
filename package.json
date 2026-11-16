@@ -1,0 +1,15 @@
+{
+  "name": "sushi-go-party", "private": true, "version": "0.1.0", "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server/index.ts",
+    "build": "tsc --noEmit && vite build",
+    "start": "NODE_ENV=production tsx src/server/index.ts",
+    "play:online": "node scripts/play-online.mjs",
+    "test:rules": "tsx --test src/game/*.test.ts",
+    "test:rooms": "tsx --test src/server/*.test.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": { "three": "^0.181.0", "socket.io": "^4.8.1", "socket.io-client": "^4.8.1", "zod": "^4.1.0", "sirv": "^3.0.2" },
+  "devDependencies": { "@types/node": "^24.0.0", "@types/three": "^0.181.0", "tsx": "^4.20.0", "typescript": "^5.9.0", "vite": "^7.2.0" },
+  "packageManager": "pnpm@10.23.0"
+}

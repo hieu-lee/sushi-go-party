@@ -1,0 +1,171 @@
+> sushi-go-party@0.1.0 test:rules /home/hieul/sushi-go-party
+> tsx --test src/game/*.test.ts
+
+▶ randomized full games
+  ✔ menu #0 plays to the end at every legal table size with consistent scores and no leaks (815.790746ms)
+  ✔ menu #1 plays to the end at every legal table size with consistent scores and no leaks (794.359958ms)
+  ✔ menu #2 plays to the end at every legal table size with consistent scores and no leaks (335.319462ms)
+  ✔ menu #3 plays to the end at every legal table size with consistent scores and no leaks (863.851415ms)
+  ✔ menu #4 plays to the end at every legal table size with consistent scores and no leaks (352.142365ms)
+  ✔ menu #5 plays to the end at every legal table size with consistent scores and no leaks (764.663322ms)
+  ✔ menu #6 plays to the end at every legal table size with consistent scores and no leaks (919.201515ms)
+  ✔ menu #7 plays to the end at every legal table size with consistent scores and no leaks (347.778986ms)
+  ✔ menu #8 plays to the end at every legal table size with consistent scores and no leaks (343.395907ms)
+  ✔ menu #9 plays to the end at every legal table size with consistent scores and no leaks (843.157527ms)
+  ✔ menu #10 plays to the end at every legal table size with consistent scores and no leaks (658.076528ms)
+  ✔ the bots actually exercised the bonus actions (0.234204ms)
+✔ randomized full games (7040.403679ms)
+▶ miso soup
+  ✔ a lone miso soup stays and scores 3; soups on different turns both stay (14.504262ms)
+  ✔ two miso soups revealed on the same turn are both discarded for the round (4.474581ms)
+  ✔ a soup played through chopsticks counts for the same turn, even when both are yours (4.475081ms)
+  ✔ a special order copying a soup counts as a soup played this turn and goes with the other soups (2.450045ms)
+✔ miso soup (28.22221ms)
+▶ uramaki
+  ✔ official example: simultaneous finishers both get 8, next place is skipped, leader of the rest takes the 2 (5.713103ms)
+  ✔ simultaneous finishers are ranked by total icons: 12 beats 10 (6.153111ms)
+  ✔ 9 icons do not score; exactly 10 does (3.621366ms)
+  ✔ a player can claim several places in one round; once all three are gone later finishers get nothing and keep their cards (9.038863ms)
+  ✔ a special order copying uramaki that completes 10 is discarded with the uramaki (1.68393ms)
+✔ uramaki (27.150291ms)
+▶ bonus action priority
+  ✔ chopsticks (1-3), spoon (4-6), menu (7-9), takeout box (10-12) resolve by printed number, not seat (8.459753ms)
+  ✔ a takeout box found through a menu is ordered by its own number among queued takeouts (1.883434ms)
+✔ bonus action priority (10.659592ms)
+▶ rounds and game end
+  ✔ collects everything for the next round, keeps played desserts aside, and reshuffles unplayed desserts into the deck (18.970543ms)
+  ✔ refuses to start the next round before the round is over or after the game is over (39.085406ms)
+  ✔ plays three rounds, scores desserts at the end and declares winners (59.814581ms)
+  ▶ winner
+    ✔ highest total wins (1.877133ms)
+    ✔ a tie goes to the player with the most dessert cards (1.256522ms)
+    ✔ still tied after the dessert tiebreak: both win (1.282224ms)
+    ✔ game-end dessert points are part of the total (4 ice creams = 12) (2.611047ms)
+  ✔ winner (7.622638ms)
+✔ rounds and game end (126.15788ms)
+▶ nigiri and wasabi
+  ✔ scores 1/2/3 and triples nigiri sitting on wasabi (4.308778ms)
+✔ nigiri and wasabi (6.184211ms)
+▶ maki rolls
+  ✔ official example: 5,5,3,1 icons scores 6,6,3,0 (tied first does not hide second) (1.054719ms)
+  ✔ scores 6/4/2 in 6-8 player games with ties sharing full points (1.073319ms)
+  ✔ gives nothing to players with no maki (0.414408ms)
+✔ maki rolls (3.054355ms)
+▶ temaki
+  ✔ official example: most +4, fewest (including 0) -4, ties share (0.737014ms)
+  ✔ two player game has no fewest penalty (1.66573ms)
+  ✔ three or more tied players gain and lose the same points (0.892416ms)
+✔ temaki (3.956571ms)
+▶ uramaki end of round
+  ✔ leader scores the next unclaimed place; ties share it; none when all three are claimed (0.645212ms)
+✔ uramaki end of round (0.972217ms)
+▶ appetizers
+  ✔ tempura: pairs score 5 and a single scores 0 (0.693813ms)
+  ✔ sashimi: sets of three score 10 (0.55861ms)
+  ✔ dumpling: 1/3/6/10/15 capped at five (0.52971ms)
+  ✔ eel: one costs 3, two or more total 7 (0.351206ms)
+  ✔ tofu: 2, 6, then everything is worth 0 (0.242604ms)
+  ✔ miso soup: 3 each (0.132102ms)
+  ✔ onigiri official example: circle, triangle, 2 square = 9 + 1 (0.604211ms)
+  ✔ edamame official example: 3/2/1 edamame score 6/4/2; lone holder scores 0; max 4 per card (0.57341ms)
+✔ appetizers (4.186176ms)
+▶ specials
+  ✔ tea scores each tea card at the size of your biggest same-color set (official example) (10.259985ms)
+  ✔ flipped cards form one separate color for tea and soy sauce (0.425108ms)
+  ✔ soy sauce: 4 each for the most different colors, ties included, soy itself counts (0.427607ms)
+  ✔ wasabi and nigiri share a color, but tempura and sashimi do not (0.234805ms)
+  ✔ unused chopsticks and spoons score nothing (0.392307ms)
+  ✔ every flipped card is worth exactly 2 and loses its dish (0.246904ms)
+✔ specials (12.430925ms)
+▶ desserts
+  ✔ pudding official example: 4,2,1,1 gives +6, 0, -6, -6 (1.389125ms)
+  ✔ pudding: zero counts as fewest, ties share, 2 players have no penalty including tied leaders (0.639612ms)
+  ✔ green tea ice cream: only full sets of 4 score 12 (0.500709ms)
+  ✔ fruit: each type scores on its own icons; a player with no fruit loses 6 (0.811914ms)
+  ✔ fruit table: 0:-2 1:0 2:1 3:3 4:6 5+:10 per type (0.511809ms)
+✔ desserts (4.270177ms)
+▶ catalog
+  ✔ has all 23 dish families summing to the 181 cards in the box (1.061019ms)
+  ✔ lists the eight official menus with their exact cards (1.166921ms)
+✔ catalog (3.835169ms)
+▶ validateMenu
+  ✔ declared preset player ranges match the validator for every table size (1.379925ms)
+  ✔ default menu works for every legal table size (0.322906ms)
+  ✔ rejects illegal player counts (0.395707ms)
+  ✔ enforces menu composition: 1 roll, 3 appetizers, 2 specials, 1 dessert (0.58071ms)
+  ✔ enforces per-dish player limits (0.375007ms)
+  ✔ createGame throws GameRuleError for invalid menus or duplicate ids (1.398625ms)
+✔ validateMenu (5.259695ms)
+▶ dealing
+  ✔ 2 players: 10 cards each, 5 desserts in the round 1 deck (2.016036ms)
+  ✔ 3 players: 10 cards each, 5 desserts in the round 1 deck (0.608711ms)
+  ✔ 4 players: 9 cards each, 5 desserts in the round 1 deck (0.486609ms)
+  ✔ 5 players: 9 cards each, 5 desserts in the round 1 deck (0.760413ms)
+  ✔ 6 players: 8 cards each, 7 desserts in the round 1 deck (0.383306ms)
+  ✔ 7 players: 8 cards each, 7 desserts in the round 1 deck (0.397607ms)
+  ✔ 8 players: 7 cards each, 7 desserts in the round 1 deck (0.385807ms)
+  ✔ deck composition follows the menu: 12 nigiri, 12 rolls, 8 per appetizer, 3 per special (1.020818ms)
+  ✔ is reproducible with a seed and does not mutate input state (9.798578ms)
+✔ dealing (16.760303ms)
+▶ views hide private information
+  ✔ shows only your own hand and never the deck or uncommitted picks (2.054537ms)
+  ✔ refuses unknown players (0.331006ms)
+✔ views hide private information (2.862152ms)
+▶ act validation
+  ✔ rejects malformed payloads, foreign cards and wrong phases without changing state (17.590918ms)
+  ✔ lets a player retract and change a pick before the turn resolves (1.69123ms)
+✔ act validation (19.91996ms)
+▶ simultaneous turns
+  ✔ reveals every pick together, then passes remaining hands to the left (14.503963ms)
+  ✔ wasabi triples the next nigiri and empty wasabi scores nothing (full round to scoring) (4.723685ms)
+  ✔ a nigiri goes on an empty wasabi, a second nigiri does not (4.917989ms)
+✔ simultaneous turns (26.929087ms)
+▶ chopsticks
+  ✔ cannot be used the turn it is played; later the second card is chosen after everyone has revealed (14.249057ms)
+  ✔ goes back into the hand and is passed on, so the neighbor can play it (4.104274ms)
+  ✔ needs a second card in hand, and unused chopsticks score nothing (3.987472ms)
+  ✔ face-down (flipped) chopsticks are no longer chopsticks (1.855234ms)
+✔ chopsticks (25.271757ms)
+▶ bonus action limit
+  ✔ rejects two utensils together while allowing either one independently (3.144857ms)
+✔ bonus action limit (3.608165ms)
+▶ spoon
+  ✔ the card is announced after everyone has revealed, from the menu (nothing off-menu) (5.736704ms)
+  ✔ asking for a general type lets the first player to the left choose which variant to give (5.060791ms)
+  ✔ an exact variant ask needs exactly that card; the first holder to the left gives it automatically (2.188139ms)
+  ✔ plays the taken card immediately, e.g. nigiri onto an empty wasabi (2.709949ms)
+  ✔ discards the spoon when no opponent holds the card (2.21434ms)
+  ✔ ignores the spoon user own hand and cards already played this turn (2.348543ms)
+  ✔ can only be called with a spoon played on an earlier turn (3.813369ms)
+✔ spoon (24.849449ms)
+▶ menu
+  ✔ draws 4 privately, plays one non-menu card, returns the rest and discards the menu (5.756804ms)
+  ✔ skips the choice when only menus are drawn, and draws fewer than four from a short deck (2.884053ms)
+  ✔ a card played through a menu counts as played this turn (miso soup) (1.378625ms)
+✔ menu (10.49909ms)
+▶ takeout box
+  ✔ flips chosen earlier cards face-down, worth 2 each, and discards the box (4.322878ms)
+  ✔ flipping a wasabi leaves its nigiri worth the base value; flipping nothing is allowed (3.462662ms)
+  ✔ does nothing when there are no cards from earlier turns (1.753631ms)
+✔ takeout box (9.90768ms)
+▶ special order
+  ✔ is discarded when there is nothing to copy, and refuses a copy target then (2.124338ms)
+  ✔ must name one of your own played cards as copy target when played from hand (2.079138ms)
+  ✔ scores as the card it copies (second tempura makes a pair) (2.791951ms)
+  ✔ nigiri copy sits on an empty wasabi by default, may decline it, and never shares the original wasabi (5.547901ms)
+  ✔ copying a wasabi gives a second empty wasabi for a later nigiri (2.651147ms)
+  ✔ copying a flipped card flips the special order too (1.523728ms)
+  ✔ keeps copying its original even after Takeout Box flips that original later (2.116138ms)
+  ✔ copying another special order inherits what that order copies (3.162657ms)
+  ✔ is chosen at play time when it comes in through chopsticks (1.554528ms)
+  ✔ copying chopsticks carries its number, can be used later, and returns to hand as a special order (1.715731ms)
+  ✔ a copied dessert goes aside with the other desserts at round end and is not reshuffled (1.64653ms)
+✔ special order (27.939705ms)
+ℹ tests 110
+ℹ suites 25
+ℹ pass 110
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7445.500898

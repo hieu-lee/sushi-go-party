@@ -1,0 +1,199 @@
+▶ nigiri and wasabi
+  ✔ scores 1/2/3 and triples nigiri sitting on wasabi (2.923553ms)
+✔ nigiri and wasabi (4.259377ms)
+▶ maki rolls
+  ✔ official example: 5,5,3,1 icons scores 6,6,3,0 (tied first does not hide second) (0.735513ms)
+  ✔ scores 6/4/2 in 6-8 player games with ties sharing full points (0.511409ms)
+  ✔ gives nothing to players with no maki (0.316805ms)
+✔ maki rolls (1.907235ms)
+▶ temaki
+  ✔ official example: most +4, fewest (including 0) -4, ties share (0.58091ms)
+  ✖ two player game has no fewest penalty (2.482745ms)
+  ✔ three or more tied players gain and lose the same points (0.679412ms)
+✖ temaki (4.261277ms)
+▶ uramaki end of round
+  ✔ leader scores the next unclaimed place; ties share it; none when all three are claimed (0.772314ms)
+✔ uramaki end of round (0.998918ms)
+▶ appetizers
+  ✔ tempura: pairs score 5 and a single scores 0 (0.835115ms)
+  ✔ sashimi: sets of three score 10 (0.569511ms)
+  ✔ dumpling: 1/3/6/10/15 capped at five (0.467208ms)
+  ✔ eel: one costs 3, two or more total 7 (0.311306ms)
+  ✔ tofu: 2, 6, then everything is worth 0 (2.517646ms)
+  ✔ miso soup: 3 each (0.240204ms)
+  ✔ onigiri official example: circle, triangle, 2 square = 9 + 1 (0.663112ms)
+  ✔ edamame official example: 3/2/1 edamame score 6/4/2; lone holder scores 0; max 4 per card (0.787715ms)
+✔ appetizers (7.083528ms)
+▶ specials
+  ✔ tea scores each tea card at the size of your biggest same-color set (official example) (0.52981ms)
+  ✖ flipped cards form one separate color for tea and soy sauce (0.804114ms)
+  ✔ soy sauce: 4 each for the most different colors, ties included, soy itself counts (0.459708ms)
+  ✔ wasabi and nigiri share a color, but tempura and sashimi do not (0.149303ms)
+  ✔ unused chopsticks and spoons score nothing (0.277805ms)
+  ✔ every flipped card is worth exactly 2 and loses its dish (0.147502ms)
+✖ specials (2.76635ms)
+▶ desserts
+  ✔ pudding official example: 4,2,1,1 gives +6, 0, -6, -6 (0.827915ms)
+  ✖ pudding: zero counts as fewest, ties share, 2 players have no penalty including tied leaders (0.983818ms)
+  ✔ green tea ice cream: only full sets of 4 score 12 (0.57631ms)
+  ✔ fruit: each type scores on its own icons; a player with no fruit loses 6 (0.305006ms)
+  ✔ fruit table: 0:-2 1:0 2:1 3:3 4:6 5+:10 per type (0.249605ms)
+✖ desserts (3.212658ms)
+▶ simultaneous turns
+  ✔ reveals every pick together, then passes remaining hands to the left (10.375187ms)
+  ✔ wasabi triples the next nigiri and empty wasabi scores nothing (full round to scoring) (2.864451ms)
+  ✔ a nigiri goes on an empty wasabi, a second nigiri does not (1.931835ms)
+✔ simultaneous turns (16.736303ms)
+▶ chopsticks
+  ✔ cannot be used the turn it is played; later the second card is chosen after everyone has revealed (6.410916ms)
+  ✔ goes back into the hand and is passed on, so the neighbor can play it (1.583529ms)
+  ✔ needs a second card in hand, and unused chopsticks score nothing (1.736531ms)
+  ✔ face-down (flipped) chopsticks are no longer chopsticks (1.373825ms)
+✔ chopsticks (11.669111ms)
+▶ bonus action limit
+  ✖ rejects two utensils together while allowing either one independently (2.812651ms)
+✖ bonus action limit (3.240358ms)
+▶ spoon
+  ✔ the card is announced after everyone has revealed, from the menu (nothing off-menu) (5.427999ms)
+  ✔ asking for a general type lets the first player to the left choose which variant to give (4.284077ms)
+  ✔ an exact variant ask needs exactly that card; the first holder to the left gives it automatically (1.695731ms)
+  ✔ plays the taken card immediately, e.g. nigiri onto an empty wasabi (1.590828ms)
+  ✔ discards the spoon when no opponent holds the card (1.65683ms)
+  ✔ ignores the spoon user own hand and cards already played this turn (1.633929ms)
+  ✔ can only be called with a spoon played on an earlier turn (1.928935ms)
+✔ spoon (18.844541ms)
+▶ menu
+  ✔ draws 4 privately, plays one non-menu card, returns the rest and discards the menu (3.109956ms)
+  ✔ skips the choice when only menus are drawn, and draws fewer than four from a short deck (2.051137ms)
+  ✔ a card played through a menu counts as played this turn (miso soup) (1.311824ms)
+✔ menu (6.772722ms)
+▶ takeout box
+  ✔ flips chosen earlier cards face-down, worth 2 each, and discards the box (3.997472ms)
+  ✔ flipping a wasabi leaves its nigiri worth the base value; flipping nothing is allowed (3.538364ms)
+  ✔ does nothing when there are no cards from earlier turns (1.142321ms)
+✔ takeout box (8.930162ms)
+▶ special order
+  ✔ is discarded when there is nothing to copy, and refuses a copy target then (1.602029ms)
+  ✔ must name one of your own played cards as copy target when played from hand (1.508327ms)
+  ✔ scores as the card it copies (second tempura makes a pair) (2.167439ms)
+  ✔ nigiri copy sits on an empty wasabi by default, may decline it, and never shares the original wasabi (3.34886ms)
+  ✔ copying a wasabi gives a second empty wasabi for a later nigiri (1.403125ms)
+  ✔ copying a flipped card flips the special order too (1.284823ms)
+  ✔ keeps copying its original even after Takeout Box flips that original later (3.028054ms)
+  ✔ copying another special order inherits what that order copies (0.952817ms)
+  ✔ is chosen at play time when it comes in through chopsticks (1.450426ms)
+  ✔ copying chopsticks carries its number, can be used later, and returns to hand as a special order (1.373925ms)
+  ✔ a copied dessert goes aside with the other desserts at round end and is not reshuffled (0.956318ms)
+✔ special order (19.674456ms)
+ℹ tests 59
+ℹ suites 14
+ℹ pass 55
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 416.815801
+
+✖ failing tests:
+
+test at src/game/scoring.test.ts:64:3
+✖ two player game has no fewest penalty (2.482745ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    {
+  +   a: 0,
+  +   b: 0
+  -   a: 4,
+  -   b: 4
+    }
+
+      at TestContext.<anonymous> (/home/hieul/sushi-go-party/src/game/scoring.test.ts:67:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1869:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { a: 0, b: 0 },
+    expected: { a: 4, b: 4 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/game/scoring.test.ts:141:3
+✖ flipped cards form one separate color for tea and soy sauce (0.804114ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  5 !== 6
+
+      at TestContext.<anonymous> (/home/hieul/sushi-go-party/src/game/scoring.test.ts:143:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1869:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 5,
+    expected: 6,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/game/scoring.test.ts:182:3
+✖ pudding: zero counts as fewest, ties share, 2 players have no penalty including tied leaders (0.983818ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    {
+  +   a: 0,
+  +   b: 0
+  -   a: 6,
+  -   b: 6
+    }
+
+      at TestContext.<anonymous> (/home/hieul/sushi-go-party/src/game/scoring.test.ts:186:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1869:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { a: 0, b: 0 },
+    expected: { a: 6, b: 6 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/game/turns.test.ts:121:3
+✖ rejects two utensils together while allowing either one independently (2.812651ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception.
+      at TestContext.<anonymous> (/home/hieul/sushi-go-party/src/game/turns.test.ts:124:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.start (node:internal/test_runner/test:1242:17)
+      at node:internal/test_runner/test:1867:71
+      at node:internal/per_context/primordials:504:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:478:3)
+      at node:internal/per_context/primordials:504:9
+      at Array.map (<anonymous>) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: /one bonus action/,
+    operator: 'throws',
+    diff: 'simple'
+  }
