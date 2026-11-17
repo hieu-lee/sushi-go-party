@@ -8,7 +8,7 @@ Rooms/voice: `pnpm test:rooms` passed 31 real-socket tests. Three isolated brows
 
 ## Integrated client
 
-`pnpm build` passes strict TypeScript and the production Vite build. Vite reports a roughly 751 kB uncompressed JavaScript chunk warning. No frame-rate or GPU-time performance guarantee is claimed.
+`pnpm build` passes strict TypeScript and the production Vite build. After all 23 food families integrated, the uncompressed JavaScript chunk is about 1,052 kB (324 kB gzip), with Vite's size warning. No frame-rate or GPU-time performance guarantee is claimed.
 
 Two independent task-browser seats completed real UI matches through all three rounds: My First Meal and Dinner for Two. Both seats agreed on final scores. The advanced match exercised drawn Menu choices and first-pick Special Order selection. The retained DOM driver is `scripts/verify-game-ui-browser.js`; exact results are in `evidence/browser-match-basic.json` and `evidence/browser-match-advanced.json`.
 
@@ -20,4 +20,6 @@ The network lane exercised the Cloudflare launcher and HTTPS health/socket conne
 
 ## Continuing polish
 
-The user requested a separate Opus 5.5 xhigh worker per official dish family, another for restaurant detail, and another for real-game scene/animation logic. Each worker must commit only after three clean independent Codex reviews. Shared menu icons and final screenshots will be regenerated after those changes integrate. All asset and animation visual checks must be repeated against the final integrated build.
+All 23 dish-family feature commits and the detailed ceramic restaurant are integrated. The parent verified all 69 final dish-review verdicts and refreshed all 43 menu icons from the final models, preserving their alpha channels. Both detail levels render with unclipped tiles; all served icons decode. See [asset integration](polish/asset-integration.md) for exact checks and receipts.
+
+The separate scene task is checking physical placement and animations against these final models, including the user's correction to remove the hands grabbing the menu. Combined real-game animation and final production-tunnel checks remain pending that integration.

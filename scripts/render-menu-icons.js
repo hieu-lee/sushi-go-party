@@ -1,7 +1,7 @@
 // On the dev server: await (await import('/scripts/render-menu-icons.js')).default()
-// Save the canvas screenshot, then run crop-menu-icons.py with the returned manifest.
-export default async function renderMenuIcons() {
-  const THREE = await import("/node_modules/three/build/three.module.js");
+// Export the canvas with toDataURL("image/png") to retain alpha, then run crop-menu-icons.py.
+export default async function renderMenuIcons({ detail = "high" } = {}) {
+  const THREE = await import("three");
   const { DISHES } = await import("/src/game/catalog.ts");
   const { createFood, releaseFood, disposeFoodResources } =
     await import("/src/client/food.ts");
@@ -18,11 +18,13 @@ export default async function renderMenuIcons() {
   const columns = 6;
   const rows = Math.ceil(entries.length / columns);
   const renderer = new THREE.WebGLRenderer({
+    alpha: true,
     antialias: true,
     preserveDrawingBuffer: true,
   });
   renderer.setSize(cell.width * columns, cell.height * rows);
   renderer.setPixelRatio(1);
+  renderer.setClearColor(0x000000, 0);
   renderer.setScissorTest(true);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
@@ -30,7 +32,6 @@ export default async function renderMenuIcons() {
   document.body.style.cssText = "margin:0;background:#eee5d0";
   document.body.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#eee5d0");
   scene.add(new THREE.HemisphereLight("#fff8e5", "#879e82", 2));
   const light = new THREE.DirectionalLight("#fff1d5", 3);
   light.position.set(3, 5, 4);
@@ -42,7 +43,7 @@ export default async function renderMenuIcons() {
     100,
   );
   entries.forEach((entry, index) => {
-    const food = createFood(entry.type, entry.variant);
+    const food = createFood(entry.type, entry.variant, { detail });
     scene.add(food);
     const box = new THREE.Box3().setFromObject(food);
     const center = box.getCenter(new THREE.Vector3());
@@ -66,5 +67,5 @@ export default async function renderMenuIcons() {
     },
     { once: true },
   );
-  return { columns, cell, entries };
+  return { columns, cell, entries, detail };
 }

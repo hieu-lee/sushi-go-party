@@ -1,0 +1,795 @@
+{
+  "entries": 43,
+  "families": 23,
+  "fixture": {
+    "newCropper": "preserves transparent, opaque ivory and partial alpha pixels exactly",
+    "oldCropper": "fails same fixture",
+    "opaqueInput": "rejected"
+  },
+  "details": {
+    "high": {
+      "nonemptyAndUnclipped": 43,
+      "bounds": [
+        {
+          "file": "nigiri",
+          "bounds": [
+            28,
+            50,
+            178,
+            143
+          ]
+        },
+        {
+          "file": "nigiri-1",
+          "bounds": [
+            27,
+            34,
+            174,
+            161
+          ]
+        },
+        {
+          "file": "nigiri-2",
+          "bounds": [
+            28,
+            50,
+            178,
+            143
+          ]
+        },
+        {
+          "file": "nigiri-3",
+          "bounds": [
+            24,
+            43,
+            184,
+            143
+          ]
+        },
+        {
+          "file": "maki-roll",
+          "bounds": [
+            38,
+            55,
+            162,
+            143
+          ]
+        },
+        {
+          "file": "maki-roll-1",
+          "bounds": [
+            38,
+            55,
+            162,
+            143
+          ]
+        },
+        {
+          "file": "maki-roll-2",
+          "bounds": [
+            36,
+            61,
+            164,
+            136
+          ]
+        },
+        {
+          "file": "maki-roll-3",
+          "bounds": [
+            35,
+            59,
+            165,
+            135
+          ]
+        },
+        {
+          "file": "temaki",
+          "bounds": [
+            40,
+            25,
+            166,
+            166
+          ]
+        },
+        {
+          "file": "uramaki",
+          "bounds": [
+            15,
+            51,
+            184,
+            151
+          ]
+        },
+        {
+          "file": "uramaki-3",
+          "bounds": [
+            15,
+            51,
+            184,
+            151
+          ]
+        },
+        {
+          "file": "uramaki-4",
+          "bounds": [
+            14,
+            52,
+            185,
+            149
+          ]
+        },
+        {
+          "file": "uramaki-5",
+          "bounds": [
+            13,
+            53,
+            186,
+            147
+          ]
+        },
+        {
+          "file": "tempura",
+          "bounds": [
+            35,
+            46,
+            161,
+            146
+          ]
+        },
+        {
+          "file": "sashimi",
+          "bounds": [
+            22,
+            41,
+            179,
+            162
+          ]
+        },
+        {
+          "file": "dumpling",
+          "bounds": [
+            20,
+            53,
+            177,
+            166
+          ]
+        },
+        {
+          "file": "eel",
+          "bounds": [
+            30,
+            37,
+            178,
+            161
+          ]
+        },
+        {
+          "file": "tofu",
+          "bounds": [
+            20,
+            54,
+            177,
+            157
+          ]
+        },
+        {
+          "file": "onigiri",
+          "bounds": [
+            23,
+            42,
+            180,
+            170
+          ]
+        },
+        {
+          "file": "onigiri-0",
+          "bounds": [
+            23,
+            42,
+            180,
+            170
+          ]
+        },
+        {
+          "file": "onigiri-1",
+          "bounds": [
+            24,
+            41,
+            179,
+            171
+          ]
+        },
+        {
+          "file": "onigiri-2",
+          "bounds": [
+            22,
+            42,
+            182,
+            168
+          ]
+        },
+        {
+          "file": "onigiri-3",
+          "bounds": [
+            18,
+            47,
+            186,
+            160
+          ]
+        },
+        {
+          "file": "edamame",
+          "bounds": [
+            43,
+            60,
+            170,
+            132
+          ]
+        },
+        {
+          "file": "miso-soup",
+          "bounds": [
+            40,
+            46,
+            160,
+            149
+          ]
+        },
+        {
+          "file": "chopsticks",
+          "bounds": [
+            56,
+            14,
+            153,
+            167
+          ]
+        },
+        {
+          "file": "soy-sauce",
+          "bounds": [
+            57,
+            17,
+            143,
+            167
+          ]
+        },
+        {
+          "file": "tea",
+          "bounds": [
+            45,
+            25,
+            155,
+            161
+          ]
+        },
+        {
+          "file": "menu",
+          "bounds": [
+            37,
+            18,
+            146,
+            176
+          ]
+        },
+        {
+          "file": "spoon",
+          "bounds": [
+            35,
+            53,
+            180,
+            143
+          ]
+        },
+        {
+          "file": "special-order",
+          "bounds": [
+            40,
+            50,
+            163,
+            151
+          ]
+        },
+        {
+          "file": "takeout-box",
+          "bounds": [
+            22,
+            40,
+            180,
+            161
+          ]
+        },
+        {
+          "file": "wasabi",
+          "bounds": [
+            40,
+            53,
+            160,
+            149
+          ]
+        },
+        {
+          "file": "pudding",
+          "bounds": [
+            42,
+            53,
+            158,
+            153
+          ]
+        },
+        {
+          "file": "green-tea-ice-cream",
+          "bounds": [
+            40,
+            51,
+            159,
+            141
+          ]
+        },
+        {
+          "file": "fruit",
+          "bounds": [
+            42,
+            63,
+            163,
+            135
+          ]
+        },
+        {
+          "file": "fruit-0",
+          "bounds": [
+            41,
+            64,
+            164,
+            133
+          ]
+        },
+        {
+          "file": "fruit-1",
+          "bounds": [
+            38,
+            64,
+            162,
+            134
+          ]
+        },
+        {
+          "file": "fruit-2",
+          "bounds": [
+            44,
+            41,
+            156,
+            157
+          ]
+        },
+        {
+          "file": "fruit-3",
+          "bounds": [
+            42,
+            63,
+            163,
+            135
+          ]
+        },
+        {
+          "file": "fruit-4",
+          "bounds": [
+            51,
+            44,
+            156,
+            159
+          ]
+        },
+        {
+          "file": "fruit-5",
+          "bounds": [
+            45,
+            40,
+            153,
+            157
+          ]
+        },
+        {
+          "file": "flipped",
+          "bounds": [
+            18,
+            47,
+            184,
+            154
+          ]
+        }
+      ]
+    },
+    "low": {
+      "nonemptyAndUnclipped": 43,
+      "bounds": [
+        {
+          "file": "nigiri",
+          "bounds": [
+            26,
+            51,
+            179,
+            144
+          ]
+        },
+        {
+          "file": "nigiri-1",
+          "bounds": [
+            23,
+            33,
+            178,
+            164
+          ]
+        },
+        {
+          "file": "nigiri-2",
+          "bounds": [
+            26,
+            51,
+            179,
+            144
+          ]
+        },
+        {
+          "file": "nigiri-3",
+          "bounds": [
+            23,
+            47,
+            184,
+            146
+          ]
+        },
+        {
+          "file": "maki-roll",
+          "bounds": [
+            37,
+            55,
+            163,
+            142
+          ]
+        },
+        {
+          "file": "maki-roll-1",
+          "bounds": [
+            37,
+            55,
+            163,
+            142
+          ]
+        },
+        {
+          "file": "maki-roll-2",
+          "bounds": [
+            35,
+            61,
+            165,
+            134
+          ]
+        },
+        {
+          "file": "maki-roll-3",
+          "bounds": [
+            35,
+            59,
+            165,
+            133
+          ]
+        },
+        {
+          "file": "temaki",
+          "bounds": [
+            37,
+            25,
+            165,
+            168
+          ]
+        },
+        {
+          "file": "uramaki",
+          "bounds": [
+            15,
+            51,
+            184,
+            151
+          ]
+        },
+        {
+          "file": "uramaki-3",
+          "bounds": [
+            15,
+            51,
+            184,
+            151
+          ]
+        },
+        {
+          "file": "uramaki-4",
+          "bounds": [
+            14,
+            52,
+            185,
+            149
+          ]
+        },
+        {
+          "file": "uramaki-5",
+          "bounds": [
+            13,
+            53,
+            186,
+            147
+          ]
+        },
+        {
+          "file": "tempura",
+          "bounds": [
+            35,
+            47,
+            161,
+            146
+          ]
+        },
+        {
+          "file": "sashimi",
+          "bounds": [
+            22,
+            41,
+            179,
+            162
+          ]
+        },
+        {
+          "file": "dumpling",
+          "bounds": [
+            20,
+            53,
+            177,
+            165
+          ]
+        },
+        {
+          "file": "eel",
+          "bounds": [
+            30,
+            36,
+            179,
+            161
+          ]
+        },
+        {
+          "file": "tofu",
+          "bounds": [
+            20,
+            56,
+            177,
+            157
+          ]
+        },
+        {
+          "file": "onigiri",
+          "bounds": [
+            23,
+            42,
+            180,
+            170
+          ]
+        },
+        {
+          "file": "onigiri-0",
+          "bounds": [
+            23,
+            42,
+            180,
+            170
+          ]
+        },
+        {
+          "file": "onigiri-1",
+          "bounds": [
+            24,
+            41,
+            179,
+            171
+          ]
+        },
+        {
+          "file": "onigiri-2",
+          "bounds": [
+            21,
+            42,
+            182,
+            167
+          ]
+        },
+        {
+          "file": "onigiri-3",
+          "bounds": [
+            18,
+            47,
+            187,
+            160
+          ]
+        },
+        {
+          "file": "edamame",
+          "bounds": [
+            43,
+            60,
+            170,
+            132
+          ]
+        },
+        {
+          "file": "miso-soup",
+          "bounds": [
+            40,
+            46,
+            160,
+            149
+          ]
+        },
+        {
+          "file": "chopsticks",
+          "bounds": [
+            56,
+            14,
+            153,
+            167
+          ]
+        },
+        {
+          "file": "soy-sauce",
+          "bounds": [
+            58,
+            17,
+            143,
+            168
+          ]
+        },
+        {
+          "file": "tea",
+          "bounds": [
+            45,
+            25,
+            155,
+            161
+          ]
+        },
+        {
+          "file": "menu",
+          "bounds": [
+            37,
+            18,
+            146,
+            177
+          ]
+        },
+        {
+          "file": "spoon",
+          "bounds": [
+            35,
+            53,
+            180,
+            142
+          ]
+        },
+        {
+          "file": "special-order",
+          "bounds": [
+            40,
+            50,
+            163,
+            151
+          ]
+        },
+        {
+          "file": "takeout-box",
+          "bounds": [
+            22,
+            40,
+            179,
+            161
+          ]
+        },
+        {
+          "file": "wasabi",
+          "bounds": [
+            40,
+            53,
+            160,
+            150
+          ]
+        },
+        {
+          "file": "pudding",
+          "bounds": [
+            42,
+            53,
+            158,
+            152
+          ]
+        },
+        {
+          "file": "green-tea-ice-cream",
+          "bounds": [
+            40,
+            51,
+            159,
+            141
+          ]
+        },
+        {
+          "file": "fruit",
+          "bounds": [
+            43,
+            63,
+            163,
+            136
+          ]
+        },
+        {
+          "file": "fruit-0",
+          "bounds": [
+            42,
+            63,
+            165,
+            134
+          ]
+        },
+        {
+          "file": "fruit-1",
+          "bounds": [
+            39,
+            64,
+            162,
+            134
+          ]
+        },
+        {
+          "file": "fruit-2",
+          "bounds": [
+            45,
+            40,
+            155,
+            158
+          ]
+        },
+        {
+          "file": "fruit-3",
+          "bounds": [
+            43,
+            63,
+            163,
+            136
+          ]
+        },
+        {
+          "file": "fruit-4",
+          "bounds": [
+            52,
+            44,
+            156,
+            160
+          ]
+        },
+        {
+          "file": "fruit-5",
+          "bounds": [
+            46,
+            39,
+            153,
+            158
+          ]
+        },
+        {
+          "file": "flipped",
+          "bounds": [
+            18,
+            47,
+            183,
+            154
+          ]
+        }
+      ]
+    }
+  }
+}
