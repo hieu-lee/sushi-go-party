@@ -1,0 +1,359 @@
+{
+ "stats": {
+  "high:undefined": {
+   "min": [
+    -0.44,
+    0,
+    -0.2518
+   ],
+   "max": [
+    0.44,
+    0.536,
+    0.2518
+   ],
+   "draws": 5,
+   "tris": 24446,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "high:0": {
+   "min": [
+    -0.44,
+    0,
+    -0.2518
+   ],
+   "max": [
+    0.44,
+    0.536,
+    0.2518
+   ],
+   "draws": 5,
+   "tris": 24446,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "high:1": {
+   "min": [
+    -0.44,
+    0,
+    -0.2518
+   ],
+   "max": [
+    0.44,
+    0.5543,
+    0.2518
+   ],
+   "draws": 5,
+   "tris": 24132,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "high:2": {
+   "min": [
+    -0.44,
+    0,
+    -0.2518
+   ],
+   "max": [
+    0.44,
+    0.4825,
+    0.2518
+   ],
+   "draws": 5,
+   "tris": 23592,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "high:3": {
+   "min": [
+    -0.44,
+    0,
+    -0.2518
+   ],
+   "max": [
+    0.44,
+    0.3583,
+    0.2543
+   ],
+   "draws": 5,
+   "tris": 24302,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "high:7": {
+   "min": [
+    -0.44,
+    0,
+    -0.2518
+   ],
+   "max": [
+    0.44,
+    0.536,
+    0.2518
+   ],
+   "draws": 5,
+   "tris": 24446,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "high:-1": {
+   "min": [
+    -0.44,
+    0,
+    -0.2518
+   ],
+   "max": [
+    0.44,
+    0.536,
+    0.2518
+   ],
+   "draws": 5,
+   "tris": 24446,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "low:undefined": {
+   "min": [
+    -0.44,
+    0,
+    -0.248
+   ],
+   "max": [
+    0.44,
+    0.5348,
+    0.248
+   ],
+   "draws": 5,
+   "tris": 4422,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "low:0": {
+   "min": [
+    -0.44,
+    0,
+    -0.248
+   ],
+   "max": [
+    0.44,
+    0.5348,
+    0.248
+   ],
+   "draws": 5,
+   "tris": 4422,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "low:1": {
+   "min": [
+    -0.44,
+    0,
+    -0.248
+   ],
+   "max": [
+    0.44,
+    0.5515,
+    0.248
+   ],
+   "draws": 5,
+   "tris": 4316,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "low:2": {
+   "min": [
+    -0.44,
+    0,
+    -0.248
+   ],
+   "max": [
+    0.44,
+    0.481,
+    0.248
+   ],
+   "draws": 5,
+   "tris": 4232,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "low:3": {
+   "min": [
+    -0.44,
+    0,
+    -0.248
+   ],
+   "max": [
+    0.44,
+    0.356,
+    0.253
+   ],
+   "draws": 5,
+   "tris": 4342,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "low:7": {
+   "min": [
+    -0.44,
+    0,
+    -0.248
+   ],
+   "max": [
+    0.44,
+    0.5348,
+    0.248
+   ],
+   "draws": 5,
+   "tris": 4422,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  },
+  "low:-1": {
+   "min": [
+    -0.44,
+    0,
+    -0.248
+   ],
+   "max": [
+    0.44,
+    0.5348,
+    0.248
+   ],
+   "draws": 5,
+   "tris": 4422,
+   "nan": false,
+   "shared": true,
+   "materials": [
+    "onigiri-bamboo",
+    "onigiri-face",
+    "onigiri-nori",
+    "onigiri-rice",
+    "onigiri-takuan"
+   ]
+  }
+ },
+ "buildMsRun1": {
+  "high:0": 32.7,
+  "high:1": 27.1,
+  "high:2": 36.1,
+  "high:3": 31.8,
+  "low:0": 9.4,
+  "low:1": 12,
+  "low:2": 9.2,
+  "low:3": 11.5
+ },
+ "buildMsRun2": {
+  "high:0": 66.4,
+  "high:1": 64.1,
+  "high:2": 35.9,
+  "high:3": 26,
+  "low:0": 9.9,
+  "low:1": 10.2,
+  "low:2": 8.9,
+  "low:3": 6.4
+ },
+ "buildMsRun3": {
+  "high:0": 32.7,
+  "high:1": 23.1,
+  "high:2": 23.7,
+  "high:3": 26.6,
+  "low:0": 8.2,
+  "low:1": 7,
+  "low:2": 5.9,
+  "low:3": 8.1
+ },
+ "rebuildAfterDispose": {
+  "meshes": 5
+ }
+}
