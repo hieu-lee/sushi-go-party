@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Eel card comparison</title>
+<style>
+  body { margin: 0; background: #eee5d0; font: 12px/1.3 system-ui, sans-serif; color: #3b3227; }
+  #wrap { display: flex; gap: 10px; padding: 10px; align-items: flex-start; }
+  #card { width: 560px; height: 500px; object-fit: cover; object-position: 50% 62%; border-radius: 8px; image-rendering: auto; }
+  .label { font-weight: 600; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div><img id="card" src="/public/assets/reference/eel.png" alt="official crop" /><div class="label">Official crop (enlarged)</div></div>
+  <div><div id="stage"></div><div class="label" id="caption"></div></div>
+</div>
+<script type="module">
+// Dev-only harness: the eel at the card's viewing angle, beside the enlarged official crop.
+// Usage on the Vite dev server: /evidence/polish/eel/compare.html (?detail=low, ?elev=<camera elevation in degrees>)
+import * as THREE from '/node_modules/three/build/three.module.js';
+import { createFood, releaseFood, disposeFoodResources } from '/src/client/food.ts';
+
+const params = new URLSearchParams(location.search);
+const detail = params.get('detail') ?? 'high';
+const elev = Number(params.get('elev') ?? 18);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(640, 500);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.getElementById('stage').appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#eee5d0');
+scene.add(new THREE.HemisphereLight('#fff8e5', '#879e82', 2));
+const light = new THREE.DirectionalLight('#fff1d5', 3);
+light.position.set(3, 5, 4);
+scene.add(light);
+const camera = new THREE.PerspectiveCamera(26, 640 / 500, 0.01, 100);
+const food = createFood('eel', undefined, { detail });
+scene.add(food);
+const box = new THREE.Box3().setFromObject(food);
+const center = box.getCenter(new THREE.Vector3());
+const rad = THREE.MathUtils.degToRad(elev);
+camera.position.copy(center).add(new THREE.Vector3(0, Math.sin(rad), Math.cos(rad)).multiplyScalar(2.6));
+camera.lookAt(center);
+renderer.render(scene, camera);
+releaseFood(food);
+document.getElementById('caption').textContent = `${detail} detail, camera elevation ${elev}°`;
+window.__compare = { done: true };
+window.addEventListener('pagehide', () => { renderer.dispose(); disposeFoodResources(); }, { once: true });
+</script>
+</body>
+</html>
