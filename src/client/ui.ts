@@ -33,6 +33,7 @@ export function icon(name: string): string {
     star: '<path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z"/>',
     sound: '<path d="m11 4-6 5H2v6h3l6 5zm4 4q4 4 0 8m3-11q7 7 0 14"/>',
     exit: '<path d="M9 4H3v16h6m0-8h12m-5-5 5 5-5 5"/>',
+    more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] ?? paths.sushi}</svg>`;
 }
@@ -53,11 +54,9 @@ export const seatColors = [
   "#8d8776",
 ];
 export const brand = `<a class="brand" href="/" aria-label="Sushi Go Party home"><span class="brand-mark">${icon("sushi")}</span><span class="wordmark">Sushi Go!<small>PARTY AT THE TABLE</small></span></a>`;
-export const footer = `<footer class="footer"><span>2–8 FRIENDS <i>·</i> 3 ROUNDS <i>·</i> ENDLESS GOOD COMPANY</span><span class="footer-right"><span>A LITTLE SUSHI. A LOT OF HEART.</span><span class="seal">MADE TO<br>SHARE</span></span></footer>`;
-
 export function landingPanel(name: string, code: string): string {
-  return `<section class="hero-copy"><div class="eyebrow"><span class="live-dot"></span> THE TABLE IS SET</div><h1>Good food.<br><em>Great company.</em></h1><p>Pull up a seat. Pick your favorites.<br>Pass a little happiness around.</p><div class="tiny-rule"></div><div class="hero-note">YOUR FAVORITE SUSHI NIGHT, TOGETHER.</div></section>
-  <form class="host-panel" id="entry-form"><div class="panel-label">A SEAT AT THE TABLE</div><h2>${code ? "Your friends are waiting." : "Dinner is better together."}</h2><label class="field-label" for="player-name">WHAT SHOULD WE CALL YOU?</label><input id="player-name" name="name" maxlength="20" autocomplete="nickname" placeholder="Your name" required value="${escape(name)}"><button class="primary" type="submit" data-action="${code ? "join" : "create"}">${icon(code ? "people" : "plus")}${code ? "Join the table" : "Set a table"} ${icon("arrow")}</button>${code ? `<input type="hidden" id="room-code" value="${escape(code)}"><p class="panel-foot">TABLE ${escape(code)} · UP TO 8 FRIENDS</p><button class="small-button" type="button" data-action="home">Or start your own table</button>` : `<div class="divider">Already invited?</div><div class="join-row"><input id="room-code" aria-label="Table code" maxlength="8" placeholder="TABLE CODE" autocomplete="off"><button type="button" data-action="join" aria-label="Join table">${icon("arrow")}</button></div><p class="panel-foot">PRIVATE TABLES · NO ACCOUNT NEEDED</p>`}</form>`;
+  return `<section class="hero-copy"><h1>Good food.<br><em>Great company.</em></h1></section>
+  <form class="host-panel" id="entry-form"><label class="sr-only" for="player-name">Your name</label><input id="player-name" name="name" maxlength="20" autocomplete="nickname" placeholder="Your name" required value="${escape(name)}"><button class="primary" type="submit" data-action="${code ? "join" : "create"}">${icon(code ? "people" : "plus")}${code ? `Join table ${escape(code)}` : "Set a table"}</button>${code ? `<input type="hidden" id="room-code" value="${escape(code)}"><button class="small-button" type="button" data-action="home">Start your own table</button>` : `<div class="divider">or join</div><div class="join-row"><input id="room-code" aria-label="Table code" maxlength="8" placeholder="TABLE CODE" autocomplete="off"><button type="button" data-action="join" aria-label="Join table">${icon("arrow")}</button></div>`}</form>`;
 }
 
 export interface MenuDish {

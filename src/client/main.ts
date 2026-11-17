@@ -44,7 +44,6 @@ import {
   brand,
   dishImage,
   escape,
-  footer,
   icon,
   landingPanel,
   paperMenu,
@@ -135,9 +134,6 @@ const askLabel = (ask: CardAsk): string =>
     ? `Any ${DISHES[ask.type].name}`
     : dishName(ask.type, ask.variant);
 
-const sameAsk = (a: CardAsk, b: CardAsk): boolean =>
-  a.type === b.type && a.variant === b.variant;
-
 /* ------------------------------------------------------------------------------------------------
  * App state (UI-only; the server view is the single source of truth for the game)
  * ---------------------------------------------------------------------------------------------- */
@@ -162,6 +158,7 @@ interface UiState {
   busy: boolean;
   menuOpen: boolean;
   menuClosing: boolean;
+  moreOpen: boolean;
   inspectedPlayer: string | null;
   customOpen: boolean;
   customDraft: Menu;
@@ -179,7 +176,6 @@ interface UiState {
   useWasabi: boolean;
   choiceKey: string;
   choiceSel: string[];
-  askSel: CardAsk | null;
   entryError: string | null;
   lastEnded: ConnectionState["ended"];
   lastVoiceMessage: string | null;
@@ -195,6 +191,7 @@ const ui: UiState = {
   busy: false,
   menuOpen: false,
   menuClosing: false,
+  moreOpen: false,
   inspectedPlayer: null,
   customOpen: false,
   customDraft: structuredClone(DEFAULT_MENU),
@@ -212,7 +209,6 @@ const ui: UiState = {
   useWasabi: true,
   choiceKey: "",
   choiceSel: [],
-  askSel: null,
   entryError: null,
   lastEnded: null,
   lastVoiceMessage: null,
@@ -413,7 +409,8 @@ function reconcileGameState(
     game.phase === "draft" ? `${game.round}:${game.turn}` : ui.trayKey;
   if (trayKey !== ui.trayKey) {
     ui.trayKey = trayKey;
-    ui.covered = game.myPick === null && game.hand.length > 0;
+    ui.covered =
+      game.turn === 1 && game.myPick === null && game.hand.length > 0;
     ui.selected = null;
     ui.chopsticks = null;
     ui.spoon = null;
@@ -436,7 +433,6 @@ function reconcileGameState(
   if (key !== ui.choiceKey) {
     ui.choiceKey = key;
     ui.choiceSel = [];
-    ui.askSel = null;
     ui.useWasabi = true;
   }
 
@@ -559,23 +555,51 @@ function button(attrs: {
 }
 
 function micButton(state: Readonly<VoiceState>): string {
-  if (state.status === "on") {
-    return `${button({ action: "mic", label: state.micEnabled ? "Mute microphone" : "Unmute microphone", cls: `round-button${state.micEnabled ? " active" : ""}`, body: icon(state.micEnabled ? "mic" : "muted"), pressed: state.micEnabled })}${button({ action: "voice-leave", label: "Leave voice chat", cls: "round-button", body: icon("sound") })}`;
-  }
+  const on = state.status === "on";
   return button({
     action: "mic",
-    label:
-      state.status === "requesting"
+    label: on
+      ? state.micEnabled
+        ? "Mute microphone"
+        : "Unmute microphone"
+      : state.status === "requesting"
         ? "Waiting for microphone permission"
         : "Join voice chat",
-    cls: "round-button",
-    body: icon("mic"),
+    cls: `round-button tip${on && state.micEnabled ? " active" : ""}`,
+    body: icon(on && !state.micEnabled ? "muted" : "mic"),
+    pressed: on ? state.micEnabled : undefined,
     disabled: state.status === "requesting",
   });
 }
 
-function topbar(inTable: boolean, voiceState: Readonly<VoiceState>): string {
-  return `<header class="topbar">${brand}<div class="top-actions">${button({ action: "open-menu", label: "Show the menu", cls: "round-button menu-button", body: `${icon("menu")}<span>MENU</span>` })}${inTable ? `${micButton(voiceState)}${button({ action: "leave", label: "Leave table", cls: "round-button", body: icon("exit") })}` : ""}</div></header>`;
+function moreMenu(voiceState: Readonly<VoiceState>): string {
+  const toggle = `<button type="button" class="round-button tip" data-action="toggle-more" aria-label="Table options" aria-expanded="${ui.moreOpen}" aria-controls="more-panel">${icon("more")}</button>`;
+  const panel = ui.moreOpen
+    ? `<div class="more-panel" id="more-panel" role="group" aria-label="Table options">${voiceState.status === "on" ? button({ action: "voice-leave", label: "Leave voice chat", body: `${icon("sound")}<span>Leave voice</span>` }) : ""}${button({ action: "leave", label: "Leave table", body: `${icon("exit")}<span>Leave table</span>` })}</div>`
+    : "";
+  return `<div class="more">${toggle}${panel}</div>`;
+}
+
+/** Landing and lobby: brand on the left. In a match the left corner shows the round instead. */
+function topbar(
+  left: string,
+  inTable: boolean,
+  voiceState: Readonly<VoiceState>,
+): string {
+  const menu = inTable
+    ? button({
+        action: "open-menu",
+        label: "Show the menu",
+        cls: "round-button tip",
+        body: icon("menu"),
+      })
+    : button({
+        action: "open-menu",
+        label: "Show the menu",
+        cls: "round-button menu-button",
+        body: `${icon("menu")}<span>MENU</span>`,
+      });
+  return `<header class="topbar">${left}<div class="top-actions">${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState)}` : ""}</div></header>`;
 }
 
 function landing(connectionState: Readonly<ConnectionState>): string {
@@ -584,14 +608,13 @@ function landing(connectionState: Readonly<ConnectionState>): string {
     last && last !== ui.joinCode
       ? `<button class="small-button" type="button" data-action="resume" data-key="${escape(last)}">Back to table ${escape(last)}</button>`
       : "";
-  const panel = landingPanel(ui.name, ui.joinCode).replace(
+  return landingPanel(ui.name, ui.joinCode).replace(
     "</form>",
     `${ui.entryError ? `<p class="choice-error" role="alert">${escape(ui.entryError)}</p>` : ""}${resume}</form>`,
   );
-  return panel;
 }
 
-function lobby(room: RoomView, voiceState: Readonly<VoiceState>): string {
+function lobby(room: RoomView): string {
   const isHost = room.hostId === room.selfId;
   const count = room.players.length;
   const problem = validateMenu(room.menu, playerCountForMenu(room));
@@ -600,12 +623,12 @@ function lobby(room: RoomView, voiceState: Readonly<VoiceState>): string {
       ? "Waiting for at least one more friend."
       : validateMenu(room.menu, count);
   const preset = presetFor(room.menu);
-  const link = `${location.origin}/?room=${room.code}`;
   const seats = room.players
-    .map(
-      (p, i) =>
-        `<span title="${escape(p.name)}${p.connected ? "" : " (offline)"}" style="${p.connected ? "" : "opacity:.4"}">${avatar(p.name, i, p.id === room.hostId ? "host" : "")}</span>`,
-    )
+    .map((p, i) => {
+      const host = p.id === room.hostId;
+      const label = `${p.name}${p.id === room.selfId ? " (you)" : ""}${host ? ", host" : ""}${p.connected ? "" : ", offline"}`;
+      return `<span role="listitem" aria-label="${escape(label)}" title="${escape(label)}"${p.connected ? "" : ' class="offline"'}>${avatar(p.name, i, host ? "host" : "")}</span>`;
+    })
     .join("");
   const vacant = Array.from(
     { length: MAX_PLAYERS - count },
@@ -617,19 +640,18 @@ function lobby(room: RoomView, voiceState: Readonly<VoiceState>): string {
     return `<option value="${escape(p.id)}"${preset?.id === p.id ? " selected" : ""}${fits ? "" : " disabled"}>${escape(p.name)}${fits ? "" : ` · ${p.players.min}–${p.players.max}`}</option>`;
   }).join("");
   const picker = isHost
-    ? `<div class="preset-picker"><label for="preset-select">Menu</label><div class="lobby-menu-name"><select id="preset-select" data-change="preset"><option value="custom"${preset ? "" : " selected"} disabled>Custom menu</option>${presetOptions}</select>${button({ action: "open-custom", label: "Build a custom menu", cls: "icon-button", body: icon("menu") })}</div></div>`
-    : `<div class="preset-picker"><label>Menu</label><div class="lobby-menu-name"><strong>${escape(preset?.name ?? "Custom menu")}</strong>${button({ action: "open-menu", label: "Show the menu", cls: "icon-button", body: icon("menu") })}</div></div>`;
+    ? `<div class="preset-picker"><label for="preset-select">Menu</label><div class="lobby-menu-name"><select id="preset-select" data-change="preset"><option value="custom"${preset ? "" : " selected"} disabled>Custom menu</option>${presetOptions}</select>${button({ action: "open-custom", label: "Build a custom menu", cls: "icon-button tip", body: icon("menu") })}</div></div>`
+    : `<div class="preset-picker"><label>Menu</label><div class="lobby-menu-name"><strong>${escape(preset?.name ?? "Custom menu")}</strong>${button({ action: "open-menu", label: "Show the menu", cls: "icon-button tip", body: icon("menu") })}</div></div>`;
   const notes = [
     problem && isHost ? problem : "",
     isHost && startProblem && startProblem !== problem ? startProblem : "",
-    voiceState.message ?? "",
   ].filter(Boolean);
   const startButton = isHost
-    ? `<button class="primary coral" type="button" data-action="start"${startProblem ? " disabled" : ""} aria-label="Start the game">${icon("arrow")} Start dinner</button>`
-    : `<p class="room-meta" role="status">${icon("crown")} ${escape(nameOf(room, room.hostId))} will start the game.</p>`;
-  return `<section class="host-panel lobby" aria-label="Table ${escape(room.code)}"><div class="panel-label">TABLE CODE</div><div class="room-code" aria-label="Table code ${escape(room.code.split("").join(" "))}">${escape(room.code)}</div><div class="room-meta">${count} of ${MAX_PLAYERS} seated</div><div class="lobby-players" role="list" aria-label="Players">${seats}${vacant}</div>
-  <div class="copy-row">${button({ action: "copy-link", label: "Copy invite link", cls: "secondary", body: `${icon("link")} Invite link` })}</div><p class="link-text">${escape(link)}</p>${picker}
-  ${notes.map((n) => `<p class="lobby-note" role="status">${escape(n)}</p>`).join("")}<div style="margin-top:18px">${startButton}</div></section>`;
+    ? `<button class="primary coral" type="button" data-action="start"${startProblem ? " disabled" : ""}>${icon("arrow")} Start dinner</button>`
+    : `<p class="room-meta" role="status">${icon("crown")} Waiting for ${escape(nameOf(room, room.hostId))} to start</p>`;
+  return `<section class="host-panel lobby" aria-label="Table ${escape(room.code)}"><div class="room-code" aria-label="Table code ${escape(room.code.split("").join(" "))}"><small>Table</small>${escape(room.code)}</div><div class="lobby-players" role="list" aria-label="Players, ${count} of ${MAX_PLAYERS}">${seats}${vacant}</div>
+  <div class="copy-row">${button({ action: "copy-link", label: "Copy invite link", cls: "secondary", body: `${icon("link")} Invite link` })}</div>${picker}
+  ${notes.map((n) => `<p class="lobby-note" role="status">${escape(n)}</p>`).join("")}<div class="lobby-start">${startButton}</div></section>`;
 }
 
 function seatbar(room: RoomView, game: GameView): string {
@@ -657,7 +679,7 @@ function statusPill(game: GameView): string {
       : game.phase === "round-end"
         ? "Round over"
         : `Turn ${game.turn}`;
-  return `<div class="status-pill" role="status"><span class="round-dots" aria-hidden="true">${dots}</span><span>Round ${game.round} of ${total}</span><span>·</span><span>${turn}</span><span aria-label="${game.deckCount} cards in the deck">${icon("plate")} ${game.deckCount}</span></div>`;
+  return `<div class="status-pill" role="status"><span class="round-dots" aria-hidden="true">${dots}</span><span class="sr-only">Round ${game.round} of ${total},</span><span>${turn}</span></div>`;
 }
 
 function platesSummary(game: GameView): string {
@@ -686,75 +708,74 @@ function handList(game: GameView): string {
   return `<div class="a11y-hand${scene === null ? " visible" : ""}" role="group" aria-label="Your tray, pick a dish">${ui.covered ? "" : items}</div>`;
 }
 
-function dockDraft(
-  room: RoomView,
-  game: GameView,
-  me: PublicPlayer | undefined,
-): string {
-  if (game.myPick !== null) {
-    const picked = game.hand.find((c) => c.id === game.myPick);
-    const waiting = game.players.filter((p) => !p.ready).map((p) => p.name);
-    return `<div class="game-dock" role="group" aria-label="Pick placed"><div class="dock-copy"><strong>${icon("check")} ${escape(picked ? dishName(picked.type, picked.variant) : "Picked")}</strong><small>${waiting.length ? `Waiting for ${escape(waiting.join(", "))}` : "Revealing…"}</small></div>${button({ action: "unpick", label: "Change my pick", cls: "secondary", body: `${icon("close")} Change` })}</div>`;
-  }
-  if (game.hand.length === 0) return "";
-  if (ui.covered) {
-    return `<button class="tray-access" type="button" data-action="reveal-tray" data-autofocus aria-label="Open your tray to see your dishes" style="border:0">${icon("plate")} <span>Open your tray</span></button>`;
-  }
-  const selected = game.hand.find((c) => c.id === ui.selected);
-  const toggles = (["chopsticks", "spoon"] as const)
+function bonusToggles(game: GameView, me: PublicPlayer | undefined): string {
+  return (["chopsticks", "spoon"] as const)
     .flatMap((kind) => game.bonuses[kind].map((id) => ({ kind, id })))
     .filter(({ kind }) => kind === "spoon" || game.hand.length >= 2)
     .map(({ kind, id }) => {
       const active =
         kind === "chopsticks" ? ui.chopsticks === id : ui.spoon === id;
-      const order = room.game?.players
-        .find((p) => p.id === room.selfId)
-        ?.played.find((c) => c.id === id)?.as.order;
-      const name = DISHES[kind].name;
+      const order = me?.played.find((c) => c.id === id)?.as.order;
       return button({
         action: `toggle-${kind}`,
         key: id,
-        label: `${active ? "Stop using" : "Use"} ${name}${order ? ` number ${order}` : ""}`,
-        cls: "bonus-toggle",
+        label: `${DISHES[kind].name}${order ? ` ${order}` : ""}`,
+        cls: "bonus-toggle tip tip-up",
         pressed: active,
-        body: `${icon(kind === "chopsticks" ? "chopsticks" : "bowl")}<span>${name}${order ? ` ${order}` : ""}</span>`,
+        body: `${icon(kind === "chopsticks" ? "chopsticks" : "bowl")}${order ? `<span>${order}</span>` : ""}`,
       });
     })
     .join("");
-  let special = "";
-  if (selected?.type === "special-order") {
-    const targets = copyTargets(me);
-    if (targets.length > 0) {
-      const chosen = targets.find((t) => t.id === ui.copyId) ?? targets[0];
-      const options = targets
-        .map(
-          (t) =>
-            `<option value="${escape(t.id)}"${t.id === chosen?.id ? " selected" : ""}>${escape(playedLabel(t))}</option>`,
-        )
-        .join("");
-      const wasabi =
-        chosen &&
-        chosen.as.type === "nigiri" &&
-        !chosen.flipped &&
-        emptyWasabiExists(me)
-          ? button({
-              action: "toggle-wasabi",
-              label: "Put the copy on your wasabi",
-              cls: "bonus-toggle",
-              pressed: ui.useWasabi,
-              body: `${icon("leaf")}<span>Wasabi</span>`,
-            })
-          : "";
-      special = `<div class="dock-slot"><label class="sr-only" for="copy-select">Copy which dish</label><select id="copy-select" data-change="copy-target">${options}</select>${wasabi}</div>`;
-    }
+}
+
+function copySelect(me: PublicPlayer | undefined): string {
+  const targets = copyTargets(me);
+  if (targets.length === 0) return "";
+  const chosen = targets.find((t) => t.id === ui.copyId) ?? targets[0];
+  const options = targets
+    .map(
+      (t) =>
+        `<option value="${escape(t.id)}"${t.id === chosen?.id ? " selected" : ""}>${escape(playedLabel(t))}</option>`,
+    )
+    .join("");
+  const wasabi =
+    chosen &&
+    chosen.as.type === "nigiri" &&
+    !chosen.flipped &&
+    emptyWasabiExists(me)
+      ? button({
+          action: "toggle-wasabi",
+          label: "Copy onto wasabi",
+          cls: "bonus-toggle tip tip-up",
+          pressed: ui.useWasabi,
+          body: icon("leaf"),
+        })
+      : "";
+  return `<div class="dock-slot"><label class="sr-only" for="copy-select">Copy which dish</label><select id="copy-select" data-change="copy-target">${options}</select>${wasabi}</div>`;
+}
+
+function dockDraft(game: GameView, me: PublicPlayer | undefined): string {
+  if (game.myPick !== null) {
+    const picked = game.hand.find((c) => c.id === game.myPick);
+    const waiting = game.players.filter((p) => !p.ready).map((p) => p.name);
+    const wait =
+      waiting.length === 0
+        ? "Revealing…"
+        : waiting.length <= 2
+          ? `Waiting for ${waiting.join(" & ")}`
+          : `Waiting for ${waiting.length} players`;
+    return `<div class="game-dock" role="group" aria-label="Pick placed"><span class="dock-pick">${icon("check")}${escape(picked ? dishName(picked.type, picked.variant) : "Picked")}</span><small class="dock-wait" role="status">${escape(wait)}</small>${button({ action: "unpick", label: "Change my pick", cls: "secondary", body: "Change" })}</div>`;
   }
-  const hint = selected
-    ? escape(dishName(selected.type, selected.variant))
-    : "Choose a dish";
-  const sub = selected
-    ? DISHES[selected.type].scoring
-    : "Click a dish on your tray";
-  return `<div class="game-dock" role="group" aria-label="Play a dish"><div class="dock-copy"><strong>${hint}</strong><small>${escape(sub)}</small></div>${toggles}${special}<button class="primary coral" type="button" data-action="play" aria-label="Play this dish"${selected ? "" : " disabled"} style="width:auto">${icon("check")} Play</button></div>${selected ? `<div class="selected-name" aria-hidden="true">${escape(dishName(selected.type, selected.variant))}</div>` : ""}`;
+  if (game.hand.length === 0) return "";
+  if (ui.covered) {
+    return `<button class="tray-access" type="button" data-action="reveal-tray" data-autofocus aria-label="Open your tray">${icon("plate")}<span>Open tray</span></button>`;
+  }
+  const selected = game.hand.find((c) => c.id === ui.selected);
+  const name = selected ? dishName(selected.type, selected.variant) : "";
+  const play = selected
+    ? `<button class="primary coral play" type="button" data-action="play" aria-label="Play ${escape(name)}" title="${escape(DISHES[selected.type].scoring)}">${icon("check")}<span>Play <b>${escape(name)}</b></span></button>`
+    : `<button class="primary coral play" type="button" data-action="play" disabled>Pick a dish</button>`;
+  return `<div class="game-dock" role="group" aria-label="Your turn">${bonusToggles(game, me)}${selected?.type === "special-order" ? copySelect(me) : ""}${play}</div>`;
 }
 
 function dockWaiting(room: RoomView, game: GameView): string {
@@ -763,22 +784,23 @@ function dockWaiting(room: RoomView, game: GameView): string {
     const label =
       game.phase === "finished" ? "Final scores" : `Round ${game.round} scores`;
     const next =
-      game.phase === "round-end" && isHost
-        ? button({
-            action: "next-round",
-            label: "Start the next round",
-            cls: "primary coral",
-            body: `${icon("arrow")} Next round`,
-            disabled: ui.busy,
-          })
-        : "";
-    return `<div class="game-dock" role="group" aria-label="${label}"><div class="dock-copy"><strong>${label}</strong><small>${game.phase === "round-end" && !isHost ? `Waiting for ${escape(nameOf(room, room.hostId))}` : " "}</small></div>${button({ action: "open-scores", label: `Show ${label}`, cls: "secondary", body: `${icon("crown")} Scores` })}${next}</div>`;
+      game.phase !== "round-end"
+        ? ""
+        : isHost
+          ? button({
+              action: "next-round",
+              label: "Start the next round",
+              cls: "primary coral",
+              body: `${icon("arrow")} Next round`,
+              disabled: ui.busy,
+            })
+          : `<small class="dock-wait" role="status">Waiting for ${escape(nameOf(room, room.hostId))}</small>`;
+    return `<div class="game-dock" role="group" aria-label="${label}">${button({ action: "open-scores", label: `Show ${label}`, cls: "secondary", body: `${icon("crown")} Scores` })}${next}</div>`;
   }
   const waiting = game.waitingFor;
-  const text = waiting
-    ? `${waiting === room.selfId ? "Your" : escape(nameOf(room, waiting)) + "'s"} choice`
-    : "Dishes revealed";
-  return `<div class="game-dock" role="status"><div class="dock-copy"><strong>${text}</strong><small>Special dishes at work…</small></div></div>`;
+  return waiting && waiting !== room.selfId
+    ? `<div class="game-dock quiet" role="status">${escape(nameOf(room, waiting))} is choosing…</div>`
+    : "";
 }
 
 function gameScreen(
@@ -788,10 +810,8 @@ function gameScreen(
 ): string {
   const me = game.players.find((p) => p.id === room.selfId);
   const dock =
-    game.phase === "draft"
-      ? dockDraft(room, game, me)
-      : dockWaiting(room, game);
-  return `${topbar(true, voiceState)}${statusPill(game)}${seatbar(room, game)}${dock}${handList(game)}${platesSummary(game)}`;
+    game.phase === "draft" ? dockDraft(game, me) : dockWaiting(room, game);
+  return `${topbar(statusPill(game), true, voiceState)}${seatbar(room, game)}${dock}${handList(game)}${platesSummary(game)}`;
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -801,75 +821,76 @@ function gameScreen(
 type DialogId =
   "choice" | "leave" | "voice" | "custom" | "menu" | "scores" | "plate";
 
+/** `title` is trusted HTML (callers escape names). `close` makes the shade and an X dismiss it. */
 function dialogShell(
-  id: string,
+  id: DialogId,
   title: string,
-  eyebrow: string,
   body: string,
+  close?: string,
 ): string {
-  return `<div class="modal-shade"><section class="choice-card" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="${id}" data-panel><div class="eyebrow">${eyebrow}</div><h2 id="dlg-title" tabindex="-1">${escape(title)}</h2>${body}</section></div>`;
+  const x = close
+    ? `<button type="button" class="close-button dialog-close" data-action="${close}" aria-label="Close">${icon("close")}</button>`
+    : "";
+  return `<div class="modal-shade"${close ? ` data-action="${close}"` : ""}><section class="choice-card" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="${id}" data-panel>${x}<h2 id="dlg-title" tabindex="-1"${id === "choice" ? " data-autofocus" : ""}>${title}</h2>${body}</section></div>`;
 }
 
 function cardButton(
   card: { id: string; type: DishKey; variant?: number },
   opts: {
     action: string;
-    selected: boolean;
+    selected?: boolean;
     disabled?: boolean;
     label?: string;
   },
 ): string {
   const name = dishName(card.type, card.variant);
-  return `<button type="button" data-action="${opts.action}" data-key="${escape(card.id)}" aria-pressed="${opts.selected}"${opts.disabled ? " disabled" : ""} aria-label="${escape(opts.label ?? name)}" class="${opts.selected ? "selected" : ""}">${dishChip(card.type, card.variant)}<span>${escape(name)}</span></button>`;
+  return `<button type="button" data-action="${opts.action}" data-key="${escape(card.id)}"${opts.selected === undefined ? "" : ` aria-pressed="${opts.selected}"`}${opts.disabled ? " disabled" : ""} aria-label="${escape(opts.label ?? name)}" class="${opts.selected ? "selected" : ""}">${dishChip(card.type, card.variant)}<span>${escape(name)}</span></button>`;
 }
 
 function plateDialog(game: GameView): string {
   const player = game.players.find((p) => p.id === ui.inspectedPlayer);
   if (!player) return "";
+  const tile = (type: DishKey | "flipped", variant: number | undefined, label: string) =>
+    `<article class="plate-tile">${dishChip(type, variant)}<span>${escape(label)}</span></article>`;
   const dishes = player.played
-    .map(
-      (card) =>
-        `<article class="plate-tile">${dishChip(card.flipped ? "flipped" : card.as.type, card.flipped ? undefined : card.as.variant)}<span>${escape(playedLabel(card))}${card.onWasabi ? " ×3" : ""}</span></article>`,
+    .map((card) =>
+      card.flipped
+        ? tile("flipped", undefined, playedLabel(card))
+        : tile(card.as.type, card.as.variant, `${playedLabel(card)}${card.onWasabi ? " ×3" : ""}`),
     )
     .join("");
   const desserts = player.desserts
-    .map(
-      (card) =>
-        `<article class="plate-tile">${dishChip(card.type, card.variant)}<span>${escape(dishName(card.type, card.variant))}</span></article>`,
-    )
+    .map((card) => tile(card.type, card.variant, dishName(card.type, card.variant)))
     .join("");
   return dialogShell(
     "plate",
-    player.name,
-    `${player.score} POINTS`,
-    `${dishes ? `<div class="choice-grid">${dishes}</div>` : "<p>The plate is waiting for its first dish.</p>"}${desserts ? `<div class="menu-section-title">DESSERTS KEPT</div><div class="choice-grid">${desserts}</div>` : ""}<div class="actions"><button class="primary" data-action="close-plate">${icon("arrow")} Back to the table</button></div>`,
+    `${escape(player.name)} <span class="dlg-score" aria-label="${player.score} points">${player.score}</span>`,
+    `${dishes ? `<div class="choice-grid">${dishes}</div>` : "<p>No dishes yet.</p>"}${desserts ? `<div class="menu-section-title">${icon("star")} Desserts</div><div class="choice-grid">${desserts}</div>` : ""}`,
+    "close-plate",
   );
 }
 
-function choiceDialog(
-  room: RoomView,
-  game: GameView,
-  choice: ChoiceView,
-): string {
-  const confirm = (label: string, enabled: boolean) =>
-    `<div class="actions"><button class="primary coral" type="button" data-action="confirm-choice"${enabled ? "" : " disabled"}>${icon("check")} ${label}</button></div>`;
+/**
+ * Pending special choices. Single-dish choices commit on the tap itself; only the
+ * multi-select takeout box needs a confirm button. Focus starts on the title so a
+ * stray key press cannot commit a dish.
+ */
+function choiceDialog(room: RoomView, choice: ChoiceView): string {
+  const title = (name: string, text: string) => `${icon(name)} ${escape(text)}`;
+  const grid = (label: string, cells: string) =>
+    `<div class="choice-grid" role="group" aria-label="${escape(label)}">${cells}</div>`;
   switch (choice.kind) {
-    case "chopsticks": {
-      const grid = choice.options
-        .map((c) =>
-          cardButton(c, {
-            action: "choose",
-            selected: ui.choiceSel[0] === c.id,
-          }),
-        )
-        .join("");
+    case "chopsticks":
       return dialogShell(
         "choice",
-        "Chopsticks! Second dish",
-        `${icon("chopsticks")} BONUS`,
-        `<div class="choice-grid" role="group" aria-label="Pick a second dish">${grid}</div>${confirm("Take it", ui.choiceSel.length === 1)}`,
+        title("chopsticks", "Take a second dish"),
+        grid(
+          "Second dish",
+          choice.options
+            .map((c) => cardButton(c, { action: "choose", label: `Take ${dishName(c.type, c.variant)}` }))
+            .join(""),
+        ),
       );
-    }
     case "spoon": {
       const types = [...new Set(choice.asks.map((a) => a.type))];
       const groups = types
@@ -879,7 +900,7 @@ function choiceDialog(
             .filter(({ ask }) => ask.type === type)
             .map(
               ({ ask, index }) =>
-                `<button type="button" data-action="choose-ask" data-key="${index}" aria-pressed="${ui.askSel !== null && sameAsk(ui.askSel, ask)}" class="${ui.askSel !== null && sameAsk(ui.askSel, ask) ? "selected" : ""}"><span>${escape(askLabel(ask))}</span></button>`,
+                `<button type="button" data-action="choose-ask" data-key="${index}" aria-label="Ask for ${escape(askLabel(ask))}"><span>${escape(askLabel(ask))}</span></button>`,
             )
             .join("");
           return `<div class="choice-group">${dishChip(type)}<span>${escape(DISHES[type].name)}</span></div><div class="choice-grid">${buttons}</div>`;
@@ -887,58 +908,53 @@ function choiceDialog(
         .join("");
       return dialogShell(
         "choice",
-        "Spoon! Ask for a dish",
-        `${icon("bowl")} BONUS`,
-        `<p>The first friend to your left holding it hands it over.</p><div class="scroll-content">${groups}</div>${confirm("Ask", ui.askSel !== null)}`,
+        title("bowl", "Ask for a dish"),
+        `<p>The nearest player to your left who has it hands it over.</p><div class="scroll-content">${groups}</div>`,
       );
     }
-    case "menu": {
-      const grid = choice.drawn
-        .map((c) =>
-          cardButton(c, {
-            action: "choose",
-            selected: ui.choiceSel[0] === c.id,
-            disabled: !choice.choosable.includes(c.id),
-          }),
-        )
-        .join("");
+    case "menu":
       return dialogShell(
         "choice",
-        "Menu! Order one dish",
-        `${icon("menu")} FOUR DRAWN`,
-        `<div class="choice-grid" role="group" aria-label="Drawn dishes">${grid}</div><p>Menus cannot be ordered again.</p>${confirm("Order it", ui.choiceSel.length === 1)}`,
+        title("menu", "Order one dish"),
+        grid(
+          "Drawn dishes",
+          choice.drawn
+            .map((c) => {
+              const ok = choice.choosable.includes(c.id);
+              const name = dishName(c.type, c.variant);
+              return cardButton(c, {
+                action: "choose",
+                disabled: !ok,
+                label: ok ? `Order ${name}` : `${name}, cannot be ordered`,
+              });
+            })
+            .join(""),
+        ),
       );
-    }
     case "copy": {
-      const target = choice.targets.find((t) => t.id === ui.choiceSel[0]);
-      const grid = choice.targets
-        .map((c) =>
-          cardButton(
-            { id: c.id, type: c.as.type, variant: c.as.variant },
-            {
-              action: "choose",
-              selected: ui.choiceSel[0] === c.id,
-              label: playedLabel(c),
-            },
-          ),
-        )
-        .join("");
       const wasabi =
-        target &&
-        target.as.type === "nigiri" &&
-        !target.flipped &&
-        choice.emptyWasabi
-          ? `<div class="actions">${button({ action: "toggle-wasabi", label: "Put the copy on your wasabi", cls: "bonus-toggle", pressed: ui.useWasabi, body: `${icon("leaf")}<span>On my wasabi</span>` })}</div>`
+        choice.emptyWasabi &&
+        choice.targets.some((t) => t.as.type === "nigiri" && !t.flipped)
+          ? `<div class="actions">${button({ action: "toggle-wasabi", label: "Put a copied nigiri on your wasabi", cls: "bonus-toggle", pressed: ui.useWasabi, body: `${icon("leaf")}<span>Nigiri on my wasabi</span>` })}</div>`
           : "";
       return dialogShell(
         "choice",
-        "Special order! Copy a dish",
-        `${icon("star")} COPY`,
-        `<div class="choice-grid" role="group" aria-label="Dishes you can copy">${grid}</div>${wasabi}${confirm("Copy it", target !== undefined)}`,
+        title("star", "Copy a dish"),
+        `${wasabi}${grid(
+          "Dishes you can copy",
+          choice.targets
+            .map((c) =>
+              cardButton(
+                { id: c.id, type: c.as.type, variant: c.as.variant },
+                { action: "choose", label: `Copy ${playedLabel(c)}` },
+              ),
+            )
+            .join(""),
+        )}`,
       );
     }
     case "takeout": {
-      const grid = choice.options
+      const cells = choice.options
         .map((c) =>
           cardButton(
             { id: c.id, type: c.as.type, variant: c.as.variant },
@@ -950,29 +966,24 @@ function choiceDialog(
           ),
         )
         .join("");
+      const count = ui.choiceSel.length;
       return dialogShell(
         "choice",
-        "Takeout box! Flip dishes",
-        `${icon("plate")} EACH WORTH 2`,
-        `<p>Boxed dishes are worth 2 each and stop counting as their dish.</p><div class="choice-grid" role="group" aria-label="Dishes to box">${grid}</div>${confirm(ui.choiceSel.length === 0 ? "Keep all" : `Box ${ui.choiceSel.length}`, true)}`,
+        title("plate", "Box dishes"),
+        `<p>Each boxed dish scores 2 instead.</p>${grid("Dishes to box", cells)}<div class="actions"><button class="primary coral" type="button" data-action="confirm-choice">${icon("check")} ${count === 0 ? "Keep all" : `Box ${count}`}</button></div>`,
       );
     }
-    case "give": {
-      const grid = choice.options
-        .map((c) =>
-          cardButton(c, {
-            action: "choose",
-            selected: ui.choiceSel[0] === c.id,
-          }),
-        )
-        .join("");
+    case "give":
       return dialogShell(
         "choice",
-        `${nameOf(room, choice.to)} used a spoon`,
-        `${icon("bowl")} ASKED FOR ${escape(askLabel(choice.ask)).toUpperCase()}`,
-        `<div class="choice-grid" role="group" aria-label="Choose which dish to hand over">${grid}</div>${confirm("Hand it over", ui.choiceSel.length === 1)}`,
+        title("bowl", `${nameOf(room, choice.to)} asks for ${askLabel(choice.ask)}`),
+        grid(
+          "Choose which dish to hand over",
+          choice.options
+            .map((c) => cardButton(c, { action: "choose", label: `Hand over ${dishName(c.type, c.variant)}` }))
+            .join(""),
+        ),
       );
-    }
     default: {
       const exhaustive: never = choice;
       return exhaustive;
@@ -1024,7 +1035,7 @@ function customDialog(room: RoomView): string {
   };
   const problem = validateMenu(draft, count);
   const body = `${group("Rolls", "pick 1", "roll", [draft.roll], "dish-roll")}${group("Appetizers", `pick 3 · ${draft.appetizers.length}/3`, "appetizer", draft.appetizers, "dish-appetizer")}${group("Specials", `pick 2 · ${draft.specials.length}/2`, "special", draft.specials, "dish-special")}${group("Dessert", "pick 1", "dessert", [draft.dessert], "dish-dessert")}${problem ? `<p class="choice-error" role="status">${escape(problem)}</p>` : ""}<div class="actions"><button class="secondary" type="button" data-action="close-custom">Cancel</button><button class="primary coral" type="button" data-action="apply-custom"${problem ? " disabled" : ""}>${icon("check")} Use this menu</button></div>`;
-  return `<div class="modal-shade"><section class="choice-card" style="width:520px" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="custom" data-panel><div class="eyebrow">${icon("menu")} YOUR OWN MENU</div><h2 id="dlg-title" tabindex="-1">Build the menu</h2><div class="scroll-content">${body}</div></section></div>`;
+  return `<div class="modal-shade"><section class="choice-card" style="width:520px" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="custom" data-panel><h2 id="dlg-title" tabindex="-1">${icon("menu")} Build the menu</h2><div class="scroll-content">${body}</div></section></div>`;
 }
 
 function leaveDialog(room: RoomView): string {
@@ -1032,17 +1043,17 @@ function leaveDialog(room: RoomView): string {
   return dialogShell(
     "leave",
     "Leave the table?",
-    `${icon("exit")} TABLE ${escape(room.code)}`,
-    `<p>${inGame ? "Your seat stays reserved. Come back with the same link on this device." : "You can rejoin with the invite link."}</p><div class="actions"><button class="secondary" type="button" data-action="cancel-leave" data-autofocus>Stay</button><button class="primary coral" type="button" data-action="confirm-leave">${icon("exit")} Leave</button></div>`,
+    `${inGame ? "<p>Your seat stays reserved on this device.</p>" : ""}<div class="actions"><button class="secondary" type="button" data-action="cancel-leave" data-autofocus>Stay</button><button class="primary coral" type="button" data-action="confirm-leave">${icon("exit")} Leave</button></div>`,
+    "cancel-leave",
   );
 }
 
 function voiceDialog(): string {
   return dialogShell(
     "voice",
-    "Talk with the table?",
-    `${icon("mic")} VOICE CHAT`,
-    `<p>Your microphone is only used for live voice chat with players at this table. Your browser will ask for permission. You can mute or leave at any time.</p><div class="actions"><button class="secondary" type="button" data-action="voice-cancel">Not now</button><button class="primary coral" type="button" data-action="voice-allow" data-autofocus>${icon("mic")} Allow microphone</button></div>`,
+    `${icon("mic")} Talk with the table?`,
+    `<p>Your microphone is shared live only with players at this table. Your browser will ask for permission. Mute or leave any time.</p><div class="actions"><button class="secondary" type="button" data-action="voice-cancel">Not now</button><button class="primary coral" type="button" data-action="voice-allow" data-autofocus>${icon("mic")} Allow microphone</button></div>`,
+    "voice-cancel",
   );
 }
 
@@ -1068,7 +1079,7 @@ function dialogHtml(id: DialogId | null, room: RoomView | null): string {
   switch (id) {
     case "choice":
       return room?.game?.choice
-        ? choiceDialog(room, room.game, room.game.choice)
+        ? choiceDialog(room, room.game.choice)
         : "";
     case "leave":
       return room ? leaveDialog(room) : "";
@@ -1163,16 +1174,17 @@ function render(): void {
   }
 
   const dialog = activeDialog(room);
+  if (dialog) ui.moreOpen = false;
   const focus = captureFocus();
   const wasOpen = lastDialog;
 
   let screen: string;
   let screenClass: string;
   if (!room) {
-    screen = `${topbar(false, voiceState)}${landing(state)}${footer}`;
+    screen = `${topbar(brand, false, voiceState)}${landing(state)}`;
     screenClass = "landing-screen";
   } else if (!game) {
-    screen = `${topbar(true, voiceState)}${lobby(room, voiceState)}${footer}`;
+    screen = `${topbar(brand, true, voiceState)}${lobby(room)}`;
     screenClass = "lobby-screen";
   } else {
     screen = gameScreen(room, game, voiceState);
@@ -1412,7 +1424,7 @@ function resetLocalGameState(): void {
   ui.choiceKey = ui.trayKey = ui.scoreKey = "";
   ui.revealMark = null;
   ui.choiceSel = [];
-  ui.askSel = null;
+  ui.moreOpen = false;
 }
 
 function submitPick(): Promise<boolean> {
@@ -1443,50 +1455,39 @@ function submitPick(): Promise<boolean> {
   return run(() => connection.act(action));
 }
 
-function submitChoice(): Promise<boolean> {
-  const current = currentGame();
-  const choice = current?.game.choice;
-  if (!current || !choice) return Promise.resolve(false);
-  const first = ui.choiceSel[0];
+/** Commits a single-dish choice (chopsticks, menu, copy, give) with the tapped card. */
+function chooseCard(cardId: string): Promise<boolean> {
+  const choice = currentGame()?.game.choice;
+  if (!choice) return Promise.resolve(false);
   switch (choice.kind) {
     case "chopsticks":
-      return first === undefined
-        ? Promise.resolve(false)
-        : run(() => connection.act({ type: "chopsticks", cardId: first }));
-    case "spoon": {
-      const ask = ui.askSel;
-      return ask === null
-        ? Promise.resolve(false)
-        : run(() => connection.act({ type: "spoon", ask }));
-    }
+      return choice.options.some((c) => c.id === cardId)
+        ? run(() => connection.act({ type: "chopsticks", cardId }))
+        : Promise.resolve(false);
     case "menu":
-      return first === undefined
-        ? Promise.resolve(false)
-        : run(() => connection.act({ type: "menu", cardId: first }));
+      return choice.choosable.includes(cardId)
+        ? run(() => connection.act({ type: "menu", cardId }))
+        : Promise.resolve(false);
     case "copy": {
-      if (first === undefined) return Promise.resolve(false);
-      const target = choice.targets.find((t) => t.id === first);
+      const target = choice.targets.find((t) => t.id === cardId);
+      if (!target) return Promise.resolve(false);
       const wasabi =
-        target !== undefined &&
-        target.as.type === "nigiri" &&
-        !target.flipped &&
-        choice.emptyWasabi;
+        target.as.type === "nigiri" && !target.flipped && choice.emptyWasabi;
       return run(() =>
         connection.act(
           wasabi
-            ? { type: "copy", cardId: first, useWasabi: ui.useWasabi }
-            : { type: "copy", cardId: first },
+            ? { type: "copy", cardId, useWasabi: ui.useWasabi }
+            : { type: "copy", cardId },
         ),
       );
     }
-    case "takeout": {
-      const cardIds = [...ui.choiceSel];
-      return run(() => connection.act({ type: "takeout", cardIds }));
-    }
     case "give":
-      return first === undefined
-        ? Promise.resolve(false)
-        : run(() => connection.act({ type: "give", cardId: first }));
+      return choice.options.some((c) => c.id === cardId)
+        ? run(() => connection.act({ type: "give", cardId }))
+        : Promise.resolve(false);
+    case "spoon":
+    case "takeout":
+      return Promise.resolve(false);
     default: {
       const exhaustive: never = choice;
       return exhaustive;
@@ -1529,6 +1530,11 @@ function copyLink(code: string): void {
   if (navigator.clipboard?.writeText)
     navigator.clipboard.writeText(link).then(done, () => toast(link));
   else toast(link);
+}
+
+/** Items in the table-options popover disappear on use; focus goes back to its toggle. */
+function focusMoreToggle(): void {
+  uiEl.querySelector<HTMLElement>('[data-action="toggle-more"]')?.focus();
 }
 
 const handlers = {
@@ -1596,8 +1602,16 @@ const handlers = {
     if (room) copyLink(room.code);
   },
   start: () => void run(() => connection.start()),
+  "toggle-more": () => {
+    ui.moreOpen = !ui.moreOpen;
+    render();
+    if (ui.moreOpen)
+      uiEl.querySelector<HTMLElement>(".more-panel button")?.focus();
+  },
   leave: () => {
+    ui.moreOpen = false;
     ui.leaveAsk = true;
+    focusMoreToggle();
     render();
   },
   "cancel-leave": () => {
@@ -1633,8 +1647,11 @@ const handlers = {
     render();
   },
   "voice-leave": () => {
+    ui.moreOpen = false;
     voice.disable();
     announce("Left voice chat");
+    render();
+    focusMoreToggle();
   },
   "reveal-tray": () => {
     ui.covered = false;
@@ -1672,12 +1689,7 @@ const handlers = {
   },
   play: () => void submitPick(),
   unpick: () => void run(() => connection.act({ type: "unpick" })),
-  choose: (el) => {
-    const id = el.dataset.key;
-    if (id === undefined) return;
-    ui.choiceSel = ui.choiceSel[0] === id ? [] : [id];
-    render();
-  },
+  choose: (el) => void chooseCard(el.dataset.key ?? ""),
   "toggle-takeout": (el) => {
     const id = el.dataset.key;
     if (id === undefined) return;
@@ -1688,11 +1700,14 @@ const handlers = {
     const choice = currentGame()?.game.choice;
     if (choice?.kind !== "spoon") return;
     const ask = choice.asks[Number(el.dataset.key)];
-    if (!ask) return;
-    ui.askSel = ask;
-    render();
+    if (ask) void run(() => connection.act({ type: "spoon", ask }));
   },
-  "confirm-choice": () => void submitChoice(),
+  "confirm-choice": () => {
+    const choice = currentGame()?.game.choice;
+    const cardIds = [...ui.choiceSel];
+    if (choice?.kind === "takeout")
+      void run(() => connection.act({ type: "takeout", cardIds }));
+  },
   "open-scores": () => {
     ui.scoresOpen = true;
     render();
@@ -1769,7 +1784,30 @@ uiEl.addEventListener("change", (event) => {
   }
 });
 
+// Capture-phase click (not pointerdown) so the re-render cannot swallow the click itself.
+document.addEventListener(
+  "click",
+  (event) => {
+    if (
+      ui.moreOpen &&
+      !(event.target instanceof Element && event.target.closest(".more"))
+    ) {
+      ui.moreOpen = false;
+      uiEl.querySelector(".more-panel")?.remove();
+      uiEl.querySelector('[data-action="toggle-more"]')?.setAttribute("aria-expanded", "false");
+    }
+  },
+  true,
+);
+
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && ui.moreOpen) {
+    event.preventDefault();
+    ui.moreOpen = false;
+    render();
+    focusMoreToggle();
+    return;
+  }
   const dialog = uiEl.querySelector("[role=dialog]");
   if (!(dialog instanceof HTMLElement)) return;
   if (event.key === "Escape") {
@@ -1788,7 +1826,11 @@ document.addEventListener("keydown", (event) => {
     render();
     return;
   }
-  if (event.key !== "Tab") return;
+  if (event.key === "Tab") trapTab(dialog, event);
+});
+
+/** Keeps Tab inside an open dialog, including Shift+Tab from its focused title (tabindex -1). */
+function trapTab(dialog: HTMLElement, event: KeyboardEvent): void {
   const items = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
   const first = items[0];
   const last = items[items.length - 1];
@@ -1797,14 +1839,14 @@ document.addEventListener("keydown", (event) => {
   if (!(active instanceof HTMLElement) || !dialog.contains(active)) {
     event.preventDefault();
     first.focus();
-  } else if (event.shiftKey && active === first) {
+  } else if (event.shiftKey && (active === first || !items.includes(active))) {
     event.preventDefault();
     last.focus();
   } else if (!event.shiftKey && active === last) {
     event.preventDefault();
     first.focus();
   }
-});
+}
 
 /* ------------------------------------------------------------------------------------------------
  * Connection and voice wiring

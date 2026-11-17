@@ -48,10 +48,11 @@ export default function verifyGameUi({ bonuses = true, preferSpecials = true, sc
     }
     if (root.querySelector('[data-dialog="choice"]')) {
       choicesSeen.add(root.querySelector('[data-dialog="choice"] h2')?.textContent ?? 'choice');
-      if (root.querySelector('[data-action="confirm-choice"]:not([disabled])') && !root.querySelector('[data-action="choose"][aria-pressed="true"]') && click('[data-action="choose"]:not([disabled])')) return;
-      if (click('[data-action="confirm-choice"]:not([disabled])')) return;
+      // Single-dish choices commit on tap; box one dish before confirming takeout.
+      if (!root.querySelector('[data-action="toggle-takeout"][aria-pressed="true"]') && click('[data-action="toggle-takeout"]:not([disabled])')) return;
       if (click('[data-action="choose"]:not([disabled])')) return;
-      click('[data-action="choose-ask"]:not([disabled])');
+      if (click('[data-action="choose-ask"]:not([disabled])')) return;
+      click('[data-action="confirm-choice"]:not([disabled])');
       return;
     }
     if (scoreHoldMs > 0 && root.querySelector('[data-action="next-round"]:not([disabled])')) {
