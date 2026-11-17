@@ -1,0 +1,11 @@
+{
+  "source": "createFood('pudding', undefined, { detail }) in the task-owned browser page on the Vite dev server. coldBuildMs are four builds, each after disposeFoodResources(); the first includes JIT warm-up.",
+  "before": {
+    "high": { "drawCalls": 9, "triangles": 4386, "materials": ["caramel", "cream", "custard", "face-blush", "face-ink", "glaze-coral", "pineapple-crown", "seed", "strawberry"], "min": [-0.43, 0, -0.43], "max": [0.43, 0.617, 0.43], "coldBuildMs": [12.5, 6.7, 6.7, 6.7] },
+    "low": { "drawCalls": 9, "triangles": 4386, "materials": ["caramel", "cream", "custard", "face-blush", "face-ink", "glaze-coral", "pineapple-crown", "seed", "strawberry"], "min": [-0.43, 0, -0.43], "max": [0.43, 0.617, 0.43], "coldBuildMs": [6.2, 5.8, 7.2, 5.4] }
+  },
+  "after": {
+    "high": { "drawCalls": 8, "triangles": 21032, "materials": ["pudding-blush", "pudding-calyx", "pudding-caramel", "pudding-custard", "pudding-face-ink", "pudding-plate", "pudding-seed", "pudding-strawberry"], "min": [-0.441, 0, -0.441], "max": [0.441, 0.583, 0.441], "coldBuildMs": [64, 39.6, 32.8, 34.1] },
+    "low": { "drawCalls": 7, "triangles": 6088, "materials": ["pudding-blush", "pudding-calyx", "pudding-caramel", "pudding-custard", "pudding-face-ink", "pudding-plate", "pudding-strawberry"], "min": [-0.441, 0, -0.441], "max": [0.441, 0.58, 0.441], "coldBuildMs": [10.6, 10.7, 11.1, 11.9] }
+  }
+}

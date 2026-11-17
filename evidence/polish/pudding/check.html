@@ -1,0 +1,197 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Pudding geometry checks</title>
+</head>
+<body>
+<script type="module">
+// Dev-only geometry checks on the real merged meshes of createFood('pudding') at both detail levels.
+// Usage on the Vite dev server: /evidence/polish/pudding/check.html (window.__check holds the result, source of check.json).
+// A few recipe facts are mirrored here to split the merged meshes: the plate floor height, the number of segments
+// round the custard and caramel at each detail level (their columns share angles), the 60 vertices of each seed, and
+// that the berry's last vertex is its pole at the calyx end, where the stem is meant to sink into the berry.
+// If those change in the recipe, change them here.
+import * as THREE from '/node_modules/three/build/three.module.js';
+import { createFood, releaseFood, disposeFoodResources } from '/src/client/food.ts';
+
+const FLOOR = 0.022;
+const SEGMENTS = { high: 72, low: 48 };
+const SEED_VERTICES = 60;
+const VARIANTS = [undefined, 0, 1, 2, 7];
+
+const ray = new THREE.Raycaster();
+// Rays are nudged a few micrometres sideways so they never run exactly along a shared triangle edge.
+const NUDGE = new THREE.Vector3(3e-6, 2e-6, 7e-6);
+const hit = (mesh, origin, dir, far = 10) => {
+  ray.set(origin.clone().add(NUDGE), dir.clone().normalize());
+  ray.near = 0;
+  ray.far = far;
+  return ray.intersectObject(mesh, false)[0] ?? null;
+};
+const byMaterial = (food, name) => {
+  let found = null;
+  food.traverse((o) => { if (o.isMesh && o.material.name === name) found = o; });
+  return found;
+};
+/** The same geometry with a double-sided material, for rays that start inside a surface. */
+const twoSided = (mesh) => new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+const positions = (mesh) => {
+  const p = mesh.geometry.getAttribute('position');
+  return Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i));
+};
+const normals = (mesh) => {
+  const n = mesh.geometry.getAttribute('normal');
+  return Array.from({ length: n.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(n, i));
+};
+const round = (v, d = 4) => +v.toFixed(d);
+const range = (values) => values.length ? [round(Math.min(...values)), round(Math.max(...values))] : null;
+
+/** How far a point lies inside a surface of revolution, along a horizontal ray toward the axis (positive = inside). */
+const depthInside = (mesh, v) => {
+  const dir = new THREE.Vector3(v.x, 0, v.z).normalize();
+  const origin = v.clone().addScaledVector(dir, 1);
+  const h = hit(mesh, origin, dir.clone().negate());
+  return h ? origin.distanceTo(v) - h.distance : null;
+};
+/** How far a point lies inside a closed star-shaped surface, along the ray from its centre (positive = inside). */
+const depthFromCentre = (mesh2, centre, v) => {
+  const dir = v.clone().sub(centre);
+  const h = hit(mesh2, centre, dir);
+  return h ? h.distance - dir.length() : null;
+};
+/** Column of a point on the custard or caramel: both are revolved on the same column angles. */
+const column = (v, n) => {
+  const theta = Math.atan2(v.x, v.z);
+  return ((Math.round(((theta - Math.PI) / (Math.PI * 2)) * n) % n) + n) % n;
+};
+
+function checkDetail(detail) {
+  const food = createFood('pudding', undefined, { detail });
+  food.updateMatrixWorld(true);
+  const parts = Object.fromEntries(['plate', 'custard', 'caramel', 'face-ink', 'blush', 'strawberry', 'calyx', 'seed']
+    .map((name) => [name, byMaterial(food, `pudding-${name}`)]));
+  const out = { detail, parts: Object.fromEntries(Object.entries(parts).map(([k, m]) => [k, m ? m.geometry.getAttribute('position').count : 0])) };
+  const n = SEGMENTS[detail];
+
+  // Caramel edge: the lowest caramel vertex in every column is sunk into the custard.
+  const caramel = positions(parts.caramel);
+  const edgeY = new Array(n).fill(Infinity);
+  const edgeVertex = new Array(n).fill(null);
+  for (const v of caramel) {
+    if (Math.hypot(v.x, v.z) < 0.05) continue;
+    const c = column(v, n);
+    if (v.y < edgeY[c]) { edgeY[c] = v.y; edgeVertex[c] = v; }
+  }
+  const edgeDepth = edgeVertex.map((v) => v ? depthInside(parts.custard, v) : null);
+  out.caramelEdge = {
+    columns: edgeVertex.filter(Boolean).length, expected: n, heightRange: range(edgeY),
+    depthInsideCustard: range(edgeDepth.filter((d) => d !== null)),
+    ok: edgeVertex.every(Boolean) && edgeDepth.every((d) => d !== null && d > 0 && d < 0.004),
+  };
+
+  // Coverage: every custard vertex more than 0.02 above its column's caramel edge lies under the caramel.
+  const shell = twoSided(parts.caramel);
+  const custard = positions(parts.custard), custardNormals = normals(parts.custard);
+  const cover = [];
+  let uncovered = 0, tested = 0;
+  custard.forEach((v, i) => {
+    if (v.y < edgeY[column(v, n)] + 0.02) return;
+    tested++;
+    const h = hit(shell, v, custardNormals[i], 0.05);
+    if (h) cover.push(h.distance);
+    else uncovered++;
+  });
+  out.caramelCover = { tested, uncovered, thicknessAbove: range(cover), ok: uncovered === 0 && Math.min(...cover) > 0.004 };
+
+  // Face: ink features dome out of the custard and sink at their outlines; the blush sits just off it.
+  const inkVerts = positions(parts['face-ink']);
+  const ink = inkVerts.map((v) => depthInside(parts.custard, v));
+  out.faceInk = {
+    vertices: ink.length, depthInsideCustard: range(ink.filter((d) => d !== null)),
+    ok: ink.every((d) => d !== null && d > -0.006 && d < 0.002) && Math.max(...ink) > 0 && Math.min(...ink) < -0.003,
+  };
+  const blushVerts = positions(parts.blush);
+  const blush = blushVerts.map((v) => depthInside(parts.custard, v));
+  out.blush = { vertices: blush.length, depthInsideCustard: range(blush), ok: blush.every((d) => d !== null && d < -0.0004 && d > -0.003) };
+  // The caramel's edge stays clear above every face vertex in the same column, in both neighbouring columns.
+  const clearance = [...inkVerts, ...blushVerts].map((v) => {
+    const theta = Math.atan2(v.x, v.z), c = ((theta - Math.PI) / (Math.PI * 2)) * n;
+    return Math.min(edgeY[((Math.floor(c) % n) + n) % n], edgeY[((Math.ceil(c) % n) + n) % n]) - v.y;
+  });
+  out.faceClearOfCaramel = { minimumGap: round(Math.min(...clearance)), ok: Math.min(...clearance) > 0.005 };
+
+  // Strawberry: it rests in the caramel, sinking a little, and never sinks through the cap.
+  const berry = positions(parts.strawberry);
+  const sink = berry.map((v) => {
+    const top = hit(parts.caramel, new THREE.Vector3(v.x, 2, v.z), new THREE.Vector3(0, -1, 0));
+    return top ? top.point.y - v.y : null;
+  }).filter((d) => d !== null);
+  out.strawberryRest = { deepestInCaramel: round(Math.max(...sink)), ok: Math.max(...sink) > 0.002 && Math.max(...sink) < 0.012 };
+
+  // Calyx and seeds against the berry, measured along rays from the berry's centre.
+  const centre = berry.reduce((a, v) => a.add(v), new THREE.Vector3()).divideScalar(berry.length);
+  const body = twoSided(parts.strawberry);
+  const calyxVerts = positions(parts.calyx);
+  const top = berry[berry.length - 1];
+  const calyx = calyxVerts.map((v) => ({ v, d: depthFromCentre(body, centre, v) }));
+  const inside = calyx.filter(({ d }) => d !== null && d > 0);
+  out.calyx = {
+    vertices: calyx.length, insideBerry: inside.length, deepestInside: inside.length ? round(Math.max(...inside.map(({ d }) => d))) : 0,
+    insideFartherThan12mmFromCalyxMiddle: inside.filter(({ v }) => v.distanceTo(top) > 0.012).length,
+    ok: inside.every(({ v, d }) => v.distanceTo(top) <= 0.012 && d < 0.003),
+  };
+  if (parts.seed) {
+    const seedVerts = positions(parts.seed);
+    const seeds = [];
+    for (let k = 0; k < seedVerts.length; k += SEED_VERTICES) {
+      const depths = seedVerts.slice(k, k + SEED_VERTICES).map((v) => depthFromCentre(body, centre, v));
+      seeds.push([Math.min(...depths), Math.max(...depths)]);
+    }
+    out.seeds = {
+      count: seeds.length, outerMostHeight: range(seeds.map(([lo]) => -lo)), innerMostDepth: range(seeds.map(([, hi]) => hi)),
+      ok: seedVerts.length % SEED_VERTICES === 0 && seeds.every(([lo, hi]) => lo < 0 && hi > 0),
+    };
+  } else out.seeds = { count: 0, ok: detail === 'low' };
+
+  // Custard stands in the plate's floor; the plate's base is at y = 0.
+  const plateTop = hit(parts.plate, new THREE.Vector3(0.15, 2, 0.02), new THREE.Vector3(0, -1, 0))?.point.y ?? null;
+  const custardBox = new THREE.Box3().setFromBufferAttribute(parts.custard.geometry.getAttribute('position'));
+  const box = new THREE.Box3().setFromObject(food);
+  out.base = {
+    plateFloor: plateTop === null ? null : round(plateTop), custardBottom: round(custardBox.min.y), modelMin: box.min.toArray().map((v) => round(v, 3)),
+    modelMax: box.max.toArray().map((v) => round(v, 3)),
+    ok: plateTop !== null && Math.abs(plateTop - FLOOR) < 1e-3 && custardBox.min.y < plateTop && Math.abs(box.min.y) < 1e-6,
+  };
+
+  // Every variant value builds the same geometry; clones share geometry and materials; no NaN anywhere.
+  const signature = (f) => {
+    const parts = [];
+    f.traverse((o) => { if (o.isMesh) parts.push(o.material.name + ':' + Array.from(o.geometry.getAttribute('position').array, (x) => x.toFixed(5)).join(',')); });
+    return parts.sort().join('|');
+  };
+  const reference = signature(food);
+  const variants = VARIANTS.map((v) => { const f = createFood('pudding', v, { detail }); const same = signature(f) === reference; releaseFood(f); return same; });
+  const clone = createFood('pudding', undefined, { detail });
+  const shared = [];
+  food.traverse((o) => { if (o.isMesh) shared.push(o); });
+  const cloned = [];
+  clone.traverse((o) => { if (o.isMesh) cloned.push(o); });
+  let nan = false;
+  food.traverse((o) => { if (o.isMesh && Array.from(o.geometry.getAttribute('position').array).some((x) => !Number.isFinite(x))) nan = true; });
+  const clonesShareResources = cloned.length === shared.length && cloned.length > 0
+    && cloned.every((o, i) => o.geometry === shared[i].geometry && o.material === shared[i].material);
+  out.variants = { identical: variants, clonesShareResources, nan, ok: variants.every(Boolean) && clonesShareResources && !nan };
+  releaseFood(clone);
+  releaseFood(food);
+  out.ok = Object.values(out).every((v) => typeof v !== 'object' || v === null || v.ok !== false);
+  return out;
+}
+
+const result = { high: checkDetail('high'), low: checkDetail('low') };
+result.ok = result.high.ok && result.low.ok;
+window.__check = result;
+window.addEventListener('pagehide', () => disposeFoodResources(), { once: true });
+</script>
+</body>
+</html>
