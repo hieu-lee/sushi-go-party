@@ -1,0 +1,24 @@
+{
+  "base": "dae673c src/client/main.ts + style.css (unmodified)",
+  "note": "Same verifiers, run in a private task-browser context at 390x844 touch against the old UI.",
+  "verifyLobbyMenuRules (table with the host and extra socket seats)": {
+    "ok": false,
+    "failed": [
+      "lone host cannot pick spoon presets (Master Menu, Points Platter, Cutthroat Combo, Big Banquet were all enabled; the server then answers: Spoon cannot be used in a 2 player game (3-8 players only).)",
+      "preset menu strip shows spoon and takeout (no menu is shown to the table in the lobby, strip = [])",
+      "apply control is on screen without scrolling (Use this menu at y=878..924 in an 844px viewport)",
+      "category counts shown",
+      "custom menu strip (strip = [])",
+      "illegal selected dish stays deselectable (Spoon selected + disabled after a seat left)",
+      "apply enabled once legal",
+      "lobby flow completed: timeout: custom applied for two seats"
+    ]
+  },
+  "verify-choice-render-browser.mjs (real engine states, shipped renderers)": {
+    "ok": false,
+    "failures": [
+      "takeout menu=box seed=1: nigiri on wasabi looks like a bare nigiri: Salmon Nigiri",
+      "spoon menu=utensils seed=1: ask tiles are oversized"
+    ]
+  }
+}

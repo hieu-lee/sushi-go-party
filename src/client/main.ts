@@ -129,6 +129,10 @@ function playedLabel(card: PlayedCard): string {
   return dishName(card.type, card.variant);
 }
 
+/** A played card as a chooser must tell it apart: identical dishes differ by the wasabi they sit on. */
+const cardLabel = (card: PlayedCard): string =>
+  `${playedLabel(card)}${card.onWasabi ? " on wasabi" : ""}`;
+
 const askLabel = (ask: CardAsk): string =>
   ask.variant === undefined
     ? `Any ${DISHES[ask.type].name}`
@@ -433,7 +437,6 @@ function reconcileGameState(
   if (key !== ui.choiceKey) {
     ui.choiceKey = key;
     ui.choiceSel = [];
-    ui.useWasabi = true;
   }
 
   const seen: Seen = fresh ? ui.seen : { kind: "none" };
@@ -614,10 +617,21 @@ function landing(connectionState: Readonly<ConnectionState>): string {
   );
 }
 
+function menuStrip(menu: Menu): string {
+  const dishes = menuDishKeys(menu)
+    .map(
+      (type) =>
+        `<li title="${escape(DISHES[type].name)}">${dishChip(type)}<span class="sr-only">${escape(DISHES[type].name)}</span></li>`,
+    )
+    .join("");
+  return `<ul class="menu-strip" aria-label="Tonight's dishes">${dishes}</ul>`;
+}
+
 function lobby(room: RoomView): string {
   const isHost = room.hostId === room.selfId;
   const count = room.players.length;
-  const problem = validateMenu(room.menu, playerCountForMenu(room));
+  const seatCount = playerCountForMenu(room);
+  const problem = validateMenu(room.menu, seatCount);
   const startProblem =
     count < MIN_PLAYERS
       ? "Waiting for at least one more friend."
@@ -635,22 +649,20 @@ function lobby(room: RoomView): string {
     () => `<span class="avatar vacant" aria-hidden="true">+</span>`,
   ).join("");
   const presetOptions = PRESET_MENUS.map((p) => {
-    const fits =
-      count < MIN_PLAYERS || (count >= p.players.min && count <= p.players.max);
+    const fits = seatCount >= p.players.min && seatCount <= p.players.max;
     return `<option value="${escape(p.id)}"${preset?.id === p.id ? " selected" : ""}${fits ? "" : " disabled"}>${escape(p.name)}${fits ? "" : ` · ${p.players.min}–${p.players.max}`}</option>`;
   }).join("");
   const picker = isHost
     ? `<div class="preset-picker"><label for="preset-select">Menu</label><div class="lobby-menu-name"><select id="preset-select" data-change="preset"><option value="custom"${preset ? "" : " selected"} disabled>Custom menu</option>${presetOptions}</select>${button({ action: "open-custom", label: "Build a custom menu", cls: "icon-button tip", body: icon("menu") })}</div></div>`
     : `<div class="preset-picker"><label>Menu</label><div class="lobby-menu-name"><strong>${escape(preset?.name ?? "Custom menu")}</strong>${button({ action: "open-menu", label: "Show the menu", cls: "icon-button tip", body: icon("menu") })}</div></div>`;
-  const notes = [
-    problem && isHost ? problem : "",
-    isHost && startProblem && startProblem !== problem ? startProblem : "",
-  ].filter(Boolean);
+  const notes = [problem, startProblem !== problem ? startProblem : ""].filter(
+    Boolean,
+  );
   const startButton = isHost
     ? `<button class="primary coral" type="button" data-action="start"${startProblem ? " disabled" : ""}>${icon("arrow")} Start dinner</button>`
     : `<p class="room-meta" role="status">${icon("crown")} Waiting for ${escape(nameOf(room, room.hostId))} to start</p>`;
   return `<section class="host-panel lobby" aria-label="Table ${escape(room.code)}"><div class="room-code" aria-label="Table code ${escape(room.code.split("").join(" "))}"><small>Table</small>${escape(room.code)}</div><div class="lobby-players" role="list" aria-label="Players, ${count} of ${MAX_PLAYERS}">${seats}${vacant}</div>
-  <div class="copy-row">${button({ action: "copy-link", label: "Copy invite link", cls: "secondary", body: `${icon("link")} Invite link` })}</div>${picker}
+  <div class="copy-row">${button({ action: "copy-link", label: "Copy invite link", cls: "secondary", body: `${icon("link")} Invite link` })}</div>${picker}${menuStrip(room.menu)}
   ${notes.map((n) => `<p class="lobby-note" role="status">${escape(n)}</p>`).join("")}<div class="lobby-start">${startButton}</div></section>`;
 }
 
@@ -686,7 +698,7 @@ function platesSummary(game: GameView): string {
   const rows = game.players
     .map(
       (p) =>
-        `<li>${escape(p.name)}: ${p.played.length === 0 ? "nothing yet" : escape(p.played.map((c) => playedLabel(c) + (c.onWasabi ? " on wasabi" : "")).join(", "))}${p.desserts.length ? `; desserts ${p.desserts.length}` : ""}</li>`,
+        `<li>${escape(p.name)}: ${p.played.length === 0 ? "nothing yet" : escape(p.played.map(cardLabel).join(", "))}${p.desserts.length ? `; desserts ${p.desserts.length}` : ""}</li>`,
     )
     .join("");
   return `<section class="sr-only" aria-label="Plates on the table"><ul>${rows}</ul></section>`;
@@ -735,7 +747,7 @@ function copySelect(me: PublicPlayer | undefined): string {
   const options = targets
     .map(
       (t) =>
-        `<option value="${escape(t.id)}"${t.id === chosen?.id ? " selected" : ""}>${escape(playedLabel(t))}</option>`,
+        `<option value="${escape(t.id)}"${t.id === chosen?.id ? " selected" : ""}>${escape(cardLabel(t))}</option>`,
     )
     .join("");
   const wasabi =
@@ -841,10 +853,11 @@ function cardButton(
     selected?: boolean;
     disabled?: boolean;
     label?: string;
+    text?: string;
   },
 ): string {
   const name = dishName(card.type, card.variant);
-  return `<button type="button" data-action="${opts.action}" data-key="${escape(card.id)}"${opts.selected === undefined ? "" : ` aria-pressed="${opts.selected}"`}${opts.disabled ? " disabled" : ""} aria-label="${escape(opts.label ?? name)}" class="${opts.selected ? "selected" : ""}">${dishChip(card.type, card.variant)}<span>${escape(name)}</span></button>`;
+  return `<button type="button" data-action="${opts.action}" data-key="${escape(card.id)}"${opts.selected === undefined ? "" : ` aria-pressed="${opts.selected}"`}${opts.disabled ? " disabled" : ""} aria-label="${escape(opts.label ?? name)}" class="${opts.selected ? "selected" : ""}">${dishChip(card.type, card.variant)}<span>${escape(opts.text ?? name)}</span></button>`;
 }
 
 function plateDialog(game: GameView): string {
@@ -903,7 +916,7 @@ function choiceDialog(room: RoomView, choice: ChoiceView): string {
                 `<button type="button" data-action="choose-ask" data-key="${index}" aria-label="Ask for ${escape(askLabel(ask))}"><span>${escape(askLabel(ask))}</span></button>`,
             )
             .join("");
-          return `<div class="choice-group">${dishChip(type)}<span>${escape(DISHES[type].name)}</span></div><div class="choice-grid">${buttons}</div>`;
+          return `<div class="choice-group">${dishChip(type)}<span>${escape(DISHES[type].name)}</span></div><div class="choice-grid ask-grid">${buttons}</div>`;
         })
         .join("");
       return dialogShell(
@@ -931,28 +944,26 @@ function choiceDialog(room: RoomView, choice: ChoiceView): string {
             .join(""),
         ),
       );
-    case "copy": {
-      const wasabi =
-        choice.emptyWasabi &&
-        choice.targets.some((t) => t.as.type === "nigiri" && !t.flipped)
-          ? `<div class="actions">${button({ action: "toggle-wasabi", label: "Put a copied nigiri on your wasabi", cls: "bonus-toggle", pressed: ui.useWasabi, body: `${icon("leaf")}<span>Nigiri on my wasabi</span>` })}</div>`
-          : "";
+    case "copy":
       return dialogShell(
         "choice",
         title("star", "Copy a dish"),
-        `${wasabi}${grid(
+        grid(
           "Dishes you can copy",
           choice.targets
             .map((c) =>
               cardButton(
                 { id: c.id, type: c.as.type, variant: c.as.variant },
-                { action: "choose", label: `Copy ${playedLabel(c)}` },
+                {
+                  action: "choose",
+                  label: `Copy ${cardLabel(c)}`,
+                  text: c.onWasabi ? `${dishName(c.as.type, c.as.variant)} on wasabi` : undefined,
+                },
               ),
             )
             .join(""),
-        )}`,
+        ),
       );
-    }
     case "takeout": {
       const cells = choice.options
         .map((c) =>
@@ -961,7 +972,8 @@ function choiceDialog(room: RoomView, choice: ChoiceView): string {
             {
               action: "toggle-takeout",
               selected: ui.choiceSel.includes(c.id),
-              label: playedLabel(c),
+              label: cardLabel(c),
+              text: c.onWasabi ? `${dishName(c.as.type, c.as.variant)} on wasabi` : undefined,
             },
           ),
         )
@@ -1018,7 +1030,7 @@ function customDialog(room: RoomView): string {
   const count = playerCountForMenu(room);
   const group = (
     title: string,
-    hint: string,
+    size: number,
     category: DishCategory,
     selected: readonly string[],
     action: string,
@@ -1026,16 +1038,18 @@ function customDialog(room: RoomView): string {
     const buttons = DISH_KEYS.filter((key) => DISHES[key].category === category)
       .map((key) => {
         const info = DISHES[key];
-        const blocked = count < info.minPlayers || count > info.maxPlayers;
         const on = selected.includes(key);
-        return `<button type="button" data-action="${action}" data-key="${key}" aria-pressed="${on}" class="${on ? "selected" : ""}"${blocked ? " disabled" : ""} title="${escape(blocked ? `${info.minPlayers}–${info.maxPlayers} players only` : info.scoring)}">${escape(info.name)}</button>`;
+        const blocked = (count < info.minPlayers || count > info.maxPlayers) && !on;
+        const illegal = count < info.minPlayers || count > info.maxPlayers;
+        return `<button type="button" data-action="${action}" data-key="${key}" aria-pressed="${on}" class="${on ? "selected" : ""}"${blocked ? " disabled" : ""} title="${escape(illegal ? `${info.minPlayers}–${info.maxPlayers} players only` : info.scoring)}">${escape(info.name)}</button>`;
       })
       .join("");
-    return `<div class="custom-section"><span>${title}</span><span>${hint}</span></div><div class="custom-grid" role="group" aria-label="${title}">${buttons}</div>`;
+    return `<div class="custom-section"><span>${title}</span><span>pick ${size} · ${selected.length}/${size}</span></div><div class="custom-grid" role="group" aria-label="${title}">${buttons}</div>`;
   };
   const problem = validateMenu(draft, count);
-  const body = `${group("Rolls", "pick 1", "roll", [draft.roll], "dish-roll")}${group("Appetizers", `pick 3 · ${draft.appetizers.length}/3`, "appetizer", draft.appetizers, "dish-appetizer")}${group("Specials", `pick 2 · ${draft.specials.length}/2`, "special", draft.specials, "dish-special")}${group("Dessert", "pick 1", "dessert", [draft.dessert], "dish-dessert")}${problem ? `<p class="choice-error" role="status">${escape(problem)}</p>` : ""}<div class="actions"><button class="secondary" type="button" data-action="close-custom">Cancel</button><button class="primary coral" type="button" data-action="apply-custom"${problem ? " disabled" : ""}>${icon("check")} Use this menu</button></div>`;
-  return `<div class="modal-shade"><section class="choice-card" style="width:520px" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="custom" data-panel><h2 id="dlg-title" tabindex="-1">${icon("menu")} Build the menu</h2><div class="scroll-content">${body}</div></section></div>`;
+  const groups = `${group("Rolls", 1, "roll", [draft.roll], "dish-roll")}${group("Appetizers", 3, "appetizer", draft.appetizers, "dish-appetizer")}${group("Specials", 2, "special", draft.specials, "dish-special")}${group("Dessert", 1, "dessert", [draft.dessert], "dish-dessert")}`;
+  const body = `<div class="scroll-content">${groups}</div>${problem ? `<p class="choice-error" role="status">${escape(problem)}</p>` : ""}<div class="actions"><button class="secondary" type="button" data-action="close-custom">Cancel</button><button class="primary coral" type="button" data-action="apply-custom"${problem ? " disabled" : ""}>${icon("check")} Use this menu</button></div>`;
+  return `<div class="modal-shade"><section class="choice-card" style="width:520px" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="custom" data-panel><h2 id="dlg-title" tabindex="-1">${icon("menu")} Build the menu</h2>${body}</section></div>`;
 }
 
 function leaveDialog(room: RoomView): string {
@@ -1173,6 +1187,8 @@ function render(): void {
     fx.clear();
   }
 
+  if (ui.customOpen && !(room && !game && room.hostId === room.selfId))
+    ui.customOpen = false;
   const dialog = activeDialog(room);
   if (dialog) ui.moreOpen = false;
   const focus = captureFocus();
@@ -1468,19 +1484,10 @@ function chooseCard(cardId: string): Promise<boolean> {
       return choice.choosable.includes(cardId)
         ? run(() => connection.act({ type: "menu", cardId }))
         : Promise.resolve(false);
-    case "copy": {
-      const target = choice.targets.find((t) => t.id === cardId);
-      if (!target) return Promise.resolve(false);
-      const wasabi =
-        target.as.type === "nigiri" && !target.flipped && choice.emptyWasabi;
-      return run(() =>
-        connection.act(
-          wasabi
-            ? { type: "copy", cardId, useWasabi: ui.useWasabi }
-            : { type: "copy", cardId },
-        ),
-      );
-    }
+    case "copy":
+      return choice.targets.some((t) => t.id === cardId)
+        ? run(() => connection.act({ type: "copy", cardId }))
+        : Promise.resolve(false);
     case "give":
       return choice.options.some((c) => c.id === cardId)
         ? run(() => connection.act({ type: "give", cardId }))

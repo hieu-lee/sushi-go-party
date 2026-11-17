@@ -7,7 +7,7 @@ import ts from 'typescript';
 
 const source = ts.createSourceFile('main.ts', fs.readFileSync('src/client/main.ts', 'utf8'), ts.ScriptTarget.Latest, true);
 const names = [
-  'TOTAL_ROUNDS_FALLBACK', 'button', 'dishChip', 'playedLabel', 'askLabel', 'nameOf', 'copyTargets', 'emptyWasabiExists',
+  'TOTAL_ROUNDS_FALLBACK', 'button', 'dishChip', 'playedLabel', 'cardLabel', 'askLabel', 'nameOf', 'copyTargets', 'emptyWasabiExists',
   'micButton', 'moreMenu', 'topbar', 'statusPill', 'bonusToggles', 'copySelect', 'dockDraft', 'handList',
   'dialogShell', 'cardButton', 'choiceDialog', 'FOCUSABLE', 'trapTab',
 ];
@@ -71,7 +71,6 @@ process.stdout.write(`async () => {
   const card = root.querySelector('[data-dialog="choice"]');
   const dialogResult = {
     cards: card.querySelectorAll('[data-action="choose"]').length,
-    wasabiToggle: card.querySelector('[data-action="toggle-wasabi"]') !== null,
     dialogFits: inside(card), noHorizontalScroll: card.scrollWidth <= card.clientWidth,
     titleAutofocus: card.querySelector('h2[data-autofocus]') !== null,
   };
@@ -84,7 +83,7 @@ process.stdout.write(`async () => {
   dialogResult.tabFromLastWraps = document.activeElement === focusables[0];
   const result = { viewport: innerWidth, dock: dockResult, copyDialog: dialogResult };
   const ok = innerWidth === 390 && dockResult.toggles === 9 && Object.entries(dockResult).every(([k, v]) => k === 'toggles' || v === true)
-    && dialogResult.cards === 8 && dialogResult.wasabiToggle && dialogResult.dialogFits && dialogResult.noHorizontalScroll && dialogResult.titleAutofocus
+    && dialogResult.cards === 8 && dialogResult.dialogFits && dialogResult.noHorizontalScroll && dialogResult.titleAutofocus
     && dialogResult.shiftTabFromTitleWraps && dialogResult.tabFromLastWraps;
   if (!ok) throw new Error(JSON.stringify(result));
   return result;
