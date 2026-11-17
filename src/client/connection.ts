@@ -91,6 +91,8 @@ export class RoomConnection {
   private session: { code: string; token: string; name: string } | null = null;
   private everConnected = false;
   private disposed = false;
+  /** Aborts the connection wait of every create/join/resume started before the last `leave()` or `dispose()`. */
+  private pending = new AbortController();
 
   constructor(options: ConnectionOptions = {}) {
     this.storage = options.storage ?? defaultStorage();
@@ -138,19 +140,21 @@ export class RoomConnection {
 
   /** Opens a new table with you as host. */
   async create(name: string): Promise<RoomView> {
+    const { signal } = this.pending;
     await this.releaseSeat();
-    this.connect();
-    const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:create', { name }));
+    await this.ready(signal);
+    const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:create', { name }), signal);
     return this.adopt(res, name);
   }
 
   /** Joins a table by code. A stored token for the code is reused, so a reload reclaims the same seat. */
   async join(code: string, name: string): Promise<RoomView> {
     const normalized = normalizeCode(code);
+    const { signal } = this.pending;
     await this.releaseSeat();
-    this.connect();
+    await this.ready(signal);
     const token = this.readSession(normalized)?.token;
-    const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: normalized, name, token }));
+    const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: normalized, name, token }), signal);
     return this.adopt(res, name);
   }
 
@@ -159,11 +163,13 @@ export class RoomConnection {
     const normalized = normalizeCode(code);
     const stored = this.readSession(normalized);
     if (!stored) return null;
+    const { signal } = this.pending;
     await this.releaseSeat();
-    this.connect();
+    await this.ready(signal);
     try {
-      const res = await this.send(() =>
-        this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: normalized, name: stored.name, token: stored.token }),
+      const res = await this.send(
+        () => this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: normalized, name: stored.name, token: stored.token }),
+        signal,
       );
       return this.adopt(res, stored.name);
     } catch (error) {
@@ -200,7 +206,12 @@ export class RoomConnection {
   }
 
   /** Leaves the table. Mid-game the seat stays reserved and the token is kept so you can come back. */
-  async leave(): Promise<void> {
+  leave(): Promise<void> {
+    this.cancelPending();
+    return this.release();
+  }
+
+  private async release(): Promise<void> {
     const code = this.session?.code;
     let seatKept = false;
     try {
@@ -227,14 +238,63 @@ export class RoomConnection {
   /** Closes the socket and drops all listeners. */
   dispose(): void {
     this.disposed = true;
+    this.cancelPending();
     this.listeners.clear();
     this.signalHandlers.clear();
     this.socket.removeAllListeners();
     this.socket.disconnect();
   }
 
-  private connect(): void {
-    if (!this.socket.active) this.socket.connect();
+  /**
+   * Resolves once the socket is connected. A request's acknowledgement timeout must only start after this: a slow
+   * transport start is not the server failing to answer. Socket.IO bounds each transport attempt itself (default
+   * 20 s) and emits `connect_error`. After the transport first opens, reopens included, the namespace has
+   * `requestTimeoutMs` to admit the socket. Those failures, a forced close of the attempt (a concurrent `leave()`
+   * that times out disconnects the socket), a later `leave()` and dispose all reject as offline.
+   */
+  private async ready(signal: AbortSignal): Promise<void> {
+    if (this.disposed || signal.aborted) throw new RequestError('You are offline.', 'offline');
+    if (this.socket.connected) return;
+    const manager = this.socket.io;
+    let admission: ReturnType<typeof setTimeout> | undefined;
+    let cleanup = (): void => {};
+    const settled = new Promise<void>((resolve, reject) => {
+      const arm = (): void => {
+        admission ??= setTimeout(offline, this.timeoutMs);
+      };
+      const onConnect = (): void => {
+        cleanup();
+        resolve();
+      };
+      const offline = (): void => {
+        cleanup();
+        reject(new RequestError('You are offline.', 'offline'));
+      };
+      const closed = (): void => {
+        if (!this.socket.active) offline();
+      };
+      cleanup = () => {
+        clearTimeout(admission);
+        this.socket.off('connect', onConnect);
+        this.socket.off('connect_error', offline);
+        manager.off('open', arm);
+        manager.off('close', closed);
+        signal.removeEventListener('abort', offline);
+      };
+      this.socket.on('connect', onConnect);
+      this.socket.on('connect_error', offline);
+      manager.on('open', arm);
+      manager.on('close', closed);
+      signal.addEventListener('abort', offline, { once: true });
+      if (!this.socket.active) this.socket.connect();
+      if (manager.engine?.readyState === 'open') arm();
+    });
+    try {
+      await settled;
+    } catch (error) {
+      if (!this.session) this.socket.disconnect();
+      throw error;
+    }
   }
 
   private patch(change: Partial<ConnectionState>): void {
@@ -243,7 +303,14 @@ export class RoomConnection {
     this.listeners.forEach((listener) => listener(this.current));
   }
 
-  private async send<T extends object>(emit: () => Promise<Ack<T>>): Promise<Ack<T>> {
+  private cancelPending(): void {
+    this.pending.abort();
+    this.pending = new AbortController();
+  }
+
+  /** `cancelled` is the signal of a create/join/resume: a leave or dispose after it started must stop the emit. */
+  private async send<T extends object>(emit: () => Promise<Ack<T>>, cancelled?: AbortSignal): Promise<Ack<T>> {
+    if (this.disposed || cancelled?.aborted) throw new RequestError('You are offline.', 'offline');
     try {
       return await emit();
     } catch {
@@ -283,7 +350,7 @@ export class RoomConnection {
 
   /** Create/join/resume while still seated elsewhere: leave that table first (a started game keeps the seat reserved). */
   private async releaseSeat(): Promise<void> {
-    if (this.session) await this.leave();
+    if (this.session) await this.release();
   }
 
   private endSession(reason: 'replaced' | 'closed' | 'lost'): void {

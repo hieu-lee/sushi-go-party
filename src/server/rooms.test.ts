@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { request, createServer as createHttpServer, type Server as HttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { after, describe, it } from 'node:test';
+import { Server as SocketServer } from 'socket.io';
 import { io, type Socket } from 'socket.io-client';
 import { RequestError, RoomConnection, type KeyValueStorage } from '../client/connection';
 import { DEFAULT_MENU } from '../game/catalog';
@@ -11,11 +14,14 @@ import { iceConfigFromEnv, iceServersFor } from './ice';
 const servers: SushiServer[] = [];
 const sockets: Socket[] = [];
 const connections: RoomConnection[] = [];
+const proxies: HttpServer[] = [];
 
 after(async () => {
   connections.forEach((c) => c.dispose());
   sockets.forEach((s) => s.disconnect());
+  proxies.forEach((p) => p.closeAllConnections());
   await Promise.all(servers.map((s) => s.close()));
+  await Promise.all(proxies.map((p) => new Promise((resolve) => p.close(resolve))));
 });
 
 async function startServer(options: ServerOptions = {}): Promise<{ server: SushiServer; url: string }> {
@@ -456,6 +462,27 @@ describe('rooms over real sockets', () => {
   });
 });
 
+/** An HTTP forwarder that holds every request until `open()`; WebSocket upgrades are refused so polling carries the session. */
+async function slowStartProxy(target: string): Promise<{ url: string; open(): void }> {
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const { hostname, port } = new URL(target);
+  const proxy = createHttpServer((req, res) => {
+    void gate.then(() => {
+      const upstream = request({ hostname, port, path: req.url, method: req.method, headers: req.headers }, (reply) => {
+        res.writeHead(reply.statusCode ?? 502, reply.headers);
+        reply.pipe(res);
+      });
+      upstream.on('error', () => res.destroy());
+      req.pipe(upstream);
+    });
+  });
+  proxy.on('upgrade', (_req, socket) => socket.destroy());
+  proxies.push(proxy);
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, open };
+}
+
 describe('RoomConnection client', () => {
   const memoryStorage = (): KeyValueStorage & { dump(): Record<string, string> } => {
     const map = new Map<string, string>();
@@ -516,6 +543,130 @@ describe('RoomConnection client', () => {
     assert.deepEqual(host.state.view, view);
     assert.equal(view.players[0]?.name, 'Host');
   });
+
+  it('recovers a saved seat when the transport starts slower than the request timeout', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const host = connection(url);
+    await host.create('Host');
+    const first = connection(url, storage);
+    const joined = await first.join(host.state.view!.code, 'Guest');
+    await host.start();
+    await until(() => first.state.view?.game != null, 'game');
+    const hand = first.state.view!.game!.hand.map((c) => c.id);
+    first.dispose();
+
+    const proxy = await slowStartProxy(url);
+    const reloaded = new RoomConnection({ url: proxy.url, storage, requestTimeoutMs: 200 });
+    connections.push(reloaded);
+    const resumed = reloaded.resume(joined.code);
+    setTimeout(proxy.open, 800);
+    const view = await resumed;
+    assert.equal(view?.selfId, joined.selfId);
+    assert.deepEqual(view?.game?.hand.map((c) => c.id), hand);
+    assert.deepEqual(reloaded.state.view, view);
+  });
+
+  it('stops waiting for a connection that never starts when the client is disposed', { timeout: 5000 }, async () => {
+    const { url } = await startServer();
+    const proxy = await slowStartProxy(url);
+    const c = new RoomConnection({ url: proxy.url, storage: memoryStorage(), requestTimeoutMs: 60_000 });
+    const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    c.dispose();
+    await pending;
+    await assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+    proxy.open();
+  });
+
+  it('settles a pending create when a concurrent leave abandons the connection attempt', { timeout: 5000 }, async () => {
+    const { url } = await startServer();
+    const proxy = await slowStartProxy(url);
+    const c = new RoomConnection({ url: proxy.url, storage: memoryStorage(), requestTimeoutMs: 200 });
+    connections.push(c);
+    const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+    await c.leave();
+    await pending;
+    proxy.open();
+  });
+
+  it('does not send a request after the client is disposed as its connection comes up', { timeout: 5000 }, async () => {
+    const { url } = await startServer();
+    const c = new RoomConnection({ url, storage: memoryStorage(), requestTimeoutMs: 60_000 });
+    connections.push(c);
+    c.subscribe((state) => {
+      if (state.link === 'online') queueMicrotask(() => c.dispose());
+    });
+    await assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+  });
+
+  it('does not seat a create that a later leave overtook while the connection was starting', { timeout: 5000 }, async () => {
+    const { url } = await startServer();
+    const proxy = await slowStartProxy(url);
+    const storage = memoryStorage();
+    const c = new RoomConnection({ url: proxy.url, storage, requestTimeoutMs: 2000 });
+    connections.push(c);
+    const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+    const left = c.leave();
+    setTimeout(proxy.open, 100);
+    await pending;
+    await left;
+    assert.equal(c.state.view, null);
+    assert.deepEqual(storage.dump(), {});
+  });
+
+  it('keeps a pending create when it releases its own earlier seat', async () => {
+    const { url } = await startServer();
+    const c = connection(url);
+    const first = await c.create('Host');
+    const second = await c.create('Host');
+    assert.notEqual(second.code, first.code);
+    assert.equal(c.state.view?.code, second.code);
+  });
+
+  it('does not seat a create that a leave queued as the connection came up overtook', { timeout: 5000 }, async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const c = new RoomConnection({ url, storage, requestTimeoutMs: 2000 });
+    connections.push(c);
+    let left: Promise<void> | undefined;
+    c.subscribe((state) => {
+      if (state.link === 'online' && !left) queueMicrotask(() => void (left = c.leave()));
+    });
+    await assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+    await left;
+    assert.equal(c.state.view, null);
+    assert.deepEqual(storage.dump(), {});
+  });
+
+  it('does not send a request disposed between a connected socket and its emit', { timeout: 5000 }, async () => {
+    const { url } = await startServer();
+    const c = new RoomConnection({ url, storage: memoryStorage(), requestTimeoutMs: 60_000 });
+    connections.push(c);
+    await assert.rejects(c.join('ZZZZZ', 'Ghost'), (error: unknown) => error instanceof RequestError && error.code === 'not-found');
+    const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+    queueMicrotask(() => c.dispose());
+    await pending;
+  });
+
+  const refusals = {
+    'never answers': () => {},
+    'drops every transport': (socket: { conn: { close(): void } }) => socket.conn.close(),
+  };
+  for (const [name, refuse] of Object.entries(refusals)) {
+    it(`reports offline when the transport opens but the table never admits the socket (${name})`, { timeout: 5000 }, async () => {
+      const http = createHttpServer();
+      const gate = new SocketServer(http);
+      gate.use(refuse);
+      proxies.push(http);
+      await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
+      const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+      const c = new RoomConnection({ url, storage: memoryStorage(), requestTimeoutMs: 200, reconnectDelayMs: 20 });
+      connections.push(c);
+      await assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+      gate.close();
+    });
+  }
 
   it('survives a network drop and resumes the same seat; reload recovery via resume()', async () => {
     const { url } = await startServer();
