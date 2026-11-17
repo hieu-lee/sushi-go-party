@@ -1,7 +1,7 @@
 /** Cached procedural food models, backed by independently editable dish recipes. */
 import * as THREE from 'three';
 import { Builder, compact, hashString, disposeCoreResources } from './food-core';
-import type { FoodOptions, Recipe } from './food-core';
+import type { FoodDetail, FoodOptions, Recipe } from './food-core';
 export type { FoodOptions, FoodDetail } from './food-core';
 import { nigiri } from './food-assets/nigiri';
 import { makiRoll } from './food-assets/maki-roll';
@@ -56,6 +56,7 @@ export function normalizeFoodKey(type: string): FoodKey | null {
 const NIGIRI_FROM_NAME: Readonly<Record<string, number>> = { 'egg-nigiri': 1, 'salmon-nigiri': 2, 'squid-nigiri': 3 };
 
 const templates = new Map<string, THREE.Group>();
+const bounds = new Map<string, THREE.Box3>();
 
 const RECIPES: Readonly<Record<FoodKey, Recipe>> = {
   nigiri, 'maki-roll': makiRoll, temaki, uramaki, tempura, sashimi, dumpling, eel, tofu, onigiri, edamame,
@@ -63,29 +64,215 @@ const RECIPES: Readonly<Record<FoodKey, Recipe>> = {
   'special-order': specialOrder, 'takeout-box': takeoutBox, wasabi, pudding, 'green-tea-ice-cream': greenTeaIceCream, fruit, flipped,
 };
 
+function template(type: string, variant: number | undefined, detail: FoodDetail): THREE.Group {
+  const key = normalizeFoodKey(type);
+  const kebab = type.trim().toLowerCase().replace(/[\s_]+/g, '-');
+  const v = key === 'nigiri' && variant === undefined ? NIGIRI_FROM_NAME[kebab] : variant;
+  const cacheKey = `${key ?? 'fallback'}:${v ?? '-'}:${detail}`;
+  let made = templates.get(cacheKey);
+  if (!made) {
+    const builder = new Builder(detail, hashString(cacheKey));
+    (key ? RECIPES[key] : fallback)(builder, v);
+    made = compact(builder.root);
+    made.name = cacheKey;
+    made.userData.foodKey = key ?? 'fallback';
+    templates.set(cacheKey, made);
+  }
+  return made;
+}
+
 /**
  * Build (or clone from cache) the model for a dish. `type` is a catalog key such as 'nigiri' or 'maki-roll';
  * `variant` follows the rules lane (nigiri 1/2/3, maki 1-3, uramaki 3-5, onigiri 0-3, fruit 0-5).
  * Unknown keys return a generic rice ball so the table never shows a hole.
  */
 export function createFood(type: string, variant?: number, options: FoodOptions = {}): THREE.Group {
-  const detail = options.detail ?? 'high';
-  const key = normalizeFoodKey(type);
-  const kebab = type.trim().toLowerCase().replace(/[\s_]+/g, '-');
-  const v = key === 'nigiri' && variant === undefined ? NIGIRI_FROM_NAME[kebab] : variant;
-  const cacheKey = `${key ?? 'fallback'}:${v ?? '-'}:${detail}`;
-  let template = templates.get(cacheKey);
-  if (!template) {
-    const builder = new Builder(detail, hashString(cacheKey));
-    (key ? RECIPES[key] : fallback)(builder, v);
-    template = compact(builder.root);
-    template.name = cacheKey;
-    template.userData.foodKey = key ?? 'fallback';
-    templates.set(cacheKey, template);
-  }
-  const copy = template.clone(true);
-  copy.userData.foodKey = template.userData.foodKey;
+  const source = template(type, variant, options.detail ?? 'high');
+  const copy = source.clone(true);
+  copy.userData.foodKey = source.userData.foodKey;
   return copy;
+}
+
+/**
+ * Exact model-space bounds of a dish model (every vertex of every mesh and of every rice-grain instance), measured
+ * once per recipe, variant and detail. Callers rest a model on a surface by its `min.y` and grip it by its extents.
+ * The returned box is shared: do not modify it.
+ */
+export function foodBounds(type: string, variant?: number, options: FoodOptions = {}): Readonly<THREE.Box3> {
+  const source = template(type, variant, options.detail ?? 'high');
+  let box = bounds.get(source.name);
+  if (!box) {
+    const measured = new THREE.Box3();
+    eachVertex(source, (v) => measured.expandByPoint(v));
+    box = measured;
+    bounds.set(source.name, box);
+  }
+  return box;
+}
+
+/** Calls `visit` with each mesh geometry of a model and its model-space matrix (once per instance of instanced meshes). */
+function eachPart(source: THREE.Group, visit: (geometry: THREE.BufferGeometry, matrix: THREE.Matrix4) => void): void {
+  const world = new THREE.Matrix4(), instance = new THREE.Matrix4();
+  source.updateMatrixWorld(true);
+  source.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const count = object instanceof THREE.InstancedMesh ? object.count : 1;
+    for (let k = 0; k < count; k++) {
+      world.copy(object.matrixWorld);
+      if (object instanceof THREE.InstancedMesh) {
+        object.getMatrixAt(k, instance);
+        world.multiply(instance);
+      }
+      visit(object.geometry, world);
+    }
+  });
+}
+
+/** Calls `visit` with every vertex of a model in model space (every mesh, and every instance of instanced meshes). */
+function eachVertex(source: THREE.Group, visit: (v: THREE.Vector3) => void): void {
+  const v = new THREE.Vector3();
+  eachPart(source, (geometry, matrix) => {
+    const position = geometry.getAttribute('position');
+    for (let i = 0; i < position.count; i++) visit(v.fromBufferAttribute(position, i).applyMatrix4(matrix));
+  });
+}
+
+/** Directions sampled by `foodOutlines`: sector k is centred on (cos θk, 0, sin θk), θk = k · 360° / OUTLINE_STEPS. */
+export const OUTLINE_STEPS = 180;
+
+/** Horizontal cross-section of a dish model at one height (see foodOutlines). Model units. */
+export interface FoodOutline {
+  /** Centre of the slice: the middle of its plan extents. */
+  x: number;
+  z: number;
+  /** Height of the slice. */
+  y: number;
+  /** Distance from the centre to the model's outermost surface in each sector (empty sectors take a neighbour's). */
+  radius: Float32Array;
+  /** That outermost surface point per sector, as x, z pairs; NaN where the sector is empty. */
+  points: Float32Array;
+  /** The innermost cut point per sector (a bowl's inner wall), as x, z pairs; NaN where the sector is empty. */
+  inner: Float32Array;
+}
+
+const outlines = new Map<string, FoodOutline>();
+
+/**
+ * Horizontal cross-sections of a dish model at heights `ats` (fractions of the model height above its lowest point):
+ * every triangle of every mesh and rice grain is cut by each plane, and in each sector around the slice centre the
+ * outermost and innermost points of the cut are kept. A chopstick tip on a line through the centre touches the dish there, whatever
+ * the shape (a leaning temaki, a nigiri's rice under its fish). Measured once per recipe, variant, detail and height
+ * (one pass over the triangles for all heights not yet measured); the results are shared.
+ */
+export function foodOutlines(type: string, variant: number | undefined, options: FoodOptions, ats: readonly number[]): readonly Readonly<FoodOutline>[] {
+  const source = template(type, variant, options.detail ?? 'high');
+  const keyOf = (at: number): string => `${source.name}@${at.toFixed(3)}`;
+  const missing = ats.filter((at) => !outlines.has(keyOf(at)));
+  if (missing.length > 0) {
+    const made = sliceModel(source, foodBounds(type, variant, options), missing);
+    missing.forEach((at, j) => {
+      const outline = made[j];
+      if (outline) outlines.set(keyOf(at), outline);
+    });
+  }
+  return ats.map((at) => outlines.get(keyOf(at)) ?? EMPTY_OUTLINE);
+}
+
+const EMPTY_OUTLINE: Readonly<FoodOutline> = {
+  x: 0, z: 0, y: 0, radius: new Float32Array(OUTLINE_STEPS), points: new Float32Array(OUTLINE_STEPS * 2).fill(NaN), inner: new Float32Array(OUTLINE_STEPS * 2).fill(NaN),
+};
+
+function sliceModel(source: THREE.Group, box: Readonly<THREE.Box3>, ats: readonly number[]): FoodOutline[] {
+  const ys = ats.map((at) => box.min.y + at * (box.max.y - box.min.y));
+  // Heights in ascending order, so each triangle only visits the planes within its own height range.
+  const byHeight = ys.map((y, j) => ({ y, j })).sort((a, b) => a.y - b.y);
+  // Cut segments are sampled this finely, so a long straight edge lands in every sector it crosses.
+  const step = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 256;
+  const cuts = ys.map((): number[] => []);
+  const v = new THREE.Vector3();
+  let xyz = new Float32Array(0);
+  // Where edge p-q crosses height y (p, q index xyz): push x, z.
+  const cut = (p: number, q: number, y: number, out: number[]): void => {
+    const yp = xyz[p + 1] ?? 0, yq = xyz[q + 1] ?? 0;
+    if ((yp < y) === (yq < y)) return;
+    const t = (y - yp) / (yq - yp);
+    const xp = xyz[p] ?? 0, zp = xyz[p + 2] ?? 0;
+    out.push(xp + ((xyz[q] ?? 0) - xp) * t, zp + ((xyz[q + 2] ?? 0) - zp) * t);
+  };
+  eachPart(source, (geometry, matrix) => {
+    const position = geometry.getAttribute('position');
+    if (xyz.length < position.count * 3) xyz = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) v.fromBufferAttribute(position, i).applyMatrix4(matrix).toArray(xyz, i * 3);
+    const index = geometry.getIndex();
+    const corners = index ? index.count : position.count;
+    for (let i = 0; i + 2 < corners; i += 3) {
+      const a = 3 * (index ? index.getX(i) : i), b = 3 * (index ? index.getX(i + 1) : i + 1), c = 3 * (index ? index.getX(i + 2) : i + 2);
+      const ya = xyz[a + 1] ?? 0, yb = xyz[b + 1] ?? 0, yc = xyz[c + 1] ?? 0;
+      const lo = Math.min(ya, yb, yc), hi = Math.max(ya, yb, yc);
+      if (lo === hi) continue;
+      let first = 0, last = byHeight.length;
+      while (first < last) {
+        const mid = (first + last) >> 1;
+        if ((byHeight[mid]?.y ?? 0) < lo) first = mid + 1;
+        else last = mid;
+      }
+      for (let h = first; h < byHeight.length; h++) {
+        const plane = byHeight[h];
+        if (!plane || plane.y > hi) break;
+        const out = cuts[plane.j];
+        if (!out) continue;
+        const from = out.length;
+        cut(a, b, plane.y, out);
+        cut(b, c, plane.y, out);
+        cut(c, a, plane.y, out);
+        if (out.length - from !== 4) continue;
+        const x0 = out[from] ?? 0, z0 = out[from + 1] ?? 0, x1 = out[from + 2] ?? 0, z1 = out[from + 3] ?? 0;
+        const parts = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step);
+        for (let s = 1; s < parts; s++) out.push(x0 + ((x1 - x0) * s) / parts, z0 + ((z1 - z0) * s) / parts);
+      }
+    }
+  });
+  return cuts.map((pts, j) => {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) {
+      const x = pts[i] ?? 0, z = pts[i + 1] ?? 0;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+    }
+    const empty = pts.length === 0;
+    const cx = empty ? (box.min.x + box.max.x) / 2 : (minX + maxX) / 2, cz = empty ? (box.min.z + box.max.z) / 2 : (minZ + maxZ) / 2;
+    const radius = new Float32Array(OUTLINE_STEPS).fill(-1), nearest = new Float32Array(OUTLINE_STEPS).fill(Infinity);
+    const points = new Float32Array(OUTLINE_STEPS * 2).fill(NaN), inner = new Float32Array(OUTLINE_STEPS * 2).fill(NaN);
+    for (let i = 0; i < pts.length; i += 2) {
+      const x = pts[i] ?? 0, z = pts[i + 1] ?? 0;
+      const d = Math.hypot(x - cx, z - cz);
+      const k = ((Math.round((Math.atan2(z - cz, x - cx) / (Math.PI * 2)) * OUTLINE_STEPS) % OUTLINE_STEPS) + OUTLINE_STEPS) % OUTLINE_STEPS;
+      if (d > (radius[k] ?? -1)) {
+        radius[k] = d;
+        points[k * 2] = x;
+        points[k * 2 + 1] = z;
+      }
+      if (d < (nearest[k] ?? Infinity)) {
+        nearest[k] = d;
+        inner[k * 2] = x;
+        inner[k * 2 + 1] = z;
+      }
+    }
+    // Empty sectors (gaps between pieces, a slice through a small garnish) take the nearer neighbour's distance.
+    const filled = Float32Array.from(radius);
+    for (let k = 0; k < OUTLINE_STEPS; k++) {
+      if ((radius[k] ?? -1) >= 0) continue;
+      let value = -1;
+      for (let d = 1; d <= OUTLINE_STEPS / 2 && value < 0; d++) {
+        const p = radius[(k + d) % OUTLINE_STEPS] ?? -1, q = radius[(k - d + OUTLINE_STEPS) % OUTLINE_STEPS] ?? -1;
+        value = p >= 0 && q >= 0 ? Math.min(p, q) : Math.max(p, q);
+      }
+      filled[k] = Math.max(0, value);
+    }
+    return { x: cx, z: cz, y: ys[j] ?? 0, radius: filled, points, inner };
+  });
 }
 
 /** Free per-copy GPU buffers of a food clone (instanced grain matrices). Shared geometry stays cached. */
@@ -105,5 +292,7 @@ export function disposeFoodResources(): void {
     });
   }
   templates.clear();
+  bounds.clear();
+  outlines.clear();
   disposeCoreResources();
 }

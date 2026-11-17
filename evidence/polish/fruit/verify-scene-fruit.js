@@ -35,7 +35,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
     const variants = [0, 1, 2, 3, 4, 5];
     const plate = variants.map((v) => fruit(`f${v}`, v)), hand = variants.map((v) => fruit(`h${v}`, v));
     await update(plate, hand);
-    const shown = (dish) => (dish ? { key: dish.key, model: dish.lifter.name } : null);
+    const shown = (dish) => (dish ? { key: dish.key, model: dish.food.name } : null);
     const plated = plate.map((c) => shown(scene.ownItems.get(c.id)));
     const held = hand.map((c) => shown(scene.trayDishes.get(c.id)));
     const showsVariant = (d, v, detail) => d?.key === `fruit:${v}` && d.model === `fruit:${v}:${detail}`;
@@ -68,9 +68,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       await update([], [fruit('n', 2)], count);
       scene.setPlates(players([fruit('n', 2)], count), 'p0');
       scene.setHand([]);
-      await wait(() => scene.chopPose.active, 'transfer starts');
+      await wait(() => !scene.pendingPlates, 'transfer starts');
       scene.setPlates([], ''); scene.setHand([]); await settled();
-      const cleared = scene.transferring.size === 0 && !scene.chopPose.active;
+      const cleared = scene.transferring.size === 0 && scene.carried.size === 0;
       await update([], [fruit('n', 5)], count);
       await update([fruit('n', 5)], [], count);
       results.push({ name: `leave ${count}-seat transfer then reuse card id`, ok: cleared && scene.ownItems.get('n')?.root.parent === scene.ownPlate && scene.ownItems.get('n')?.key === 'fruit:5' });

@@ -1294,7 +1294,7 @@ function render(): void {
   lastDialog = dialog;
 
   syncScene(room, game, dialog !== null);
-  syncHeldMenu();
+  syncMenuOverlay();
   scoreShow.attach(uiEl);
   for (const effect of afterRender.splice(0)) effect();
   loadingEl.classList.add("done");
@@ -1332,6 +1332,7 @@ function syncScene(
     id: p.id,
     name: p.name,
     played: p.played,
+    desserts: p.desserts,
   }));
   const platesKey = JSON.stringify(plates);
   if (platesKey !== sync.platesKey) {
@@ -1359,18 +1360,9 @@ function syncScene(
 
 let menuCloseTimer: number | undefined;
 
-function syncHeldMenu(): void {
-  const paper = uiEl.querySelector<HTMLElement>(".paper-menu");
+function syncMenuOverlay(): void {
   scene?.setMenuOpen(
-    paper !== null && !ui.menuClosing,
-    paper
-      ? {
-          left: paper.offsetLeft,
-          top: paper.offsetTop,
-          width: paper.offsetWidth,
-          height: paper.offsetHeight,
-        }
-      : undefined,
+    uiEl.querySelector(".paper-menu") !== null && !ui.menuClosing,
   );
 }
 
@@ -1933,7 +1925,6 @@ voice.subscribe((state) => {
 
 window.addEventListener("resize", () => {
   scene?.resize();
-  syncHeldMenu();
 });
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();

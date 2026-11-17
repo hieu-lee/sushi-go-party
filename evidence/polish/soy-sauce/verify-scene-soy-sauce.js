@@ -55,9 +55,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       await update([], [card('n')], count);
       scene.setPlates(players([card('n')], count), 'p0');
       scene.setHand([]);
-      await wait(() => scene.chopPose.active, 'transfer starts');
+      await wait(() => !scene.pendingPlates, 'transfer starts');
       scene.setPlates([], ''); scene.setHand([]); await settled();
-      const cleared = scene.transferring.size === 0 && !scene.chopPose.active;
+      const cleared = scene.transferring.size === 0 && scene.carried.size === 0;
       await update([], [card('n')], count);
       await update([card('n')], [], count);
       results.push({ name: `leave ${count}-seat transfer then reuse card id`, ok: cleared && scene.ownItems.get('n')?.root.parent === scene.ownPlate });

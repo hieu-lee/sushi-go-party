@@ -193,32 +193,6 @@ function tf(x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy 
   return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), tmpQuat, new THREE.Vector3(sx, sy, sz));
 }
 
-/**
- * Lowest point of `root` (every mesh vertex, per instance for instanced meshes) in the space of `root`'s parent,
- * so composed food can rest exactly on a surface. Call after `root` has its final scale and rotation.
- */
-export function lowestPoint(root: THREE.Object3D): number {
-  root.updateMatrixWorld(true);
-  const toRoot = root.parent ? root.parent.matrixWorld.clone().invert() : new THREE.Matrix4();
-  const m = new THREE.Matrix4(), instance = new THREE.Matrix4(), v = new THREE.Vector3();
-  let min = Infinity;
-  root.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    const p = o.geometry.getAttribute('position');
-    const count = o instanceof THREE.InstancedMesh ? o.count : 1;
-    for (let k = 0; k < count; k++) {
-      m.copy(o.matrixWorld);
-      if (o instanceof THREE.InstancedMesh) {
-        o.getMatrixAt(k, instance);
-        m.multiply(instance);
-      }
-      m.premultiply(toRoot);
-      for (let i = 0; i < p.count; i++) min = Math.min(min, v.fromBufferAttribute(p, i).applyMatrix4(m).y);
-    }
-  });
-  return min;
-}
-
 const lathe = (profile: readonly (readonly [number, number])[], segments = 32): THREE.LatheGeometry =>
   new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 

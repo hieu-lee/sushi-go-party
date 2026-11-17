@@ -7,16 +7,24 @@
  * in front of each seat. With no players the scene is an idle hero shot: a plated sushi set, domed trays circling.
  *
  * Public API (see SushiScene): setHand, setPlates, setCovered, setEnabled, setSelected, setMenuOpen, resize, dispose.
+ * Kept desserts (public) wait on a small lacquer board per seat for the whole game.
+ *
+ * Choreography runs on one queue of timed beats (see Step). Beats never gate the game: the queue speeds up when it
+ * falls behind the authoritative state, and every beat must tolerate being completed in a single frame.
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DISHES, isDishKey } from '../game/catalog';
-import { createFood, disposeFoodResources, normalizeFoodKey, releaseFood } from './food';
+import { createFood, disposeFoodResources, foodBounds, foodOutlines, normalizeFoodKey, OUTLINE_STEPS, releaseFood, type FoodOutline } from './food';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
-  canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, createEnvironment, HERO_PLATEAU, lowestPoint, PALETTE, PERIMETER, RestaurantKit, rng, seigaiha, woodGrain,
+  canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, createEnvironment, HERO_PLATEAU, PALETTE, PERIMETER, RestaurantKit, rng, seigaiha, woodGrain,
 } from './restaurant';
+import {
+  ChopstickRig, copyPose, ease, FoodFx, HAND_GAP, lerpPose, makePose, STICK_LEN, STICK_R1, stickRadius, TIP_R1, traitsOf,
+  type DishTraits, type StickPose,
+} from './scene-motion';
 
 export interface SceneCard {
   id: string;
@@ -37,15 +45,15 @@ export interface ScenePlayer {
   id: string;
   name: string;
   played: ScenePlayedCard[];
+  /**
+   * Desserts kept from finished rounds (public). A card moving from `played` to here is carried to the board. Missing
+   * means none (callers that only show plates).
+   */
+  desserts?: SceneCard[];
 }
 
-/** Viewport pixel rect (as from getBoundingClientRect) of the DOM paper menu. */
-export interface MenuRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
+/** A seat as the scene keeps it: its own copies, desserts always present. */
+type SeatPlayer = ScenePlayer & { desserts: SceneCard[] };
 
 export interface SushiSceneOptions {
   /** Called when the player clicks the closed dome over their own tray. */
@@ -58,15 +66,29 @@ export interface SushiSceneOptions {
 
 const TRAY_L = 3.2;
 const TRAY_D = 1.72;
+/** Tray rim: band width in from the outer edge, and its top (above BELT_Y, bevel and brass fittings included). */
+const TRAY_RIM_W = 0.09;
+const TRAY_RIM_TOP = 0.205;
 const DISH_SCALE = 0.5;
 const DOME_Y = BELT_Y + 0.2; // dome rim rests on the tray rim
+/** Tray floor (where the kaiten plates stand) above BELT_Y. */
+const TRAY_FLOOR = 0.08;
+/** Cloche shape (see makeTray): superellipse plan half-axes and exponent, crown rise above its rim, profile exponent. */
+const DOME_RX = TRAY_L / 2 - 0.035;
+const DOME_RZ = TRAY_D / 2 - 0.035;
+const DOME_SE = 3.2;
+const DOME_RISE = 0.46;
+const DOME_CURVE = 0.85;
+/** Room kept between a tray dish's top and the closed cloche above it. */
+const DOME_ROOM = 0.02;
+/** Cross-sections near the top of a tray dish checked against the cloche (fractions of the model's height). */
+const DOME_SLICES = [0.5, 0.65, 0.8, 0.9, 0.98];
 /** Placemat: centre height, thickness and top. Seated plates, rest, tea and soy stand on MAT_TOP when on the mat. */
 const MAT_Y = COUNTER_Y + 0.012;
 const MAT_TOP = MAT_Y + 0.0125;
 const OWN_MAT_DEPTH = 1.25;
-/** Resting chopstick geometry (see buildOwnSeat/updateChopsticks): tip offset from restAt, stick radii and length. */
+/** Resting chopsticks (see placeOwnPlate/restPose): tip midpoint offset from restAt. Stick radii live in scene-motion. */
 const STICK_TIP = new THREE.Vector3(-0.35, COUNTER_Y + 0.15, 0.05);
-const STICK_LEN = 2.2, STICK_R0 = 0.014, STICK_R1 = 0.03, TIP_LEN = 0.3, TIP_R1 = 0.019;
 /** The rest never slides closer than this to the stick points. */
 const REST_S_MIN = 0.15;
 /** Clearance left between the figure rest's hip and the resting sticks. */
@@ -74,6 +96,65 @@ const REST_GAP = 0.002;
 /** Conservative half extents (x, z) of the figure rest once turned to cross the sticks. */
 const REST_HALF_X = 0.12, REST_HALF_Z = 0.25;
 const SOY_R = 0.31, TEA_R = 0.16;
+/** Opponent name placard: centre height above the counter, height and seat-space depth. */
+const PLACARD_Y = 0.75, PLACARD_H = 0.47, PLACARD_Z = 0.9;
+/** Plateau height of the own and opponent body-form platters (their local y). */
+const PLATEAU_Y = 0.07;
+/** Kaiten plate in the tray: its scale, the well height (holder units) and the food scale on it. */
+const KAITEN_SCALE = 1.75;
+const KAITEN_WELL = 0.03 * KAITEN_SCALE;
+const KAITEN_FOOD = 0.92;
+/** Outer radius of the kaiten plate's foot ring (holder units): what it stands on. */
+const KAITEN_FOOT_R = 0.2 * KAITEN_SCALE;
+/** A nigiri presses its wasabi mound down to this height and sinks this far (model units) into it. */
+const WASABI_SQUASH = 0.82;
+const WASABI_SINK = 0.025;
+/** How far back on its wasabi a nigiri sits (fraction of the wasabi's depth). */
+const WASABI_BACK = 0.18;
+/**
+ * Kept-dessert trays. Own: a lacquer tray filling the leftmost column of the own platter (one slot wide, as deep as the
+ * dish grid) while desserts are kept. Opponents: a walnut shelf on top of the name placard, above domes and dishes.
+ * Sizes, top height and the largest dessert scale on them.
+ */
+const DESSERT_BOARD = { width: 0.5, depth: 0.54, height: 0.035 };
+const SEAT_BOARD = { width: 1.5, depth: 0.28, height: 0.025 };
+const OWN_KEPT_BASE = 0.42;
+const SEAT_KEPT_BASE = 0.26;
+/** Own grid slot pitch (x, z). */
+const SLOT_X = 0.56, SLOT_Z = 0.6;
+/** Chopstick choreography: lifts, clearances (world units) and durations (seconds). */
+const HOLD_LIFT = 0.2;
+const REACH_CLEAR = 0.26;
+const CARRY_CLEAR = 0.42;
+const CARRY = 0.95;
+/** The hand holding the sticks, in camera space: right, up and forward of the camera (world units). */
+const HAND_OFFSET = { x: 1.15, y: -0.95, z: 1.7 };
+const STICK_MIN_ELEVATION = 0.12;
+/** Clearance (world units) between a rim grip's sticks and the lip and contents they pass over. */
+const RIM_LIP = 0.003;
+/** Room (world units) a rim grip may leave between its inner tip and the vessel's inner wall (see gripPose). */
+const RIM_ROOMS = [0.003, 0.008];
+/** Wall thickness of bowls and cups at the rim, model units. */
+const RIM_WALL = 0.03;
+const STICK_MAX_ELEVATION = 1.1;
+/** Highest hop (world units) of the sticks on a move across the table (see updateChopsticks). */
+const STICK_HOP = 0.3;
+/** Cross-sections above the grip that the sticks keep clear of: fractions of the way from the grip height to the top. */
+const PROFILE_SLICES = [0, 0.03, 0.06, 0.1, 0.15, 0.22, 0.3, 0.4, 0.55, 0.7, 0.85, 1];
+/** Cross-sections below the grip, as fractions of the model's height (about 4-20 mm on a tray dish). */
+const PROFILE_BELOW = [0.025, 0.05, 0.075, 0.1, 0.125, 0.15];
+const DOME_OPEN = 0.85;
+const DOME_CLOSE = 0.45;
+/** Tray effects (steam, ripples) exist only while the cloche is lifted at least this far and staying up. */
+const DOME_FX_OPEN = 0.5;
+/** Beats run this much faster with reduced motion; the queue never trails the game by more than MAX_LAG seconds. */
+const REDUCED_SPEED = 10;
+const MAX_LAG = 4;
+const MAX_DT = 0.25;
+/** Ambient-only frames (lantern sway) continue only while recent animated frames took less than this (seconds). */
+const AMBIENT_BUDGET = 1 / 30;
+/** Height of the bottom dock (seat bar and action) that the own plate must stay above, in CSS pixels. */
+const DOCK_PX = 128;
 
 interface PathPoint {
   x: number;
@@ -114,38 +195,72 @@ function pathAt(sIn: number, offset = 0): PathPoint {
  * Small helpers
  * ---------------------------------------------------------------------------------------------- */
 
-const ease = {
-  inOut: (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
-  out: (t: number): number => 1 - Math.pow(1 - t, 3),
-  in: (t: number): number => t * t * t,
-  back: (t: number): number => {
-    const c = 1.70158;
-    return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
-  },
-};
-
 const damp = (current: number, target: number, lambda: number, dt: number): number => THREE.MathUtils.damp(current, target, lambda, dt);
 
 /* ------------------------------------------------------------------------------------------------
  * Scene objects
  * ---------------------------------------------------------------------------------------------- */
 
+/** A flight from `from` (parent space of the dish root) to the dish slot: hops, kept desserts, dishes not from the tray. */
+interface Flight {
+  from: THREE.Vector3;
+  t: number;
+  duration: number;
+  /** Peak height above the straight path. */
+  arc: number;
+  /** Seconds to wait before taking off (staggered hops). */
+  delay: number;
+  /** Scale at take-off relative to the dish's resting scale (a dessert shrinking from plate to board). */
+  fromScale: number;
+}
+
+/**
+ * One dish on a tray, plate or dessert board. `root` sits at the slot on the supporting surface (its y is the surface
+ * height in the parent); `holder` carries the dish scale (base × pop-in); `food` is the model, resting on the surface
+ * by its exact lowest point (`bounds.min.y`), lifted by the chopsticks and squashed by landings.
+ */
 interface Dish {
   id: string;
+  /** Visual key: type:variant plus ':so' for a special-order copy. A different key means a different model. */
   key: string;
-  root: THREE.Group; // positioned in tray/plate space; lifts on hover
-  food: THREE.Group; // scaled holder (plate + food)
-  lifter: THREE.Object3D; // the food itself, lifted by hover/selection
-  baseY: number;
+  traits: DishTraits;
+  bounds: Readonly<THREE.Box3>;
+  /** The recipe drawn, for measurements taken on demand (grip outline). */
+  visual: { type: string; variant: number | undefined; detail: 'high' | 'low' };
+  /** Cross-sections of the model (see foodOutlines) around and above its grip height; measured on the first grip. */
+  profile: readonly Readonly<FoodOutline>[] | null;
+  /** How the sticks take this dish, chosen when a grasp starts and kept until the next one (see gripPose). */
+  gripPlan: GripPlan | null;
+  root: THREE.Group;
+  holder: THREE.Group;
+  food: THREE.Group;
   plate: THREE.Object3D | null;
   proxy: THREE.Mesh | null;
+  /** Holder scale at rest, and the model scale inside the holder. */
+  base: number;
+  model: number;
+  /** food.position.y at rest (holder space): the model's lowest point touches the plate well or the slot surface. */
+  restY: number;
   slot: THREE.Vector3;
-  lift: number;
-  liftTarget: number;
   scale: number;
   scaleTarget: number;
-  phase: number;
+  /** Hover "present" tilt (tray), 0..1. */
+  tilt: number;
+  /** Food lift above rest in holder units (held by the chopsticks). */
+  lift: number;
+  /** Vertical squash of a soft dish carrying another (wasabi under a nigiri). */
+  squash: number;
+  squashTarget: number;
+  /** Seconds since the dish was set down (landing response); Infinity once settled. */
+  impact: number;
+  flight: Flight | null;
+  /** On the plate but invisible until the carried tray model lands (transfer). */
+  awaiting: boolean;
   leaving: boolean;
+  /** Seconds a leaving dish waits before it shrinks (covered first, or part of a clearing ripple). */
+  leaveDelay: number;
+  /** Card id of the dish this one is stacked on (nigiri on wasabi). */
+  restsOn: string | null;
 }
 
 interface Tray {
@@ -154,20 +269,54 @@ interface Tray {
   dome: THREE.Group;
   domeOpen: number; // 0 closed .. 1 fully lifted away
   domeTarget: number;
+  /** Timed lift: value at the start of the current lift and its progress 0..1. */
+  domeFrom: number;
+  domeT: number;
+  hover: number;
+  /** Steam already released for the current opening. */
+  steamed: boolean;
   seat: number; // seat index the tray rests at (0 = me)
 }
 
 interface Seat {
   playerId: string;
   name: string;
+  /** Seat index relative to the local player (0 = me), for the tray position the seat's dishes come from. */
+  index: number;
   root: THREE.Group; // at counter in front of the seat, +z = towards the seat (outward)
   plate: THREE.Group;
   items: Map<string, Dish>;
+  /** Kept desserts on the seat's board, persisting across rounds. */
+  board: THREE.Group;
+  kept: Map<string, Dish>;
   label: THREE.Mesh | null;
   extras: THREE.Object3D[];
 }
 
-type Step = { duration: number; start?: () => void; update?: (t: number) => void; end?: () => void };
+/**
+ * A timed beat. `update` receives eased-free progress 0..1. Beats can be completed in one frame (backlog, reduced
+ * motion), so `end` must leave the final state on its own. `sticks`: the beat poses the chopsticks itself.
+ * `tag: 'select'` marks a superseded-on-change selection gesture.
+ */
+interface Step {
+  duration: number;
+  start?: () => void;
+  update?: (t: number) => void;
+  end?: () => void;
+  /** A chopstick gesture: posed in updateChopsticks (after the dishes moved), easing from the pose at the beat's start. */
+  sticks?: { goal: (out: StickPose) => StickPose; hold: boolean };
+  tag?: 'select';
+  /** Plan the concrete beats when this one is reached (from the state at that moment) and run them in its place. */
+  expand?: () => Step[];
+  /** Expected seconds of the planned beats, for the backlog estimate. */
+  estimate?: number;
+}
+
+/**
+ * A pinch comes in along the model's x (`alongX`) or z axis from its `sign` end; a rim grip takes the wall on `side`
+ * (+1 or -1) of the line to the hand, its inner tip `room` off the inner wall.
+ */
+type GripPlan = { mode: 'pinch'; alongX: boolean; sign: number } | { mode: 'rim'; side: number; room: number };
 
 interface Layout {
   target: THREE.Vector3;
@@ -178,10 +327,12 @@ interface Layout {
   plateAt: THREE.Vector3;
   plateYaw: number;
   plateCols: number;
+  /** Own plate scale (portrait shrinks it slightly so the whole figure stays in frame). */
+  plateScale: number;
   restAt: THREE.Vector3;
+  /** Yaw of the resting chopsticks: 0 runs them along the counter edge (portrait), 0.25 angles them back (desktop). */
+  restYaw: number;
 }
-
-const MENU_DEFAULT_RATIO = { width: 430, maxVw: 0.92, height: 0.8 };
 
 export class SushiScene {
   private readonly renderer: THREE.WebGLRenderer;
@@ -210,7 +361,7 @@ export class SushiScene {
   private readonly decor: { obj: THREE.Group; s: number }[] = [];
 
   // Players
-  private players: ScenePlayer[] = [];
+  private players: SeatPlayer[] = [];
   private selfId = '';
   private selfIndex = 0;
   private readonly seats = new Map<string, Seat>();
@@ -218,29 +369,45 @@ export class SushiScene {
   private ownPlateMesh!: THREE.Mesh;
   private readonly ownItems = new Map<string, Dish>();
   private ownPlayedIds = new Set<string>();
+  private ownBoard!: THREE.Group;
+  private readonly ownKept = new Map<string, Dish>();
 
   // Hand
   private hand: SceneCard[] = [];
   private readonly trayDishes = new Map<string, Dish>();
   private pendingHand: SceneCard[] | null = null;
   private pendingPlates = false;
+  /** setPlates was given no players (lobby, left the room) since the last syncSeats: what follows is a new match. */
+  private tableCleared = false;
   private covered = true;
   private enabled = false;
   private selected: string | null = null;
+  /**
+   * The dish most recently selected (the pick the player plays: the UI needs a selection to play). At the reveal the
+   * UI has already cleared the selection, so this tells the dish that was played from one merely still in the sticks.
+   */
+  private lastPick: string | null = null;
   private hovered: string | null = null;
   private domeHover = false;
   private readonly steps: Step[] = [];
   private stepT = 0;
   private stepStarted = false;
-  private readonly transferring = new Map<string, Dish>();
+  /** Card ids whose tray model is (or will be) carried to the own plate by a queued transfer. */
+  private readonly transferring = new Set<string>();
+  /** Food models in flight between the tray and the plate, owned by their transfer beat. */
+  private readonly carried = new Set<THREE.Object3D>();
 
-  // Props
-  private chopsticks!: THREE.Group;
-  private chopA!: THREE.Group;
-  private chopB!: THREE.Group;
-  private readonly chopPose = { pos: new THREE.Vector3(), target: new THREE.Vector3(), open: 0.08, openTarget: 0.08, active: false, held: 0 };
-  private readonly restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.25, -Math.PI / 2 + 0.02));
-  private readonly heldQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.55, 0.4, 0.75).normalize());
+  // Chopsticks
+  private sticks!: ChopstickRig;
+  private readonly stickPose = makePose();
+  private readonly stickFrom = makePose();
+  private readonly stickGoal = makePose();
+  /** Tray dish the chopsticks are holding up (selection), if any. */
+  private heldId: string | null = null;
+  /** Resting chopsticks: tip-midpoint anchor (see STICK_TIP) and direction tip → hand end, set by placeOwnPlate. */
+  private readonly restAt = new THREE.Vector3();
+  private readonly restDir = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(0, 0.25, -Math.PI / 2 + 0.02));
+  private readonly fx: FoodFx;
   private heroGroup!: THREE.Group;
   private heroAmount = 1;
   private readonly heroItems: THREE.Group[] = [];
@@ -253,13 +420,8 @@ export class SushiScene {
   private readonly camLook = new THREE.Vector3(0, 0, 4);
   private readonly parallax = new THREE.Vector2();
 
-  // Menu hands
-  private hands!: THREE.Group;
-  private handL!: THREE.Group;
-  private handR!: THREE.Group;
+  /** The DOM paper menu is open over the table: nothing on it can be picked or hovered. */
   private menuOpen = false;
-  private menuAmount = 0;
-  private menuRect: MenuRect | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -272,6 +434,8 @@ export class SushiScene {
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Redrawn only on frames where a shadow caster moved (see frame()).
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.setClearColor(PALETTE.cream);
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -289,11 +453,10 @@ export class SushiScene {
     const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
     this.lanterns.push(...room.lanterns);
     this.norenStrips.push(...room.norenStrips);
+    this.fx = new FoodFx(this.scene, this.camera);
     this.buildCounterAndBelt();
     this.buildOwnSeat();
     this.buildHero();
-    this.buildHands();
-    this.scene.add(this.camera);
     this.rebuildTrays(6);
     this.buildDecor();
 
@@ -301,6 +464,7 @@ export class SushiScene {
     this.applyCamera(1);
     this.bindEvents();
     this.resize();
+    copyPose(this.stickPose, this.restPose(this.stickGoal));
     this.start();
     this.prewarmPlatters();
   }
@@ -338,10 +502,11 @@ export class SushiScene {
     this.requestFrame();
   }
 
-  /** Public played dishes for every seat, in seating order. `selfId` is the local player. */
+  /** Public played dishes and kept desserts for every seat, in seating order. `selfId` is the local player. */
   setPlates(players: ScenePlayer[], selfId: string): void {
-    this.players = players.map((p) => ({ id: p.id, name: p.name, played: p.played.map((c) => ({ ...c })) }));
+    this.players = players.map((p) => ({ id: p.id, name: p.name, played: p.played.map((c) => ({ ...c })), desserts: (p.desserts ?? []).map((c) => ({ id: c.id, type: c.type, variant: c.variant })) }));
     this.selfId = selfId;
+    if (players.length === 0) this.tableCleared = true;
     this.pendingPlates = true;
     this.requestFrame();
   }
@@ -349,9 +514,9 @@ export class SushiScene {
   /** Dome over the own tray: true = sealed. */
   setCovered(covered: boolean): void {
     this.covered = covered;
+    // The dome follows once the queued beats are done (frame()), so it never comes down on the sticks or a pass.
     if (covered) this.setSelected(null);
-    const own = this.ownTray();
-    if (own && this.steps.length === 0) own.domeTarget = covered ? 0 : 1;
+    else if (this.selected !== null && this.selected !== this.heldId) this.planSelection();
     this.requestFrame();
   }
 
@@ -363,21 +528,21 @@ export class SushiScene {
     this.requestFrame();
   }
 
-  /** Optional: drive the lifted (chopstick-held) dish from outside. The scene also toggles it on click. */
+  /** The dish the chopsticks should hold up (the player's current choice), or null. The scene also toggles it on click. */
   setSelected(id: string | null): void {
-    this.selected = id !== null && this.trayDishes.has(id) ? id : null;
+    const next = id !== null && this.trayDishes.has(id) ? id : null;
+    if (next === this.selected) return;
+    this.selected = next;
+    if (next !== null) this.lastPick = next;
+    this.planSelection();
     this.requestFrame();
   }
 
-  /**
-   * Raise (open) or lower the player's hands holding the DOM paper menu. `rect` is the menu's viewport rect
-   * (getBoundingClientRect); omit it to assume a centred paper 430px wide (max 92vw) and 80vh tall.
-   * Call again with the new rect on resize.
-   */
-  setMenuOpen(open: boolean, rect?: MenuRect): void {
+  /** The DOM paper menu is open over the table (or closed again): while it is, the table takes no picks or hover. */
+  setMenuOpen(open: boolean): void {
+    // main.ts calls this on every UI render: only an actual change costs a frame.
+    if (open === this.menuOpen) return;
     this.menuOpen = open;
-    if (rect) this.menuRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    this.placeHands();
     this.requestFrame();
   }
 
@@ -392,7 +557,7 @@ export class SushiScene {
     this.camera.fov = this.layout.fov;
     this.camera.updateProjectionMatrix();
     this.placeOwnPlate();
-    this.placeHands();
+    this.shadowsStale = true;
     this.requestFrame();
   }
 
@@ -423,6 +588,8 @@ export class SushiScene {
       m.dispose();
     }
     this.hidden.dispose();
+    this.fx.dispose();
+    this.sticks.dispose();
     this.kit.dispose();
     this.envTarget?.dispose();
     disposeFoodResources();
@@ -439,6 +606,7 @@ export class SushiScene {
     if (this.running || this.disposed || document.hidden) return;
     this.running = true;
     this.clock.getDelta();
+    this.loopStarted = true;
     const tick = (): void => {
       if (!this.running) return;
       this.frame();
@@ -449,46 +617,98 @@ export class SushiScene {
   }
 
   private requestFrame(): void {
-    this.settleFrames = 90;
+    this.wake = true;
     if (!this.running) this.start();
   }
 
-  private settleFrames = 0;
+  /** Something asked for a frame (state change, pointer, resize) since the last one. */
+  private wake = true;
+  /** Set by the per-frame updates whenever something that casts a shadow moved this frame (motion still converging). */
+  private moving = false;
+  /** The camera is still easing (parallax, framing): frames continue, but shadows stay as they are. */
+  private cameraMoving = false;
+  /** Rolling frame interval (seconds) of recent frames, for the ambient-motion budget. */
+  private frameAvg = 1 / 60;
+  /** The loop has just started: its first interval runs from start() to the first frame, not frame to frame. */
+  private loopStarted = false;
 
+  /**
+   * Render while anything moves: queued beats, converging dishes, domes, sticks, effects, camera, the idle hero belt.
+   * Once everything has come to rest the loop stops, except for gentle ambient sway (lanterns, noren), which only keeps
+   * running when motion is allowed and the renderer keeps up (on a slow GPU it would only steal frames from the UI).
+   */
   private needsContinuous(): boolean {
-    if (!this.reducedMotion.matches) return true;
-    // Reduced motion: render while something is still converging, then idle.
-    if (this.steps.length > 0 || this.pendingHand || this.pendingPlates) {
-      this.settleFrames = 90;
-      return true;
-    }
-    return this.settleFrames-- > 0;
+    if (this.steps.length > 0 || this.pendingHand || this.pendingPlates || this.wake || this.moving || this.cameraMoving || this.fx.active) return true;
+    if (this.reducedMotion.matches) return false;
+    return this.idle() || this.frameAvg < AMBIENT_BUDGET;
   }
 
   private frame(): void {
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const raw = this.clock.getDelta();
+    // Real time, so motion keeps its pace on a slow renderer; a long stall (tab switch) is clamped instead of skipped.
+    const dt = Math.min(raw, MAX_DT);
+    // Every frame counts, ambient ones too, so ambient sway stops if the renderer slows down after the table settled.
+    if (!this.loopStarted) this.frameAvg += (Math.min(raw, 0.5) - this.frameAvg) * 0.1;
+    this.loopStarted = false;
     const motion = this.reducedMotion.matches ? 0 : 1;
+    this.wake = false;
+    this.moving = false;
+    this.cameraMoving = false;
     this.time += dt * motion;
     if (this.pendingPlates || this.pendingHand) this.reconcile();
     this.runSteps(dt);
-    this.updateBelt(dt, motion);
-    this.updateDishes(dt);
-    this.updateChopsticks(dt);
-    this.updateAmbient(dt, motion);
+    const own = this.ownTray();
+    if (own && this.steps.length === 0 && own.domeTarget !== (this.covered ? 0 : 1)) this.setTrayDome(own, this.covered ? 0 : 1);
+    // Reduced motion: everything that eases towards a target converges ten times faster, so the loop can stop soon.
+    const settle = this.reducedMotion.matches ? dt * REDUCED_SPEED : dt;
+    // The camera first: the sticks reach for a hand placed relative to it.
     this.updateCamera(dt, motion);
-    this.updateHands(dt, motion);
+    this.updateBelt(settle, motion);
+    this.updateDishes(settle);
+    this.updateChopsticks(settle);
+    this.fx.update(dt);
+    this.updateAmbient(settle, motion);
     this.updateHover();
+    // Shadows only change when something that casts one moved (ambient sway and camera parallax do not).
+    this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale;
+    this.shadowsStale = false;
     this.renderer.render(this.scene, this.camera);
   }
 
+  private shadowsStale = true;
+
+  /**
+   * Advance the beat queue by `dt` seconds. Reduced motion runs beats about ten times faster. A backlog (views arriving
+   * faster than beats play) first speeds the queue up (up to 3x); beyond twice MAX_LAG the oldest beats are completed at
+   * once, so the table never trails the game by much more than MAX_LAG. `expand` beats are replaced by the beats they
+   * plan, from the state at that moment.
+   */
   private runSteps(dt: number): void {
-    const speed = this.reducedMotion.matches ? 8 : 1;
-    // Collapse a backlog so the table never lags far behind the game state.
-    const hurry = this.steps.length > 6 ? 4 : 1;
-    let budget = dt * speed * hurry;
-    while (budget > 0 && this.steps.length > 0) {
+    const pending = (): number => this.steps.reduce((sum, s) => sum + (s.expand ? s.estimate ?? 0 : s.duration), 0) - (this.stepStarted ? this.stepT : 0);
+    let backlog = pending();
+    let guard = 0;
+    if (backlog > MAX_LAG * 2) {
+      while (backlog > MAX_LAG && this.steps.length > 1 && guard++ < 200) {
+        this.advance(Infinity);
+        backlog = pending();
+      }
+    }
+    const speed = (this.reducedMotion.matches ? REDUCED_SPEED : 1) * THREE.MathUtils.clamp(backlog / MAX_LAG, 1, 3);
+    this.advance(dt * speed);
+  }
+
+  /** Run beats for `budget` seconds; Infinity completes the current beat (and, with `count`, that many more). */
+  private advance(budget: number, count = 1): void {
+    if (this.steps.length > 0) this.moving = true;
+    let done = 0;
+    let guard = 0;
+    while (budget > 0 && this.steps.length > 0 && guard++ < 200) {
       const step = this.steps[0];
       if (!step) break;
+      if (!this.stepStarted && step.expand) {
+        this.steps.splice(0, 1, ...step.expand());
+        continue;
+      }
       if (!this.stepStarted) {
         step.start?.();
         this.stepStarted = true;
@@ -500,9 +720,12 @@ export class SushiScene {
       budget -= use;
       step.update?.(step.duration > 0 ? Math.min(1, this.stepT / step.duration) : 1);
       if (this.stepT >= step.duration - 1e-6) {
+        // A gesture that ends between frames leaves the sticks where it ends, not where the last frame showed them.
+        if (step.sticks) copyPose(this.stickPose, step.sticks.goal(this.stickGoal));
         step.end?.();
         this.steps.shift();
         this.stepStarted = false;
+        if (!Number.isFinite(budget) && ++done >= count) break;
       } else break;
     }
   }
@@ -601,26 +824,9 @@ export class SushiScene {
     rest.name = 'chopstick-rest';
     rest.castShadow = true;
     this.scene.add(rest);
-    this.chopsticks = new THREE.Group();
-    const stickMat = new THREE.MeshPhysicalMaterial({ color: '#3a2218', roughness: 0.3, clearcoat: 1 });
-    const tipMat = new THREE.MeshPhysicalMaterial({ color: PALETTE.ivory, roughness: 0.3, clearcoat: 1 });
-    const bandMat = new THREE.MeshPhysicalMaterial({ color: PALETTE.coral, roughness: 0.3, clearcoat: 1 });
-    const stick = new THREE.CylinderGeometry(0.03, 0.014, 2.2, 10).translate(0, 1.1, 0);
-    const tip = new THREE.CylinderGeometry(0.019, 0.014, 0.3, 10).translate(0, 0.15, 0);
-    const band = new THREE.CylinderGeometry(0.032, 0.031, 0.14, 10).translate(0, 1.6, 0);
-    const makeStick = (): THREE.Group => {
-      const s = new THREE.Group();
-      const a = new THREE.Mesh(stick, stickMat);
-      const b = new THREE.Mesh(tip, tipMat);
-      const c = new THREE.Mesh(band, bandMat);
-      a.castShadow = b.castShadow = c.castShadow = true;
-      s.add(a, b, c);
-      return s;
-    };
-    this.chopA = makeStick();
-    this.chopB = makeStick();
-    this.chopsticks.add(this.chopA, this.chopB);
-    this.scene.add(this.chopsticks);
+    this.sticks = new ChopstickRig();
+    this.sticks.root.name = 'own-chopsticks';
+    this.scene.add(this.sticks.root);
 
     // Teacup and soy dish for atmosphere
     const tea = createFood('tea');
@@ -637,6 +843,12 @@ export class SushiScene {
     soy.add(soyRim, soyPool);
     this.scene.add(soy);
 
+    // Kept desserts: a lacquer tray on the left end of the platter (see placeOwnPlate).
+    this.ownBoard = this.dessertBoard(DESSERT_BOARD, true);
+    this.ownBoard.name = 'own-desserts';
+    this.ownBoard.visible = false;
+    this.ownPlate.add(this.ownBoard);
+
     // Counter fittings left of the plate, on the placemat: hot-water tap at the belt edge, caddy, rolled oshibori.
     const fittings = new THREE.Group();
     fittings.name = 'own-fittings';
@@ -648,6 +860,45 @@ export class SushiScene {
     b.flush(fittings);
     fittings.position.y = COUNTER_Y;
     this.scene.add(fittings);
+  }
+
+  /**
+   * Board for kept desserts: a low emerald-lacquer tray with a hinoki inset (own seat, with brass corner fittings) or a
+   * slim hinoki tray at the belt edge (opponents). Its top is at `height`; kept desserts are its children.
+   */
+  private dessertBoard(size: { width: number; depth: number; height: number }, own: boolean): THREE.Group {
+    const g = new THREE.Group();
+    const b = new Batch(false);
+    const K = this.kit;
+    const { width: w, depth: d, height: h } = size;
+    const m = (x: number, y: number, z: number): THREE.Matrix4 => new THREE.Matrix4().makeTranslation(x, y, z);
+    b.add(new RoundedBoxGeometry(w, h, d, 2, Math.min(0.015, h / 2)), K.mat(own ? 'lacquer' : 'walnut'), m(0, h / 2, 0), { uv: { scale: 1, grain: 0 }, cast: true });
+    b.add(new THREE.BoxGeometry(w - 0.06, 0.004, d - 0.06), K.mat('hinoki'), m(0, h + 0.0005 - 0.002, 0), { uv: { scale: 1.2, grain: 0 }, cast: false });
+    if (own) {
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.add(new THREE.BoxGeometry(0.07, 0.006, 0.07), K.mat('brass'), m(sx * (w / 2 - 0.035), h + 0.001, sz * (d / 2 - 0.035)), { cast: false });
+    }
+    const shell = new THREE.Group();
+    shell.name = 'board-shell';
+    shell.scale.setScalar(0.001);
+    shell.visible = false;
+    b.flush(shell);
+    g.add(shell);
+    return g;
+  }
+
+  /** A dessert board appears (grows from the counter) with its first kept dessert and goes when the last one leaves. */
+  private updateBoard(board: THREE.Group, kept: Map<string, Dish>, dt: number): void {
+    const shell = board.children[0];
+    if (!shell) return;
+    const target = kept.size > 0 ? 1 : 0;
+    const depth = Number(board.userData.depthScale ?? 1);
+    const now = Number(board.userData.amount ?? 0);
+    const next = Math.abs(now - target) < 1e-3 ? target : damp(now, target, 9, dt);
+    if (next !== target) this.moving = true;
+    board.userData.amount = next;
+    shell.visible = next > 0.01;
+    const w = 0.6 + 0.4 * next;
+    shell.scale.set(w, Math.max(0.001, next), w * depth);
   }
 
   private ownMatUv: Float32Array | null = null;
@@ -675,28 +926,32 @@ export class SushiScene {
     }
     return f;
   }
-  private readonly stickDir = new THREE.Vector3(0, 1, 0).applyQuaternion(this.restQuat);
 
   private placeOwnPlate(): void {
     const L = this.layout;
     const seated = !this.idle();
     const cols = L.plateCols;
-    const n = Math.max(this.ownItems.size, 1);
-    const rows = Math.max(1, Math.ceil(n / cols));
+    // While desserts are kept, the leftmost column holds their tray and the dishes of the round use the others.
+    const keptCols = this.ownKept.size > 0 ? 1 : 0;
+    const n = Math.max(1, [...this.ownItems.values()].filter((d) => !this.stackBase(this.ownItems, d)).length);
+    const rows = Math.min(3, Math.max(1, Math.ceil(n / (cols - keptCols)), Math.ceil(this.ownKept.size / 3)));
     // The plateau keeps a 0.14 margin around every slot footprint.
-    const width = cols * 0.56 + 0.3;
-    const depth = rows * 0.6 + 0.2;
+    const width = cols * SLOT_X + 0.3;
+    const depth = rows * SLOT_Z + 0.2;
     // Sculpt only for the applied seated layout: on the first seated frame reconcile runs before updateCamera swaps
     // the idle layout out, and updateCamera calls this again once it has.
     if (seated && !this.wasIdle) this.ownPlateMesh.geometry = this.kit.ownPlatter({ width, depth });
     const counterZ = BELT_R + COUNTER_INNER;
     const counterFront = BELT_R + COUNTER_OUTER;
-    const foot = this.platterFootprint(L.plateYaw);
+    const k = L.plateScale;
+    const raw = this.platterFootprint(L.plateYaw);
+    const foot = { minX: raw.minX * k, maxX: raw.maxX * k, minZ: raw.minZ * k, maxZ: raw.maxZ * k };
     // Extra rows grow the plate towards the guest; it slides forward only as far as needed to keep its back edge on the
     // counter (never past the counter front).
     const plateZ = Math.min(Math.max(L.plateAt.z + (rows - 1) * 0.12, counterZ + 0.02 - foot.minZ), counterFront - 0.02 - foot.maxZ);
     this.ownPlate.position.set(L.plateAt.x, seated ? MAT_TOP : COUNTER_Y, plateZ);
     this.ownPlate.rotation.y = L.plateYaw;
+    this.ownPlate.scale.setScalar(k);
     this.ownPlate.userData.cols = cols;
     this.ownPlate.userData.width = width;
     this.ownPlate.userData.depth = depth;
@@ -706,9 +961,20 @@ export class SushiScene {
 
     // Figure rest: under the resting sticks at restAt, or slid along them to the nearest spot clear of the platter;
     // its height is scaled so the hip meets the sticks with REST_GAP to spare.
-    const dir = this.stickDir;
+    // Desktop: the pair rests diagonally to the right of the platter. Portrait: parallel to the counter edge, in front of
+    // the platter (pushed forward as rows are added), so it never lies over the rightmost dishes.
+    const dir = this.restDir.set(0, 1, 0).applyEuler(new THREE.Euler(0, L.restYaw, -Math.PI / 2 + 0.02));
+    this.layoutItems(this.ownItems, cols - keptCols, SLOT_X, SLOT_Z, PLATEAU_Y, (keptCols * SLOT_X) / 2);
+    const restAt = this.restAt.copy(L.restAt);
+    if (L.restYaw === 0) restAt.z = Math.max(restAt.z, plateFront + 0.1 - STICK_TIP.z);
+    else {
+      // The diagonal rest starts right of the platter's dishes: the tips never lie over the rightmost piece.
+      let dishRight = -Infinity;
+      for (const d of this.ownItems.values()) dishRight = Math.max(dishRight, d.slot.x + d.bounds.max.x * d.model * d.base);
+      if (Number.isFinite(dishRight)) restAt.x = Math.max(restAt.x, L.plateAt.x + dishRight * k + 0.08 - STICK_TIP.x);
+    }
     const s0 = -STICK_TIP.x / dir.x;
-    const alongSticks = (t: number): { x: number; z: number } => ({ x: L.restAt.x + STICK_TIP.x + dir.x * t, z: L.restAt.z + STICK_TIP.z + dir.z * t });
+    const alongSticks = (t: number): { x: number; z: number } => ({ x: restAt.x + STICK_TIP.x + dir.x * t, z: restAt.z + STICK_TIP.z + dir.z * t });
     const clear = (t: number): boolean => {
       const r = alongSticks(t);
       return r.x - REST_HALF_X >= plateRight + 0.02 || r.z - REST_HALF_Z >= plateFront + 0.02 || r.z + REST_HALF_Z <= plateBack - 0.02 || r.x + REST_HALF_X <= L.plateAt.x + foot.minX - 0.02;
@@ -721,15 +987,14 @@ export class SushiScene {
       }
     }
     const { x: restX, z: restZ } = alongSticks(s);
-    // Underside of the sticks there: the ivory tip sleeve is the wider part near the point.
-    const stickR = Math.max(STICK_R0 + ((STICK_R1 - STICK_R0) * s) / STICK_LEN, s <= TIP_LEN ? STICK_R0 + ((TIP_R1 - STICK_R0) * s) / TIP_LEN : 0);
-    const stickBottom = STICK_TIP.y + dir.y * s - stickR;
+    // Underside of the sticks there.
+    const stickBottom = STICK_TIP.y + dir.y * s - stickRadius(s);
 
     // Own placemat: grows forward from its default size to cover the platter and the rest, so nothing straddles it.
     const matBack = Math.max(counterZ + 0.005, Math.min(L.plateAt.z + 0.05 - OWN_MAT_DEPTH / 2, plateBack - 0.03));
     let matFront = Math.max(L.plateAt.z + 0.05 + OWN_MAT_DEPTH / 2, plateFront + 0.03, restZ + REST_HALF_Z + 0.03);
     // Soy dish: fully in front of the mat when there is room, otherwise on the mat with the mat extended under it.
-    let soyZ = L.restAt.z + 0.55;
+    let soyZ = restAt.z + 0.55;
     const soyMax = counterFront - 0.04 - SOY_R;
     if (seated && soyZ - SOY_R < matFront && soyZ + SOY_R + 0.03 > matFront) {
       if (matFront + SOY_R <= soyMax) soyZ = matFront + SOY_R;
@@ -767,17 +1032,29 @@ export class SushiScene {
     const tea = this.scene.getObjectByName('own-tea');
     if (tea) {
       const teaZ = L.restAt.z - 0.5;
-      tea.position.set(L.restAt.x + 0.9, onMat(teaZ, TEA_R) ? MAT_TOP : COUNTER_Y, teaZ);
+      const teaX = Math.max(L.restAt.x + 0.9, plateRight + TEA_R + 0.06);
+      tea.position.set(teaX, onMat(teaZ, TEA_R) ? MAT_TOP : COUNTER_Y, teaZ);
     }
     const soy = this.scene.getObjectByName('own-soy');
     if (soy) {
       // Keep clear of a rest that slid towards the soy dish.
-      const soyX = soyZ - SOY_R < restZ + REST_HALF_Z ? Math.max(L.restAt.x + 0.25, restX + REST_HALF_X + SOY_R) : L.restAt.x + 0.25;
+      const soyX = soyZ - SOY_R < restZ + REST_HALF_Z ? Math.max(restAt.x + 0.25, restX + REST_HALF_X + SOY_R) : restAt.x + 0.25;
       soy.position.set(soyX, onMat(soyZ, SOY_R) ? MAT_TOP : COUNTER_Y, soyZ);
     }
     if (this.heroFigure) this.heroFigure.scale.setScalar(this.camera.aspect < 0.9 ? 0.74 : 1);
-    this.layoutItems(this.ownItems, this.ownPlate, cols, 0.56, 0.6);
+    // Dessert tray: the leftmost grid column, as deep as the dish rows.
+    const trayDepth = rows * SLOT_Z - 0.06;
+    this.ownBoard.position.set((-(cols - 1) / 2) * SLOT_X, PLATEAU_Y, 0);
+    this.ownBoard.userData.depthScale = trayDepth / DESSERT_BOARD.depth;
+    this.ownBoard.visible = seated;
+    this.layoutKept(this.ownKept, { ...DESSERT_BOARD, depth: trayDepth }, OWN_KEPT_BASE);
+    this.plateFront = plateFront;
+    this.plateRight = plateRight;
   }
+
+  /** World z of the own platter's front edge and x of its right end (camera framing). */
+  private plateFront = 0;
+  private plateRight = 0;
 
   /* ---------------------------------------------------------------------------------------------
    * Idle hero composition
@@ -805,9 +1082,8 @@ export class SushiScene {
       f.scale.setScalar(s);
       f.rotation.y = yaw;
       figure.add(f);
-      // Recipes can reach slightly below their origin (rice grains); rest the lowest point on the plateau, allowing
-      // for the 2% idle breathing scale in updateAmbient.
-      f.position.set(x, HERO_PLATEAU - Math.min(0, lowestPoint(f)) * 1.02, z);
+      // Rest the exact lowest point (rice grains included) on the plateau, allowing for the 2% idle breathing scale.
+      f.position.set(x, HERO_PLATEAU - foodBounds(type, variant).min.y * s * 1.02, z);
       f.userData.baseScale = s;
       f.userData.phase = x * 3;
       this.heroItems.push(f);
@@ -867,8 +1143,15 @@ export class SushiScene {
   /** Superellipse plan used by the dome so it covers the rectangular tray corners without poking through. */
   private static domePlan(x: number, z: number, rx: number, rz: number): [number, number] {
     const a = Math.atan2(z, x);
-    const k = Math.pow(Math.pow(Math.abs(Math.cos(a)), 3.2) + Math.pow(Math.abs(Math.sin(a)), 3.2), -1 / 3.2);
+    const k = Math.pow(Math.pow(Math.abs(Math.cos(a)), DOME_SE) + Math.pow(Math.abs(Math.sin(a)), DOME_SE), -1 / DOME_SE);
     return [x * k * rx, z * k * rz];
+  }
+
+  /** Height of the closed cloche's shell above the tray floor at tray point (x, z). */
+  private static domeHeight(x: number, z: number): number {
+    const rho = Math.pow(Math.pow(Math.abs(x / DOME_RX), DOME_SE) + Math.pow(Math.abs(z / DOME_RZ), DOME_SE), 1 / DOME_SE);
+    const rim = DOME_Y - BELT_Y - TRAY_FLOOR + 0.02;
+    return rho >= 1 ? rim : rim + DOME_RISE * Math.pow(1 - rho * rho, DOME_CURVE / 2);
   }
 
   private makeTray(): Tray {
@@ -888,7 +1171,7 @@ export class SushiScene {
       };
       rounded(frame, w, d, r);
       const hole = new THREE.Path();
-      rounded(hole, w - 0.09, d - 0.09, r * 0.6);
+      rounded(hole, w - TRAY_RIM_W, d - TRAY_RIM_W, r * 0.6);
       frame.holes.push(hole);
       const rim = new THREE.ExtrudeGeometry(frame, { depth: 0.12, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015, bevelSegments: 2 }).rotateX(-Math.PI / 2);
       const baseShape = new THREE.Shape();
@@ -911,12 +1194,12 @@ export class SushiScene {
       const profile: THREE.Vector2[] = [];
       for (let i = 0; i <= 24; i++) {
         const a = (i / 24) * (Math.PI / 2);
-        profile.push(new THREE.Vector2(Math.cos(a) * 1, 0.02 + Math.pow(Math.sin(a), 0.85) * 0.46));
+        profile.push(new THREE.Vector2(Math.cos(a) * 1, 0.02 + Math.pow(Math.sin(a), DOME_CURVE) * DOME_RISE));
       }
       profile.unshift(new THREE.Vector2(1.02, 0.02));
       profile.unshift(new THREE.Vector2(1.02, -0.01));
       const dome = new THREE.LatheGeometry(profile, 96);
-      const rx = TRAY_L / 2 - 0.035, rz = TRAY_D / 2 - 0.035;
+      const rx = DOME_RX, rz = DOME_RZ;
       const dp = dome.getAttribute('position');
       for (let i = 0; i < dp.count; i++) {
         const [x, z] = SushiScene.domePlan(dp.getX(i), dp.getZ(i), rx, rz);
@@ -959,14 +1242,14 @@ export class SushiScene {
     const rim = new THREE.Mesh(G.rim, Mt.lacquer);
     rim.position.y = BELT_Y + 0.06;
     const inner = new THREE.Mesh(G.inner, Mt.inner);
-    inner.position.y = BELT_Y + 0.08;
+    inner.position.y = BELT_Y + TRAY_FLOOR;
     const trim = new THREE.Mesh(G.trim, this.kit.mat('brass'));
     trim.position.y = BELT_Y;
     trim.castShadow = true;
     for (const m of [base, rim]) m.castShadow = m.receiveShadow = true;
     inner.receiveShadow = true;
     const content = new THREE.Group();
-    content.position.y = BELT_Y + 0.08;
+    content.position.y = BELT_Y + TRAY_FLOOR;
     const dome = new THREE.Group();
     const shell = new THREE.Mesh(G.dome, this.makeDomeMaterial());
     shell.castShadow = shell.receiveShadow = true;
@@ -980,7 +1263,7 @@ export class SushiScene {
     dome.position.y = DOME_Y;
     root.add(base, rim, inner, trim, content, dome);
     this.scene.add(root);
-    return { root, content, dome, domeOpen: 0, domeTarget: 0, seat: 0 };
+    return { root, content, dome, domeOpen: 0, domeTarget: 0, domeFrom: 0, domeT: 1, hover: 0, steamed: false, seat: 0 };
   }
 
   private rebuildTrays(count: number): void {
@@ -1058,7 +1341,7 @@ export class SushiScene {
   }
 
   /* ---------------------------------------------------------------------------------------------
-   * Reconciliation of hand and plates
+   * Dishes
    * ------------------------------------------------------------------------------------------- */
 
   private dishColor(type: string): string {
@@ -1070,34 +1353,48 @@ export class SushiScene {
     return PALETTE.coral;
   }
 
-  private makeDish(id: string, type: string, variant: number | undefined, scale: number, withPlate: boolean, detail: 'high' | 'low', pickable: boolean): Dish {
+  /**
+   * A dish model resting on its surface: on a kaiten plate (`plate`, tray) or directly on a platter or board. The model
+   * stands on its exact lowest point, so recipes that reach below their origin (rice grains) neither float nor sink.
+   */
+  private makeDish(o: { id: string; type: string; variant: number | undefined; base: number; plate: boolean; detail: 'high' | 'low'; pickable: boolean; special?: boolean }): Dish {
     const root = new THREE.Group();
-    const food = createFood(type, variant, { detail });
     const holder = new THREE.Group();
-    holder.add(food);
+    const food = createFood(o.type, o.variant, { detail: o.detail });
+    const bounds = foodBounds(o.type, o.variant, { detail: o.detail });
     let plate: THREE.Object3D | null = null;
-    if (withPlate) {
-      plate = this.smallPlate(this.dishColor(type));
-      plate.scale.setScalar(1.75);
+    let model = 1;
+    let restY = -bounds.min.y;
+    if (o.plate) {
+      plate = this.smallPlate(this.dishColor(o.type));
+      plate.scale.setScalar(KAITEN_SCALE);
       holder.add(plate);
-      food.position.y = 0.06;
-      food.scale.setScalar(0.92);
+      model = KAITEN_FOOD;
+      restY = KAITEN_WELL - model * bounds.min.y;
     }
-    holder.scale.setScalar(scale);
+    food.scale.setScalar(model);
+    food.position.y = restY;
+    holder.add(food);
+    if (o.special) holder.add(this.specialFlag());
+    holder.scale.setScalar(0.001);
     root.add(holder);
     let proxy: THREE.Mesh | null = null;
-    if (pickable) {
+    if (o.pickable) {
       proxy = new THREE.Mesh(this.dishProxyGeo(), this.hidden);
-      proxy.userData.dishId = id;
-      proxy.scale.setScalar(scale);
+      proxy.userData.dishId = o.id;
+      proxy.scale.setScalar(o.base);
       root.add(proxy);
     }
-    return { id, key: `${type}:${variant ?? ''}`, root, food: holder, lifter: food, baseY: food.position.y, plate, proxy, slot: new THREE.Vector3(), lift: 0, liftTarget: 0, scale: 0, scaleTarget: 1, phase: Math.random() * 6, leaving: false };
+    return {
+      id: o.id, key: `${o.type}:${o.variant ?? ''}${o.special ? ':so' : ''}`, traits: traitsOf(o.type), bounds, visual: { type: o.type, variant: o.variant, detail: o.detail }, profile: null, gripPlan: null, root, holder, food, plate, proxy,
+      base: o.base, model, restY, slot: new THREE.Vector3(), scale: 0, scaleTarget: 1, tilt: 0, lift: 0, squash: 1, squashTarget: 1,
+      impact: Infinity, flight: null, awaiting: false, leaving: false, restsOn: null, leaveDelay: 0,
+    };
   }
 
   private proxyGeo: THREE.BufferGeometry | null = null;
   private dishProxyGeo(): THREE.BufferGeometry {
-    this.proxyGeo ??= new THREE.BoxGeometry(1.05, 0.62, 1.0).translate(0, 0.31, 0);
+    this.proxyGeo ??= this.kit.own(new THREE.BoxGeometry(1.05, 0.62, 1.0).translate(0, 0.31, 0));
     return this.proxyGeo;
   }
 
@@ -1108,6 +1405,14 @@ export class SushiScene {
     d.root.removeFromParent();
   }
 
+  /** Shrink a dish out (after `delay` seconds) and forget it once it is gone. */
+  private retire(d: Dish, delay = 0): void {
+    d.leaving = true;
+    d.leaveDelay = delay;
+    d.scaleTarget = 0;
+    this.leavingDishes.add(d);
+  }
+
   private playedVisual(c: ScenePlayedCard): { type: string; variant: number | undefined; special: boolean } {
     if (c.flipped) return { type: 'flipped', variant: undefined, special: false };
     const face = c.as ?? { type: c.type, variant: c.variant };
@@ -1115,45 +1420,79 @@ export class SushiScene {
     return { type: face.type, variant: face.variant, special };
   }
 
+  /** Dish this one is stacked on (a nigiri on its wasabi), when both are on the same plate. */
+  private stackBase(items: Map<string, Dish>, d: Dish): Dish | undefined {
+    return d.restsOn === null ? undefined : items.get(d.restsOn);
+  }
+
+  /** Height of a dish's top above its slot, in its parent's units, at a given squash. */
+  private topOf(d: Dish, squash = d.squash): number {
+    return d.base * d.model * (d.bounds.max.y - d.bounds.min.y) * squash;
+  }
+
+  /* ---------------------------------------------------------------------------------------------
+   * Reconciliation of hand and plates
+   * ------------------------------------------------------------------------------------------- */
+
   private reconcile(): void {
+    this.shadowsStale = true;
     const platesChanged = this.pendingPlates;
     this.pendingPlates = false;
+    this.passQueued = false;
     if (platesChanged) this.syncSeats();
     const nextHand = this.pendingHand;
     this.pendingHand = null;
 
     const self = this.players.find((p) => p.id === this.selfId);
     const selfPlayed = self?.played ?? [];
-    if (platesChanged && this.ownPlayedIds.size > 0 && selfPlayed.length === 0) this.resetDraft();
-    const newIds = new Set(selfPlayed.map((c) => c.id));
-    const pickedFromTray = [...newIds].filter((id) => !this.ownPlayedIds.has(id) && this.trayDishes.has(id));
-    for (const id of pickedFromTray) this.queueTransfer(id);
-    if (platesChanged) this.ownPlayedIds = newIds;
-
+    if (platesChanged) {
+      const newIds = new Set(selfPlayed.map((c) => c.id));
+      for (const id of newIds) if (!this.ownPlayedIds.has(id) && this.trayDishes.has(id)) this.queueTransfer(id);
+      this.ownPlayedIds = newIds;
+      // A dessert played on the round's last turn goes straight to the kept desserts: it is carried there instead.
+      for (const c of self?.desserts ?? []) if (!this.ownKept.has(c.id) && this.trayDishes.has(c.id)) this.queueTransfer(c.id);
+    }
     if (nextHand) this.applyHand(nextHand);
-    if (platesChanged) this.syncOwnPlate(selfPlayed);
+    if (platesChanged) {
+      this.syncKept(this.ownKept, this.ownBoard, self?.desserts ?? [], this.ownItems, 'high', this.ownSynced);
+      this.syncItems(this.ownItems, this.ownPlate, selfPlayed, DISH_SCALE * 1.05, 'high', this.ownSynced);
+      this.ownSynced = true;
+      this.placeOwnPlate();
+    }
   }
 
   private seatOrder = '';
+  /** False until the first plate sync after a reset: that sync places dishes without hops (reload, rejoin). */
+  private ownSynced = false;
 
+  /** Forget the draft in progress: a different match, seat order or local player. Kept desserts go with it. */
   private resetDraft(): void {
     this.steps.length = 0;
     this.stepStarted = false;
     this.stepT = 0;
-    for (const dish of new Set([...this.trayDishes.values(), ...this.transferring.values(), ...this.ownItems.values(), ...this.leavingDishes])) this.dropDish(dish);
+    for (const dish of new Set([...this.trayDishes.values(), ...this.ownItems.values(), ...this.ownKept.values(), ...this.leavingDishes, ...this.returning.values(), ...this.outgoing])) this.dropDish(dish);
+    this.returning.clear();
+    this.outgoing.length = 0;
+    for (const food of this.carried) releaseFood(food);
+    this.carried.clear();
     this.trayDishes.clear();
     this.transferring.clear();
     this.ownItems.clear();
+    this.ownKept.clear();
     this.leavingDishes.clear();
     this.ownPlayedIds.clear();
+    this.ownSynced = false;
+    // The tray refills from the hand on show unless a newer one is pending: main.ts only resends a hand whose cards
+    // changed, and a new seat order alone does not change them.
+    if (this.hand.length > 0) this.pendingHand ??= this.hand;
     this.hand = [];
-    this.selected = this.hovered = null;
-    this.chopPose.active = false;
-    this.chopPose.held = 0;
-    this.chopPose.pos.set(0, 0, 0);
+    this.selected = this.hovered = this.lastPick = null;
+    this.heldId = null;
+    copyPose(this.stickPose, this.restPose(this.stickGoal));
+    this.fx.clear();
     this.trayShift = 0;
     this.placeTrays();
-    for (const tray of this.trays) tray.domeTarget = tray.seat === 0 && !this.covered ? 1 : 0;
+    for (const tray of this.trays) this.setTrayDome(tray, tray.seat === 0 && !this.covered ? 1 : 0, true);
   }
 
   private syncSeats(): void {
@@ -1162,14 +1501,20 @@ export class SushiScene {
     this.selfIndex = selfIdx >= 0 ? selfIdx : 0;
     const wanted = n === 0 ? 6 : n;
     const seatOrder = JSON.stringify([this.selfId, this.players.map((p) => p.id)]);
-    if (seatOrder !== this.seatOrder) {
+    // A table emptied since the last sync (the lobby between two matches, leaving) ends the match, also when the next
+    // view replaced the empty one before a frame ran (a rematch with the same seats while the tab is hidden).
+    if (seatOrder !== this.seatOrder || this.tableCleared) {
       this.resetDraft();
       this.seatOrder = seatOrder;
     }
+    // The emptied table took the opponents' seats with it: they are built again from this view, plates and kept desserts
+    // placed directly, as after a frame in the lobby (a recycled card id must not keep the previous match's model).
+    if (this.tableCleared) for (const id of [...this.seats.keys()]) this.removeSeat(id);
+    this.tableCleared = false;
     if (wanted !== this.trays.length) {
       this.rebuildTrays(wanted);
       const own = this.ownTray();
-      if (own) own.domeOpen = own.domeTarget = this.covered ? 0 : 1;
+      if (own) this.setTrayDome(own, this.covered ? 0 : 1, true);
     }
     // Opponent seats
     const keep = new Set<string>();
@@ -1178,24 +1523,33 @@ export class SushiScene {
       keep.add(p.id);
       const seatIndex = (i - this.selfIndex + n) % n;
       let seat = this.seats.get(p.id);
+      const fresh = !seat;
       if (!seat) {
         seat = this.makeSeat(p);
         this.seats.set(p.id, seat);
       }
       if (seat.name !== p.name) this.updateLabel(seat, p.name);
+      seat.index = seatIndex;
       this.positionSeat(seat, seatIndex);
-      this.syncItems(seat.items, seat.plate, p.played, 0.42, 'low', 8, 0.43, 0.48);
+      this.syncKept(seat.kept, seat.board, p.desserts, seat.items, 'low', !fresh);
+      this.syncItems(seat.items, seat.plate, p.played, 0.42, 'low', !fresh, seat);
+      this.layoutItems(seat.items, 8, 0.43, 0.48, PLATEAU_Y);
+      this.layoutKept(seat.kept, SEAT_BOARD, SEAT_KEPT_BASE);
     });
-    for (const [id, seat] of this.seats) {
-      if (keep.has(id)) continue;
-      for (const d of seat.items.values()) this.dropDish(d);
-      this.disposeLabel(seat);
-      for (const extra of seat.extras) releaseFood(extra);
-      seat.root.removeFromParent();
-      this.seats.delete(id);
-    }
+    for (const id of [...this.seats.keys()]) if (!keep.has(id)) this.removeSeat(id);
     this.ownPlate.visible = n > 0;
     this.placeOwnPlate();
+  }
+
+  /** Take an opponent's seat off the table: its dishes, kept desserts, placard and furniture. */
+  private removeSeat(id: string): void {
+    const seat = this.seats.get(id);
+    if (!seat) return;
+    for (const d of [...seat.items.values(), ...seat.kept.values()]) this.dropDish(d);
+    this.disposeLabel(seat);
+    for (const extra of seat.extras) releaseFood(extra);
+    seat.root.removeFromParent();
+    this.seats.delete(id);
   }
 
   private seatFurniture: THREE.Group | null = null;
@@ -1236,6 +1590,11 @@ export class SushiScene {
     }
     b.add(new THREE.TorusGeometry(0.36, 0.018, 8, 32).rotateX(Math.PI / 2), K.mat('brass'), at(0, stoolY - 0.62, 2.6));
     b.flush(root);
+    // Kept desserts wait on a shelf on top of the name placard (see updateLabel), where domes and dishes never hide them.
+    const desserts = this.dessertBoard(SEAT_BOARD, false);
+    desserts.name = 'seat-desserts';
+    desserts.position.set(0, COUNTER_Y + PLACARD_Y + PLACARD_H / 2 + 0.02, PLACARD_Z);
+    root.add(desserts);
     const plate = new THREE.Group();
     plate.name = 'seat-plate';
     plate.position.set(0, top, 0.05);
@@ -1256,7 +1615,9 @@ export class SushiScene {
     cup.scale.setScalar(0.5);
     cup.position.set(1.95, MAT_TOP, 0.4);
     root.add(cup);
-    const seat: Seat = { playerId: p.id, name: '', root, plate, items: new Map(), label: null, extras: [cup] };
+    const board = root.getObjectByName('seat-desserts');
+    if (!(board instanceof THREE.Group)) throw new Error('Seat dessert board missing');
+    const seat: Seat = { playerId: p.id, name: '', index: 0, root, plate, items: new Map(), board, kept: new Map(), label: null, extras: [cup] };
     this.updateLabel(seat, p.name);
     this.scene.add(root);
     return seat;
@@ -1301,8 +1662,8 @@ export class SushiScene {
       ctx.fillText(label, 104, h / 2 + 4);
     });
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.47), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.25 }));
-    mesh.position.set(0, COUNTER_Y + 0.75, 0.9);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.5, PLACARD_H), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.25 }));
+    mesh.position.set(0, COUNTER_Y + PLACARD_Y, PLACARD_Z);
     mesh.rotation.x = -0.15;
     mesh.rotation.y = Math.PI;
     const stand = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, 0.06), new THREE.MeshStandardMaterial({ color: '#4a3020' }));
@@ -1319,13 +1680,13 @@ export class SushiScene {
     seat.root.rotation.y = Math.atan2(p.nx, p.nz);
   }
 
-  private syncOwnPlate(played: ScenePlayedCard[]): void {
-    this.syncItems(this.ownItems, this.ownPlate, played, DISH_SCALE * 1.05, 'high', this.layout.plateCols, 0.56, 0.6);
-    this.placeOwnPlate();
-  }
-
-  /** Diff a played list into a plate: keep, swap, pop in, shrink out. Nigiri on wasabi stack on their wasabi. */
-  private syncItems(items: Map<string, Dish>, parent: THREE.Group, played: ScenePlayedCard[], scale: number, detail: 'high' | 'low', cols: number, dx: number, dz: number): void {
+  /**
+   * Diff a played list into a plate: keep, swap the model when the face changes (a takeout box dropping over a flipped
+   * dish), or add. New dishes hop from the seat's tray (opponents), arrive by chopsticks (own picks from the tray), come
+   * back from the plate into the tray (utensils), or settle from above (dishes from elsewhere). `animate` is false for
+   * the first sync of a plate (reload, rejoin): dishes then appear in place.
+   */
+  private syncItems(items: Map<string, Dish>, parent: THREE.Group, played: ScenePlayedCard[], base: number, detail: 'high' | 'low', animate: boolean, seat?: Seat): void {
     const live = new Set<string>();
     for (const c of played) {
       live.add(c.id);
@@ -1333,40 +1694,137 @@ export class SushiScene {
       const key = `${v.type}:${v.variant ?? ''}${v.special ? ':so' : ''}`;
       const existing = items.get(c.id);
       if (existing && existing.key === key) {
-        existing.root.userData.onWasabi = c.onWasabi;
+        existing.restsOn = c.onWasabi ?? null;
         continue;
       }
-      if (existing) {
-        existing.leaving = true;
-        existing.scaleTarget = 0;
-        items.delete(c.id);
-        this.leavingDishes.add(existing);
-      }
-      const adopted = items === this.ownItems ? this.transferring.get(c.id) : undefined;
-      if (adopted) {
-        // Chopsticks are carrying this dish; it lands later and replaces its model only if the face changed.
-        adopted.key = key;
-        adopted.root.userData.onWasabi = c.onWasabi;
-        items.set(c.id, adopted);
-        continue;
-      }
-      const dish = this.makeDish(c.id, v.type, v.variant, scale, false, detail, false);
-      dish.key = key;
-      dish.root.userData.onWasabi = c.onWasabi;
-      if (v.special) dish.food.add(this.specialFlag());
-      dish.root.position.y = 0.6;
+      const dish = this.makeDish({ id: c.id, type: v.type, variant: v.variant, base, plate: false, detail, pickable: false, special: v.special });
+      dish.restsOn = c.onWasabi ?? null;
       parent.add(dish.root);
       items.set(c.id, dish);
-    }
-    for (const [id, d] of items) {
-      if (!live.has(id)) {
-        d.leaving = true;
-        d.scaleTarget = 0;
-        items.delete(id);
-        this.leavingDishes.add(d);
+      if (existing) {
+        // Face change (takeout box, copy): the new model drops over the old one, which goes once it is covered.
+        dish.slot.copy(existing.slot);
+        dish.flight = { from: existing.slot.clone().add(new THREE.Vector3(0, 0.55, 0)), t: 0, duration: 0.42, arc: 0, delay: 0, fromScale: 1 };
+        dish.scale = 1;
+        this.retire(existing, 0.32);
+      } else if (items === this.ownItems && this.transferring.has(c.id)) {
+        dish.awaiting = true;
+        dish.scale = 1;
+      } else if (!animate) {
+        dish.scale = 1;
+      } else if (seat) {
+        // Opponent reveal: the dish hops out from under the seat's dome onto its platter.
+        const from = this.trayPoint(seat.index, parent);
+        dish.flight = { from, t: 0, duration: 0.62, arc: 0.55, delay: 0, fromScale: 0.7 };
+        dish.scale = 1;
+      } else {
+        dish.flight = { from: new THREE.Vector3(0, 0.8, -0.35), t: 0, duration: 0.5, arc: 0, delay: 0, fromScale: 1 };
+        dish.scale = 1;
       }
     }
-    this.layoutItems(items, parent, cols, dx, dz);
+    for (const [id, d] of items) {
+      if (live.has(id)) continue;
+      items.delete(id);
+      // Chopsticks used as a bonus go back into the hand: into the open tray (fillTray), or with the hand being passed
+      // into the outgoing tray before its dome closes (queuePass). Everything else clears with a sink.
+      if (items === this.ownItems && this.hand.some((c) => c.id === id) && !this.trayDishes.has(id)) this.returning.set(id, d);
+      else if (items === this.ownItems && animate && this.passQueued && d.key.startsWith('chopsticks:')) this.outgoing.push(d);
+      else this.retire(d, animate ? this.clearDelay(items.size) : 0);
+    }
+  }
+
+  /** Dishes leaving together (end of round) clear in a quick ripple instead of all at once. */
+  private clearDelay(remaining: number): number {
+    return Math.min(0.5, remaining * 0.035);
+  }
+
+  /** Own plate dishes whose card went back into the hand (chopsticks, spoon): fillTray carries them to the tray. */
+  private readonly returning = new Map<string, Dish>();
+
+  /** Chopsticks returning into a hand that is passed in the same view (see syncItems and queuePass). */
+  private readonly outgoing: Dish[] = [];
+  /** A pass was queued by the hand change being reconciled now. */
+  private passQueued = false;
+
+  /** Carry returning chopsticks from the plate into the tray that is about to leave. */
+  private sendOutgoing(): void {
+    const own = this.ownTray();
+    for (const d of this.outgoing.splice(0)) {
+      if (!own || d.root.parent === null) {
+        this.retire(d);
+        continue;
+      }
+      own.content.updateWorldMatrix(true, false);
+      const from = own.content.worldToLocal(d.root.getWorldPosition(new THREE.Vector3()));
+      own.content.add(d.root);
+      d.base = DISH_SCALE;
+      d.flight = { from, t: 0, duration: 0.6, arc: 0.4, delay: 0, fromScale: 1.05 };
+      this.trayDishes.set(d.id, d);
+    }
+    this.layoutTray();
+  }
+
+  /**
+   * Utensils on their way back into the hand go once the tray shows them (an instant fill under the dome) or the hand no
+   * longer holds them. One the tray does not show yet but the latest hand holds stays for the fill that shows it: with
+   * several fills queued (a bonus answered mid-choreography) an older one runs first.
+   */
+  private flushReturns(): void {
+    for (const [id, d] of this.returning) {
+      if (this.hand.some((c) => c.id === id) && !this.trayDishes.has(id)) continue;
+      this.retire(d);
+      this.returning.delete(id);
+    }
+  }
+
+  /** Where seat `index`'s tray rests, in `space` (an object's local frame). */
+  private trayPoint(index: number, space: THREE.Object3D): THREE.Vector3 {
+    const p = pathAt(this.seatS(index));
+    const v = new THREE.Vector3(p.x, BELT_Y + 0.12, p.z);
+    space.updateWorldMatrix(true, false);
+    return space.worldToLocal(v);
+  }
+
+  /**
+   * Kept desserts: a dessert moving from `played` to `desserts` (round end) leaves its plate and hops to the board;
+   * desserts that are already kept stay; ones that vanish (rematch) clear.
+   */
+  private syncKept(kept: Map<string, Dish>, board: THREE.Group, desserts: SceneCard[], played: Map<string, Dish>, detail: 'high' | 'low', animate: boolean): void {
+    const live = new Set(desserts.map((c) => c.id));
+    for (const [id, d] of kept) {
+      if (live.has(id)) continue;
+      kept.delete(id);
+      this.retire(d, animate ? this.clearDelay(kept.size) : 0);
+    }
+    let order = 0;
+    for (const c of desserts) {
+      if (kept.has(c.id)) continue;
+      const dish = this.makeDish({ id: c.id, type: c.type, variant: c.variant, base: board === this.ownBoard ? OWN_KEPT_BASE : SEAT_KEPT_BASE, plate: false, detail, pickable: false });
+      board.add(dish.root);
+      kept.set(c.id, dish);
+      const from = played.get(c.id);
+      if (kept === this.ownKept && this.transferring.has(c.id)) {
+        // Carried from the tray (played on the last turn): it appears when the sticks set it down.
+        dish.awaiting = true;
+        dish.scale = 1;
+      } else if (from && animate) {
+        if (from.awaiting) this.flushSteps();
+        board.updateWorldMatrix(true, false);
+        const start = board.worldToLocal(from.root.getWorldPosition(new THREE.Vector3()));
+        const scale = from.holder.getWorldScale(new THREE.Vector3()).x / (dish.base * board.getWorldScale(new THREE.Vector3()).x);
+        dish.flight = { from: start, t: 0, duration: 0.72, arc: 0.5, delay: order * 0.16, fromScale: scale };
+        dish.scale = 1;
+        played.delete(c.id);
+        this.dropDish(from);
+        order++;
+      } else {
+        dish.scale = animate ? 0 : 1;
+        if (from) {
+          played.delete(c.id);
+          this.dropDish(from);
+        }
+      }
+    }
   }
 
   private readonly leavingDishes = new Set<Dish>();
@@ -1397,25 +1855,54 @@ export class SushiScene {
     return g.clone(true);
   }
 
-  private layoutItems(items: Map<string, Dish>, parent: THREE.Group, cols: number, dx: number, dz: number): void {
+  /** Grid slots on a plate surface at height `y`; a nigiri on wasabi sits on the (gently squashed) wasabi mound. */
+  private layoutItems(items: Map<string, Dish>, cols: number, dx: number, dz: number, y: number, offsetX = 0): void {
     const list = [...items.values()];
-    const ids = new Set(list.map((d) => d.id));
-    const stacked = list.filter((d) => typeof d.root.userData.onWasabi === 'string' && ids.has(d.root.userData.onWasabi));
-    const flatList = list.filter((d) => !stacked.includes(d));
-    const n = flatList.length;
+    const flat = list.filter((d) => !this.stackBase(items, d));
+    const n = flat.length;
     const rows = Math.max(1, Math.ceil(n / cols));
-    flatList.forEach((d, i) => {
+    flat.forEach((d, i) => {
       const row = Math.floor(i / cols);
       const inRow = Math.min(cols, n - row * cols);
       const col = i % cols;
-      d.slot.set((col - (inRow - 1) / 2) * dx, 0.07, (row - (rows - 1) / 2) * dz);
+      d.slot.set((col - (inRow - 1) / 2) * dx + offsetX, y, (row - (rows - 1) / 2) * dz);
+      d.squashTarget = 1;
     });
-    for (const d of stacked) {
-      const base = items.get(String(d.root.userData.onWasabi));
-      if (base) d.slot.copy(base.slot).add(new THREE.Vector3(0.02, 0.13 * (parent === this.ownPlate ? 1 : 0.8), 0.02));
+    for (const d of list) {
+      const base = this.stackBase(items, d);
+      if (!base) continue;
+      base.squashTarget = WASABI_SQUASH;
+      // On the back of the mound, so the wasabi's face at its front stays in view under the nigiri's overhang.
+      const back = WASABI_BACK * (base.bounds.max.z - base.bounds.min.z) * base.model * base.base;
+      d.slot.set(base.slot.x + 0.04 * base.base, base.slot.y + this.topOf(base, WASABI_SQUASH) - WASABI_SINK * base.base, base.slot.z - back);
     }
-    for (const d of list) if (d.root.parent !== parent && !this.transferring.has(d.id)) parent.add(d.root);
   }
+
+  /** Kept desserts in rows on a board top; they only shrink below their base size when the board is crowded. */
+  private layoutKept(items: Map<string, Dish>, board: { width: number; depth: number; height: number }, maxBase: number): void {
+    const list = [...items.values()];
+    const n = list.length;
+    if (n === 0) return;
+    const foot = Math.max(...list.map((d) => Math.max(d.bounds.max.x - d.bounds.min.x, d.bounds.max.z - d.bounds.min.z)));
+    let best = { rows: 1, cols: n, cell: 0 };
+    for (let rows = 1; rows <= 4; rows++) {
+      const cols = Math.ceil(n / rows);
+      const cell = Math.min((board.width - 0.05) / cols, (board.depth - 0.03) / rows);
+      if (cell > best.cell + 1e-6) best = { rows, cols, cell };
+    }
+    const base = Math.min(maxBase, (best.cell * 0.94) / foot);
+    const rows = Math.ceil(n / best.cols);
+    list.forEach((d, i) => {
+      const row = Math.floor(i / best.cols);
+      const inRow = Math.min(best.cols, n - row * best.cols);
+      d.slot.set(((i % best.cols) - (inRow - 1) / 2) * best.cell, board.height, (row - (rows - 1) / 2) * best.cell);
+      d.base = base;
+    });
+  }
+
+  /* ---------------------------------------------------------------------------------------------
+   * Hand and tray
+   * ------------------------------------------------------------------------------------------- */
 
   private applyHand(next: SceneCard[]): void {
     const prev = this.hand;
@@ -1424,51 +1911,115 @@ export class SushiScene {
     if (!own) return;
     const prevIds = new Set(prev.map((c) => c.id));
     const overlap = next.some((c) => prevIds.has(c.id));
-    const fullPass = prev.length > 0 && next.length > 0 && !overlap && this.trays.length > 1;
     if (this.selected && !next.some((c) => c.id === this.selected)) this.selected = null;
-    if (fullPass) {
-      this.queuePass(next);
-      return;
-    }
     if (prev.length > 0 && next.length > 0 && !overlap) {
+      if (this.trays.length > 1) {
+        this.passQueued = true;
+        this.queuePass(next);
+      }
       // Solo table: swap contents under the dome.
-      this.steps.push(...this.closeOpenSteps(() => this.fillTray(next, true)));
+      else this.steps.push(this.discardPlayed(), ...this.domeSteps(() => this.fillTray(next, true)));
       return;
     }
-    const steps: Step[] = [];
-    steps.push({ duration: 0.01, end: () => this.fillTray(next, false) });
-    this.steps.push(...steps);
+    this.steps.push(this.discardPlayed(), { duration: 0, end: () => this.fillTray(next, false) }, this.trayLanding());
   }
 
-  /** Fill the own tray. `instant` places dishes without pop-in (used under a closed dome). */
+  /**
+   * Waits in the queue until the dishes dropping into the tray (and utensils flying back from the plate) have landed, so
+   * the cloche never comes down over them: neither its own closing once the queue drains nor a pass right after. A
+   * backlog that completes the beat lands them at once.
+   */
+  private trayLanding(): Step {
+    return {
+      duration: 0,
+      expand: () => {
+        let left = 0;
+        for (const d of this.trayDishes.values()) if (d.flight) left = Math.max(left, Math.max(0, d.flight.delay) + (1 - d.flight.t) * d.flight.duration);
+        if (left === 0) return [];
+        return [{
+          duration: left,
+          end: () => {
+            for (const d of this.trayDishes.values()) {
+              if (!d.flight) continue;
+              d.flight = null;
+              d.root.position.copy(d.slot);
+              this.land(d);
+            }
+          },
+        }];
+      },
+    };
+  }
+
+  /**
+   * The held pick (see lastPick) whose card has left the hand without reaching the plate was played and discarded (a
+   * miso that clashed): it dissolves in the sticks. Any other dish still in the sticks was not played.
+   */
+  private discardPlayed(): Step {
+    return {
+      duration: 0,
+      expand: () => {
+        const id = this.heldId;
+        const played = id !== null && id === this.lastPick && !this.transferring.has(id) && !this.hand.some((c) => c.id === id);
+        this.lastPick = null;
+        return played ? this.discardMoves(id) : [];
+      },
+    };
+  }
+
+  /** Fill the own tray. `instant` places dishes without arrival motion (under a closed dome). */
   private fillTray(cards: SceneCard[], instant: boolean): void {
     const own = this.ownTray();
     if (!own) return;
     const keep = new Set(cards.map((c) => c.id));
     for (const [id, d] of this.trayDishes) {
       if (keep.has(id) || this.transferring.has(id)) continue;
-      d.leaving = true;
-      d.scaleTarget = 0;
-      this.leavingDishes.add(d);
+      if (this.heldId === id) this.heldId = null;
+      this.retire(d);
       this.trayDishes.delete(id);
     }
+    // New dishes drop in (a utensil flies back from the plate) only while the cloche is fully up: under a closed or
+    // moving one they are simply in place when it lifts, since the way down would pass through its shell.
+    const visible = !instant && own.domeTarget === 1 && own.domeOpen >= 0.999;
+    const arrivals: Dish[] = [];
+    const placed: Dish[] = [];
     for (const c of cards) {
       if (this.trayDishes.has(c.id)) continue;
-      const dish = this.makeDish(c.id, c.type, c.variant, DISH_SCALE, true, 'high', true);
-      if (instant) dish.scale = 1;
-      else dish.root.position.y = 0.5;
+      const dish = this.makeDish({ id: c.id, type: c.type, variant: c.variant, base: DISH_SCALE, plate: true, detail: 'high', pickable: true });
       own.content.add(dish.root);
       this.trayDishes.set(c.id, dish);
+      (visible ? arrivals : placed).push(dish);
     }
     this.layoutTray();
-    for (const d of this.trayDishes.values()) {
-      if (instant) d.root.position.copy(d.slot);
-      else if (d.scale === 0) d.root.position.set(d.slot.x, d.root.position.y, d.slot.z);
+    for (const d of placed) {
+      d.scale = 1;
+      d.root.position.copy(d.slot);
     }
+    for (const d of arrivals) {
+      const back = this.returning.get(d.id);
+      d.scale = 1;
+      if (back) {
+        // A utensil returning to the hand: from its place on the plate back onto a kaiten plate in the tray.
+        own.content.updateWorldMatrix(true, false);
+        const from = own.content.worldToLocal(back.root.getWorldPosition(new THREE.Vector3()));
+        d.flight = { from, t: 0, duration: 0.7, arc: 0.45, delay: 0, fromScale: 1 };
+        this.returning.delete(d.id);
+        this.dropDish(back);
+      } else {
+        d.flight = { from: d.slot.clone().add(new THREE.Vector3(0, 0.5, 0)), t: 0, duration: 0.4, arc: 0, delay: 0, fromScale: 1 };
+      }
+    }
+    if (instant) {
+      for (const d of this.trayDishes.values()) {
+        d.scale = 1;
+        d.root.position.copy(d.slot);
+      }
+    }
+    this.flushReturns();
   }
 
   private layoutTray(): void {
-    const list = [...this.trayDishes.values()].filter((d) => !this.transferring.has(d.id));
+    const list = [...this.trayDishes.values()].filter((d) => !this.transferring.has(d.id) || d.food.parent === d.holder);
     const n = list.length;
     const cols = n <= 5 ? Math.max(n, 1) : Math.ceil(n / 2);
     const rows = n <= 5 ? 1 : 2;
@@ -1479,44 +2030,128 @@ export class SushiScene {
       const inRow = Math.min(cols, n - row * cols);
       const col = i % cols;
       d.slot.set((col - (inRow - 1) / 2) * dx, 0, rows === 1 ? 0.02 : (row - 0.5) * dz);
+      this.fitUnderDome(d);
     });
   }
 
-  private closeOpenSteps(whileClosed: () => void): Step[] {
-    return [
-      { duration: 0.45, start: () => this.setDomeTarget(0) },
-      { duration: 0.05, end: whileClosed },
-      { duration: 0.5, start: () => this.setDomeTarget(this.covered ? 0 : 1) },
-    ];
+  /**
+   * A tray dish that would reach through the closed cloche where it stands (a tall prop at an end of the tray, where
+   * the dome is low) is drawn smaller about its base, just enough to clear it: its cross-sections near the top are
+   * checked against the dome above them, only when its bounds say it might reach it.
+   */
+  private fitUnderDome(d: Dish): void {
+    // On its kaiten plate, or (a utensil from the plate going back into the hand) straight on the tray floor.
+    const food = d.plate ? KAITEN_FOOD : 1, wellY = d.plate ? KAITEN_WELL : 0;
+    const b = d.bounds, unit = d.base * food, well = d.base * wellY;
+    const room = (x: number, z: number): number => SushiScene.domeHeight(d.slot.x + unit * x, d.slot.z + unit * z) - DOME_ROOM - well;
+    const top = unit * (b.max.y - b.min.y);
+    let fit = 1;
+    if ([b.min.x, b.max.x].some((x) => [b.min.z, b.max.z].some((z) => top > room(x, z)))) {
+      for (const o of foodOutlines(d.visual.type, d.visual.variant, { detail: d.visual.detail }, DOME_SLICES)) {
+        const h = unit * (o.y - b.min.y);
+        for (let k = 0; k < OUTLINE_STEPS; k++) {
+          const x = o.points[k * 2] ?? NaN, z = o.points[k * 2 + 1] ?? NaN;
+          if (Number.isNaN(x) || Number.isNaN(z)) continue;
+          const r = room(x, z);
+          if (h > r) fit = Math.min(fit, Math.max(0.5, r / h));
+        }
+      }
+    }
+    d.model = food * fit;
+    d.restY = wellY - d.model * b.min.y;
   }
 
-  private setDomeTarget(v: number): void {
-    const own = this.ownTray();
-    if (own) own.domeTarget = v;
+  /* ---------------------------------------------------------------------------------------------
+   * Beats: dome, pass, chopstick gestures, transfer
+   * ------------------------------------------------------------------------------------------- */
+
+  /** Close the own dome, run `whileClosed`, open it again (unless the tray should stay covered). */
+  private domeSteps(whileClosed: () => void): Step[] {
+    return [this.domeBeat(() => 0), { duration: 0, end: whileClosed }, this.domeBeat(() => (this.covered ? 0 : 1))];
   }
 
+  /**
+   * Lift or lower the own dome as a beat: the dome follows the beat's own clock, so a sped-up or fast-forwarded queue
+   * never runs ahead of it (dishes are only swapped once it is really down). `to` is read when the beat starts.
+   */
+  private domeBeat(to: () => number): Step {
+    let from = 0, target = 0;
+    const beat: Step = {
+      // Estimate for the backlog until the direction is known at start.
+      duration: DOME_OPEN,
+      start: () => {
+        const own = this.ownTray();
+        target = to();
+        from = own?.domeOpen ?? target;
+        beat.duration = from === target ? 0 : target > from ? DOME_OPEN : DOME_CLOSE;
+        if (own) {
+          this.setTrayDome(own, from, true);
+          own.domeTarget = target;
+        }
+      },
+      update: (t) => {
+        const own = this.ownTray();
+        if (own) own.domeOpen = THREE.MathUtils.lerp(from, target, target > from ? ease.inOut(t) : ease.sine(t));
+      },
+      end: () => {
+        const own = this.ownTray();
+        if (own) this.setTrayDome(own, target, true);
+      },
+    };
+    return beat;
+  }
+
+  /** Start a timed dome lift (or lowering) towards `v` from wherever the dome is now. */
+  private setTrayDome(tray: Tray, v: number, instant = false): void {
+    // The dome casts a big shadow: any change, even an instant one, needs a shadow-map redraw.
+    this.shadowsStale = true;
+    if (instant || this.reducedMotion.matches) {
+      tray.domeOpen = tray.domeFrom = tray.domeTarget = v;
+      tray.domeT = 1;
+      return;
+    }
+    if (tray.domeTarget === v) return;
+    tray.domeFrom = tray.domeOpen;
+    tray.domeTarget = v;
+    tray.domeT = 0;
+  }
+
+  /** Hands pass: release whatever the sticks hold, close the dome, the belt carries every tray one seat on. */
   private queuePass(next: SceneCard[]): void {
     const n = this.trays.length;
     const shift = -PERIMETER / n;
     this.steps.push(
-      { duration: 0.15 },
-      { duration: 0.42, start: () => this.setDomeTarget(0) },
+      this.discardPlayed(),
       {
-        duration: 0.05,
+        duration: 0,
+        expand: () => {
+          if (this.outgoing.length === 0) return [];
+          // The utensil flies into the leaving tray: under a closed (or closing) cloche it would pass through the shell,
+          // so the cloche lifts for it first (a choice had covered the tray) and closes for the pass after.
+          const own = this.ownTray();
+          const lift = own && (own.domeTarget !== 1 || own.domeOpen < 0.999) ? [this.domeBeat(() => 1)] : [];
+          return [...lift, { duration: 0.6, start: () => this.sendOutgoing() }];
+        },
+      },
+      this.domeBeat(() => 0),
+      {
+        duration: 0,
         end: () => {
           for (const d of this.trayDishes.values()) this.dropDish(d);
           this.trayDishes.clear();
-          this.selected = null;
+          this.selected = this.hovered = null;
+          this.heldId = null;
         },
       },
       {
-        duration: 1.45,
-        update: (t) => {
-          this.trayShift = shift * ease.inOut(t);
-          this.beltOffset = this.passBase + shift * ease.inOut(t);
-        },
+        duration: 1.3,
         start: () => {
           this.passBase = this.beltOffset;
+        },
+        update: (t) => {
+          const k = ease.inOut(t);
+          this.trayShift = shift * k;
+          this.beltOffset = this.passBase + shift * k;
         },
         end: () => {
           this.trayShift = 0;
@@ -1526,88 +2161,281 @@ export class SushiScene {
           this.fillTray(next, true);
         },
       },
-      { duration: 0.35, start: () => this.setDomeTarget(this.covered ? 0 : 1) },
+      this.domeBeat(() => (this.covered ? 0 : 1)),
     );
   }
 
   private passBase = 0;
 
-  /** Chopsticks lift a dish from the tray and carry it to its slot on the own plate. */
-  private queueTransfer(id: string): void {
-    const dish = this.trayDishes.get(id);
-    const own = this.ownTray();
-    if (!dish || !own || this.transferring.has(id)) return;
-    this.transferring.set(id, dish);
-    const from = new THREE.Vector3();
-    const to = new THREE.Vector3();
-    const carry = 1.05;
-    const step: Step = {
-      duration: 1.35,
+  /**
+   * Chopstick gesture: ease the pair from wherever it is to `goal` (re-evaluated every frame). With `hold` the pair is
+   * gripping something that moves (lift, lower, carry): it stays exactly on `goal` instead of easing towards it.
+   */
+  private stickMove(duration: number, goal: (out: StickPose) => StickPose, hooks: Pick<Step, 'start' | 'update' | 'end'> & { hold?: boolean } = {}): Step {
+    return {
+      duration,
+      sticks: { goal, hold: hooks.hold ?? false },
       start: () => {
-        dish.root.getWorldPosition(from);
-        this.scene.attach(dish.root);
-        dish.root.rotation.set(0, 0, 0);
-        this.chopPose.active = true;
+        copyPose(this.stickFrom, this.stickPose);
+        hooks.start?.();
+      },
+      update: hooks.update,
+      end: hooks.end,
+    };
+  }
+
+  /**
+   * Tray dish `id`, or (when it has gone) a goal that leaves the sticks where they are. The dish's model is posed first:
+   * a beat that ends between frames reads its goal before the dish update has applied the beat's last lift.
+   */
+  private gripGoal(id: string, open: boolean, raise: number): (out: StickPose) => StickPose {
+    return (out) => {
+      const d = this.trayDishes.get(id);
+      if (!d) return copyPose(out, this.stickPose);
+      this.poseFood(d);
+      return this.gripPose(d, open, raise, out);
+    };
+  }
+
+  /** The sticks hold dish `id` while it rises (or sinks) to `lift` world units above its plate. */
+  private liftMove(id: string, lift: number, duration: number, end?: () => void): Step {
+    let from = 0;
+    return this.stickMove(duration, this.gripGoal(id, false, 0), {
+      hold: true,
+      start: () => {
+        from = this.trayDishes.get(id)?.lift ?? 0;
       },
       update: (t) => {
-        // 0-.25 reach, .25-.35 grip, .35-.8 carry, .8-.9 release, .9-1 return
-        this.layoutItems(this.ownItems, this.ownPlate, this.layout.plateCols, 0.56, 0.6);
-        this.ownPlate.updateMatrixWorld();
-        to.copy(dish.slot);
-        this.ownPlate.localToWorld(to);
-        const top = (v: THREE.Vector3): THREE.Vector3 => v.clone().add(new THREE.Vector3(0, 0.32, 0));
-        if (t < 0.25) {
-          const k = ease.inOut(t / 0.25);
-          this.chopPose.target.copy(this.restPoint()).lerp(top(from), k);
-          this.chopPose.openTarget = 0.16;
-        } else if (t < 0.35) {
-          this.chopPose.target.copy(top(from));
-          this.chopPose.openTarget = 0.03;
-        } else if (t < 0.8) {
-          const k = ease.inOut((t - 0.35) / 0.45);
-          const p = from.clone().lerp(to, k);
-          p.y += Math.sin(k * Math.PI) * carry;
-          dish.root.position.copy(p);
-          dish.root.rotation.y = Math.sin(k * Math.PI) * 0.4;
-          this.chopPose.target.copy(top(p));
-          this.chopPose.openTarget = 0.03;
-        } else if (t < 0.9) {
-          dish.root.position.copy(to);
-          dish.root.rotation.y = 0;
-          this.chopPose.target.copy(top(to));
-          this.chopPose.openTarget = 0.16;
-        } else {
-          const k = ease.inOut((t - 0.9) / 0.1);
-          this.chopPose.target.copy(top(to)).lerp(this.restPoint(), k);
-          this.chopPose.openTarget = 0.08;
-        }
+        const d = this.trayDishes.get(id);
+        if (d) d.lift = THREE.MathUtils.lerp(from, lift / d.base, ease.inOut(t));
       },
-      end: () => {
-        this.chopPose.active = false;
-        this.transferring.delete(id);
-        this.trayDishes.delete(id);
-        this.selected = this.selected === id ? null : this.selected;
-        const landed = this.ownItems.get(id);
-        if (landed === dish) {
-          // Replace the tray version (with its small plate) by the plate version of the dish.
-          const [type, variant] = dish.key.split(':');
-          const fresh = this.makeDish(id, type ?? 'fallback', variant ? Number(variant) : undefined, DISH_SCALE * 1.05, false, 'high', false);
-          fresh.key = dish.key;
-          fresh.root.userData.onWasabi = dish.root.userData.onWasabi;
-          if (dish.key.endsWith(':so')) fresh.food.add(this.specialFlag());
-          fresh.scale = 1;
-          this.dropDish(dish);
-          this.ownItems.set(id, fresh);
-          this.ownPlate.add(fresh.root);
-          this.layoutItems(this.ownItems, this.ownPlate, this.layout.plateCols, 0.56, 0.6);
-          fresh.root.position.copy(fresh.slot);
-        } else {
-          this.dropDish(dish);
-        }
-        this.layoutTray();
-      },
+      end,
+    });
+  }
+
+  /** Reach over the dish, open, come down around it, close on it and (optionally) lift it off its plate. */
+  private graspMoves(id: string, lift: number): Step[] {
+    const dish = (): Dish | undefined => this.trayDishes.get(id);
+    return [
+      // A new grasp plans afresh how to take the dish (the hand may be elsewhere since the last one).
+      this.stickMove(0.34, this.gripGoal(id, true, REACH_CLEAR), { start: () => {
+        const d = dish();
+        if (d) d.gripPlan = null;
+      } }),
+      this.stickMove(0.16, this.gripGoal(id, true, 0)),
+      this.stickMove(0.12, this.gripGoal(id, false, 0), { end: () => {
+        if (dish()) this.heldId = id;
+      } }),
+      this.liftMove(id, lift, lift > 0 ? 0.24 : 0),
+    ];
+  }
+
+  /** Lower the held dish back onto its plate (unless it never left it), open, rise clear. Planned when reached. */
+  private releaseMoves(id: string): Step[] {
+    const lifted = (this.trayDishes.get(id)?.lift ?? 0) > 0;
+    return [
+      ...(lifted ? [this.liftMove(id, 0, 0.2, () => {
+        const d = this.trayDishes.get(id);
+        if (d) this.land(d);
+      })] : []),
+      this.stickMove(0.1, this.gripGoal(id, true, 0), { end: () => {
+        if (this.heldId === id) this.heldId = null;
+      } }),
+      this.stickMove(0.16, this.gripGoal(id, true, REACH_CLEAR)),
+    ];
+  }
+
+  /** The held dish lifts a little and dissolves between the sticks (soups with a last wisp of steam), then they open. */
+  private discardMoves(id: string): Step[] {
+    const dish = (): Dish | undefined => this.trayDishes.get(id);
+    let from = 0;
+    return [
+      this.stickMove(0.42, this.gripGoal(id, false, 0), {
+        hold: true,
+        start: () => {
+          const d = dish();
+          if (!d) return;
+          from = d.lift;
+          d.scaleTarget = 0;
+          if (d.traits.landing === 'steam' && !this.reducedMotion.matches && this.fxVisible(d)) this.steamFrom(d, () => this.fxVisible(d));
+        },
+        update: (t) => {
+          const d = dish();
+          if (d) d.lift = from + (0.08 * ease.out(t)) / d.base;
+        },
+        end: () => {
+          const d = dish();
+          if (d) {
+            this.trayDishes.delete(id);
+            this.retire(d);
+          }
+          if (this.heldId === id) this.heldId = null;
+        },
+      }),
+      this.stickMove(0.12, (out) => {
+        copyPose(out, this.stickFrom).gap = 0.06;
+        return out;
+      }),
+      // Then home, rising out of the tray first (a stick move hops), unless a selection takes them on: easing straight back
+      // they would drag across the tray's rim, and the cloche may be about to close (a pass).
+      { duration: 0, expand: () => (this.heldId === null && this.selected === null ? [this.stickMove(0.36, (out) => this.restPose(out))] : []) },
+    ];
+  }
+
+  /** Supersede queued selection gestures and plan towards the current selection from wherever the sticks end up. */
+  private planSelection(): void {
+    while (this.steps.length > 0) {
+      const last = this.steps[this.steps.length - 1];
+      if (!last || last.tag !== 'select' || (this.steps.length === 1 && this.stepStarted)) break;
+      this.steps.pop();
+    }
+    this.steps.push({ duration: 0, tag: 'select', estimate: 0.9, expand: () => this.selectionMoves().map((m) => ({ ...m, tag: 'select' as const })) });
+  }
+
+  private selectionMoves(): Step[] {
+    // At the reveal the UI clears its selection before this plans: the held pick that was just played (its card has left
+    // the hand) stays in the sticks for its transfer, or for its discard (a miso that clashed never reaches the plate),
+    // instead of being set down first. A dish still in the sticks that was not the pick is set down.
+    const held = this.heldId;
+    if (held !== null && (this.transferring.has(held) || (held === this.lastPick && !this.hand.some((c) => c.id === held)))) return [];
+    const want = this.selected !== null && this.trayDishes.has(this.selected) && !this.transferring.has(this.selected) ? this.selected : null;
+    if (want === this.heldId) {
+      // Picked again while it was being set down: raise it back up.
+      const d = want === null ? undefined : this.trayDishes.get(want);
+      return d && Math.abs(d.lift * d.base - HOLD_LIFT) > 1e-4 ? [this.liftMove(d.id, HOLD_LIFT, 0.24)] : [];
+    }
+    const moves: Step[] = [];
+    if (this.heldId) moves.push(...this.releaseMoves(this.heldId));
+    // The sticks only reach in under a lifted cloche: just revealed (the cloche follows once the queue drains), it is
+    // lifted first; while the tray is covered they wait at the rest, and uncovering plans the grasp again.
+    const own = this.ownTray();
+    const up = !own || (own.domeTarget === 1 && own.domeOpen >= 0.9);
+    if (want && (up || !this.covered)) {
+      if (!up) moves.push(this.domeBeat(() => 1));
+      moves.push(...this.graspMoves(want, HOLD_LIFT));
+    } else moves.push(this.stickMove(0.36, (out) => this.restPose(out)));
+    return moves;
+  }
+
+  /** Chopsticks lift a dish off its kaiten plate and set it down in its slot on the own plate. */
+  private queueTransfer(id: string): void {
+    const source = this.trayDishes.get(id);
+    if (!source || this.transferring.has(id)) return;
+    this.transferring.add(id);
+    this.steps.push({ duration: 0, estimate: 1.9, expand: () => this.transferMoves(id, source) });
+  }
+
+  private transferMoves(id: string, source: Dish): Step[] {
+    if (this.trayDishes.get(id) !== source) {
+      this.finishTransfer(id, null);
+      return [];
+    }
+    const moves: Step[] = [];
+    // The sticks never reach through the cloche: lift it first if the tray is covered (reload, late view) or the cloche
+    // is on its way down (a bonus answered just as it started closing after the previous transfer).
+    const own = this.ownTray();
+    if (own && (own.domeTarget !== 1 || own.domeOpen < 0.9)) moves.push(this.domeBeat(() => 1));
+    if (this.heldId && this.heldId !== id) moves.push(...this.releaseMoves(this.heldId));
+    if (this.heldId !== id) moves.push(...this.graspMoves(id, 0));
+    // Decide on the carry once the dish is in the sticks: if its card left the plate meanwhile (a miso discarded after
+    // the bonus choices), it dissolves where it is instead of flying to a slot that no longer exists.
+    moves.push({ duration: 0, expand: () => (this.transferTarget(id) && this.trayDishes.get(id) === source ? this.carryMoves(id, source) : this.abandonTransfer(id)) });
+    return moves;
+  }
+
+  private abandonTransfer(id: string): Step[] {
+    this.transferring.delete(id);
+    return this.heldId === id ? this.discardMoves(id) : [];
+  }
+
+  private carryMoves(id: string, source: Dish): Step[] {
+    const moves: Step[] = [];
+    const from = new THREE.Vector3(), to = new THREE.Vector3(), p = new THREE.Vector3();
+    const fromQ = new THREE.Quaternion(), toQ = new THREE.Quaternion();
+    let fromS = 1;
+    let toS = 1;
+    let height = 0.5;
+    const aim = (): void => {
+      const t = this.transferTarget(id);
+      if (!t) return;
+      t.root.position.copy(t.slot);
+      t.holder.scale.setScalar(t.base);
+      t.food.position.y = t.restY;
+      // Its plate or dessert tray may still be moving (a dessert tray grows in with its first dessert).
+      t.root.updateWorldMatrix(true, true);
+      t.food.getWorldPosition(to);
+      t.food.getWorldQuaternion(toQ);
+      toS = t.food.getWorldScale(p).x;
     };
-    this.steps.push(step);
+    moves.push(this.stickMove(0, (out) => copyPose(out, this.stickPose), {
+      end: () => {
+        // Lift the model off its kaiten plate into the world; the empty plate clears from the tray.
+        this.scene.attach(source.food);
+        this.carried.add(source.food);
+        source.food.getWorldPosition(from);
+        source.food.getWorldQuaternion(fromQ);
+        fromS = source.food.getWorldScale(p).x;
+        aim();
+        height = Math.max(from.y, to.y) + CARRY_CLEAR + from.distanceTo(to) * 0.08 - Math.min(from.y, to.y);
+        this.trayDishes.delete(id);
+        this.retire(source);
+        if (this.heldId === id) this.heldId = null;
+      },
+    }));
+    const carry = (t: number): void => {
+      aim();
+      const k = ease.inOut(t);
+      // Up off the plate, across above everything, down onto the slot (cubic Bézier through raised control points).
+      const u = 1 - k;
+      p.set(0, 0, 0)
+        .addScaledVector(from, u * u * u)
+        .addScaledVector(from.clone().setY(from.y + height), 3 * u * u * k)
+        .addScaledVector(to.clone().setY(to.y + height * 0.8), 3 * u * k * k)
+        .addScaledVector(to, k * k * k);
+      source.food.position.copy(p);
+      source.food.quaternion.slerpQuaternions(fromQ, toQ, k);
+      source.food.scale.setScalar(THREE.MathUtils.lerp(fromS, toS, k));
+    };
+    moves.push(this.stickMove(CARRY, (out) => this.gripPose(source, false, 0, out), { hold: true, update: carry, end: () => carry(1) }));
+    moves.push(this.stickMove(0.1, (out) => this.gripPose(source, true, 0, out), { end: () => this.finishTransfer(id, source) }));
+    moves.push(this.stickMove(0.16, (out) => {
+      const t = this.ownItems.get(id) ?? this.ownKept.get(id);
+      return t ? this.gripPose(t, true, REACH_CLEAR, out) : copyPose(out, this.stickPose);
+    }));
+    return moves;
+  }
+
+  /** Where a transfer sets its dish down: the own plate dish (or kept dessert) still waiting for it. */
+  private transferTarget(id: string): Dish | undefined {
+    const t = this.ownItems.get(id) ?? this.ownKept.get(id);
+    return t && t.awaiting ? t : undefined;
+  }
+
+  /** The carried model is down: the plate dish takes its place (same transform), with the dish's landing response. */
+  private finishTransfer(id: string, source: Dish | null): void {
+    this.transferring.delete(id);
+    if (source) {
+      releaseFood(source.food);
+      this.carried.delete(source.food);
+    }
+    const t = this.transferTarget(id);
+    if (t) {
+      // The sticks let go of it the way they held the carried model.
+      if (source) t.gripPlan = source.gripPlan;
+      t.awaiting = false;
+      // Shown now (not only at the next dish update), so its landing effects see it.
+      t.holder.visible = true;
+      t.scale = source && source.key.split(':')[0] === t.key.split(':')[0] ? 1 : 0.6;
+      this.land(t);
+    }
+    if (this.selected === id) this.selected = null;
+    this.layoutTray();
+  }
+
+  /** Run every queued beat to its end now (state jump). */
+  private flushSteps(): void {
+    let guard = 0;
+    while (this.steps.length > 0 && guard++ < 50) this.advance(Infinity, 200);
   }
 
   /* ---------------------------------------------------------------------------------------------
@@ -1617,69 +2445,167 @@ export class SushiScene {
   private readonly tmpM = new THREE.Matrix4();
   private readonly tmpQ = new THREE.Quaternion();
   private readonly tmpV = new THREE.Vector3();
+  private readonly tmpW = new THREE.Vector3();
   private readonly tmpS = new THREE.Vector3(1, 1, 1);
   private readonly yAxis = new THREE.Vector3(0, 1, 0);
 
   private updateBelt(dt: number, motion: number): void {
-    if (this.idle()) this.beltOffset -= dt * 0.32 * motion;
-    for (let i = 0; i < this.slatCount; i++) {
-      const p = pathAt(i * (PERIMETER / this.slatCount) + this.beltOffset);
-      this.tmpQ.setFromAxisAngle(this.yAxis, p.yaw);
-      this.tmpV.set(p.x, BELT_Y, p.z);
-      this.tmpM.compose(this.tmpV, this.tmpQ, this.tmpS);
-      this.slats.setMatrixAt(i, this.tmpM);
+    const idle = this.idle();
+    if (idle) this.beltOffset -= dt * 0.32 * motion;
+    if (this.beltOffset !== this.slatOffset) {
+      this.slatOffset = this.beltOffset;
+      for (let i = 0; i < this.slatCount; i++) {
+        const p = pathAt(i * (PERIMETER / this.slatCount) + this.beltOffset);
+        this.tmpQ.setFromAxisAngle(this.yAxis, p.yaw);
+        this.tmpV.set(p.x, BELT_Y, p.z);
+        this.tmpM.compose(this.tmpV, this.tmpQ, this.tmpS);
+        this.slats.setMatrixAt(i, this.tmpM);
+      }
+      this.slats.instanceMatrix.needsUpdate = true;
+      this.placeTrays();
+      this.moving = true;
     }
-    this.slats.instanceMatrix.needsUpdate = true;
-    this.placeTrays();
-    const showDecor = this.idle();
     for (const d of this.decor) {
-      d.obj.visible = showDecor;
-      if (!showDecor) continue;
+      d.obj.visible = idle;
+      if (!idle) continue;
       const p = pathAt(d.s + this.beltOffset);
       d.obj.position.set(p.x, BELT_Y, p.z);
       d.obj.rotation.y = p.yaw + Math.PI / 2;
     }
+    const own = this.ownTray();
     for (const t of this.trays) {
-      t.domeOpen = damp(t.domeOpen, t.domeTarget, t.domeTarget > t.domeOpen ? 3.2 : 5, dt);
+      if (t.domeT < 1) {
+        const opening = t.domeTarget > t.domeFrom;
+        t.domeT = Math.min(1, t.domeT + dt / (opening ? DOME_OPEN : DOME_CLOSE));
+        const k = opening ? ease.inOut(t.domeT) : ease.sine(t.domeT);
+        t.domeOpen = THREE.MathUtils.lerp(t.domeFrom, t.domeTarget, k);
+        this.moving = true;
+      }
+      if (t === own && t.domeTarget === 1 && t.domeOpen > DOME_FX_OPEN && !t.steamed) {
+        t.steamed = true;
+        this.releaseTraySteam();
+      }
+      if (t.domeTarget === 0) t.steamed = false;
+      const hover = t === own && this.domeHover && t.domeTarget === 0 ? 1 : 0;
+      const h0 = t.hover;
+      t.hover = damp(t.hover, hover, 10, dt);
+      if (Math.abs(t.hover - h0) > 1e-4) this.moving = true;
       const k = t.domeOpen;
-      const hover = t.seat === 0 && this.domeHover && t.domeTarget === 0 ? 1 : 0;
-      t.dome.userData.hover = damp(Number(t.dome.userData.hover ?? 0), hover, 10, dt);
-      const h = Number(t.dome.userData.hover);
-      t.dome.position.set(0, DOME_Y + ease.in(k) * 5.5 + k * 0.4 + h * 0.08, -k * 1.2);
-      t.dome.rotation.set(-k * 0.5, 0, Math.sin(this.time * 6) * 0.01 * h);
+      // Lift straight up off the rim first, then swing back and away over the belt.
+      const up = Math.min(1, k / 0.35);
+      t.dome.position.set(0, DOME_Y + ease.out(up) * 0.32 + ease.in(k) * 5.2 + t.hover * 0.06, -ease.inOut(k) * 1.3);
+      t.dome.rotation.set(-ease.inOut(k) * 0.55, 0, 0);
       t.dome.visible = k < 0.995;
     }
   }
 
-  private updateDishes(dt: number): void {
+  private slatOffset = NaN;
+
+  /** Steam from soups and tea when the cloche comes off the own tray. */
+  private releaseTraySteam(): void {
+    const own = this.ownTray();
+    if (!own || this.reducedMotion.matches) return;
     for (const d of this.trayDishes.values()) {
-      if (this.transferring.has(d.id)) continue;
-      const isSel = d.id === this.selected;
-      const isHover = d.id === this.hovered && this.enabled;
-      d.liftTarget = isSel ? 0.34 : isHover ? 0.14 : 0;
-      d.lift = damp(d.lift, d.liftTarget, 9, dt);
-      d.scale = damp(d.scale, d.scaleTarget * (isHover && !isSel ? 1.06 : 1), 10, dt);
-      d.root.position.x = damp(d.root.position.x, d.slot.x, 8, dt);
-      d.root.position.z = damp(d.root.position.z, d.slot.z, 8, dt);
-      d.root.position.y = damp(d.root.position.y, d.slot.y, 8, dt);
-      d.lifter.position.y = d.baseY + (d.lift + (isSel ? Math.sin(this.time * 3) * 0.025 : 0)) / DISH_SCALE;
-      d.lifter.rotation.y = isSel ? Math.sin(this.time * 1.6) * 0.15 : 0;
-      const breathe = 1 + Math.sin(this.time * 2 + d.phase) * 0.012;
-      d.food.scale.set(DISH_SCALE * d.scale, DISH_SCALE * d.scale * breathe, DISH_SCALE * d.scale);
+      if (d.traits.landing !== 'steam' || d.traits.liquid === undefined) continue;
+      this.steamFrom(d, () => this.trayDishes.get(d.id) === d && this.fxVisible(d));
     }
-    const settle = (items: Map<string, Dish>): void => {
-      for (const d of items.values()) {
-        if (this.transferring.has(d.id)) continue;
-        d.scale = damp(d.scale, d.scaleTarget, 9, dt);
-        d.root.position.lerp(d.slot, 1 - Math.exp(-8 * dt));
-        d.root.scale.setScalar(Math.max(0.001, d.scale));
+  }
+
+  private steamFrom(d: Dish, alive: () => boolean): void {
+    const b = d.bounds;
+    const liquid = b.min.y + (b.max.y - b.min.y) * (d.traits.liquid ?? 0.9);
+    const radius = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+    this.fx.steam(d.food, liquid, radius, alive);
+  }
+
+  /**
+   * Whether effects on this dish can be seen: it is on the table and, for a tray dish (it stands on a kaiten plate), the
+   * own cloche is lifted and staying up. Effects end as soon as this turns false, so nothing shows through a dome.
+   */
+  private fxVisible(d: Dish): boolean {
+    if (d.root.parent === null || d.food.parent !== d.holder || !d.holder.visible) return false;
+    if (d.plate === null) return !d.leaving;
+    const own = this.ownTray();
+    return own !== undefined && own.domeTarget === 1 && own.domeOpen > DOME_FX_OPEN;
+  }
+
+  /** A dish was set down: start its landing response (wobble, settle, clack) and, for soups, a ripple and steam. */
+  private land(d: Dish): void {
+    d.impact = 0;
+    if (d.traits.landing !== 'steam' || this.reducedMotion.matches || !this.fxVisible(d)) return;
+    const b = d.bounds;
+    const liquid = b.min.y + (b.max.y - b.min.y) * (d.traits.liquid ?? 0.9);
+    const radius = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+    const alive = (): boolean => this.fxVisible(d);
+    this.fx.ripple(d.food, liquid + 0.004, radius * 0.78, alive);
+    this.fx.steam(d.food, liquid, radius, alive);
+  }
+
+  /** Landing response at `t` seconds: [vertical squash amount, vertical hop in model units]. */
+  private response(d: Dish, t: number): [number, number] {
+    if (!Number.isFinite(t) || t > 1.4) return [0, 0];
+    switch (d.traits.landing) {
+      case 'jiggle':
+        return [0.13 * Math.exp(-4.2 * t) * Math.sin(17 * t), 0];
+      case 'steam':
+      case 'settle':
+        return [0.05 * Math.exp(-9 * t) * Math.sin(19 * t), 0];
+      case 'clack':
+        return [0.025 * Math.exp(-10 * t) * Math.sin(24 * t), 0.06 * Math.exp(-9 * t) * Math.abs(Math.sin(15 * t))];
+      default: {
+        const _exhaustive: never = d.traits.landing;
+        return _exhaustive;
       }
-    };
-    settle(this.ownItems);
-    for (const seat of this.seats.values()) settle(seat.items);
+    }
+  }
+
+  /** Model transform inside its holder: resting by its lowest point, lifted, squashed about its base. */
+  private poseFood(d: Dish): void {
+    const [a, hop] = this.response(d, d.impact);
+    const sy = d.model * d.squash * (1 - a);
+    const sxz = d.model * (1 + a * 0.5);
+    d.food.scale.set(sxz, sy, sxz);
+    // Keep the lowest point where it rests: restY places it for the plain model scale.
+    d.food.position.y = d.restY + d.bounds.min.y * (d.model - sy) + d.lift + hop;
+  }
+
+  private updateDishes(dt: number): void {
+    const own = this.ownTray();
+    const hoverable = this.enabled && own !== undefined && own.domeOpen > 0.8;
+    for (const d of this.trayDishes.values()) {
+      if (d.food.parent !== d.holder) continue;
+      // A dish being picked up (selected, held or played) lies flat for the sticks.
+      const picked = d.id === this.selected || d.id === this.heldId || this.transferring.has(d.id) || d.lift !== 0;
+      const tiltTo = hoverable && d.id === this.hovered && !picked ? 1 : 0;
+      d.tilt = damp(d.tilt, tiltTo, 12, dt);
+      this.settleDish(d, dt);
+      // Present the hovered dish: its kaiten plate tips up towards the guest, pivoting on its far rim.
+      // The plate stands on its foot ring: pivot on the ring's far edge so it keeps touching the tray.
+      const angle = d.tilt * 0.2;
+      const grow = 1 + 0.04 * d.tilt;
+      d.holder.rotation.x = -angle;
+      d.holder.position.y = Math.sin(angle) * KAITEN_FOOT_R * d.base * grow;
+      d.holder.scale.multiplyScalar(grow);
+      if (d.tilt > 1e-3 && d.tilt < 0.999) this.moving = true;
+    }
+    for (const d of this.ownItems.values()) this.settleDish(d, dt);
+    for (const d of this.ownKept.values()) this.settleDish(d, dt);
+    this.updateBoard(this.ownBoard, this.ownKept, dt);
+    for (const seat of this.seats.values()) {
+      for (const d of seat.items.values()) this.settleDish(d, dt);
+      for (const d of seat.kept.values()) this.settleDish(d, dt);
+      this.updateBoard(seat.board, seat.kept, dt);
+    }
     for (const d of this.leavingDishes) {
-      d.scale = damp(d.scale, 0, 12, dt);
-      d.root.scale.setScalar(Math.max(0.001, d.scale));
+      if (d.leaveDelay > 0) {
+        d.leaveDelay -= dt;
+        this.moving = true;
+        continue;
+      }
+      d.scale = damp(d.scale, 0, 11, dt);
+      d.holder.scale.setScalar(Math.max(0.001, d.base * d.scale));
+      d.root.position.y -= dt * 0.08 * d.base;
+      this.moving = true;
       if (d.scale < 0.02) {
         this.dropDish(d);
         this.leavingDishes.delete(d);
@@ -1687,37 +2613,368 @@ export class SushiScene {
     }
   }
 
-  private restPoint(): THREE.Vector3 {
-    return new THREE.Vector3(this.layout.restAt.x, COUNTER_Y + 0.12, this.layout.restAt.z);
+  /** Flights, pop-in scale, squash and landing response for one dish. */
+  private settleDish(d: Dish, dt: number): void {
+    if (d.awaiting) {
+      d.holder.visible = false;
+      d.root.position.copy(d.slot);
+      d.holder.scale.setScalar(d.base);
+      return;
+    }
+    d.holder.visible = true;
+    const f = d.flight;
+    let flyScale = 1;
+    if (f) {
+      if (f.delay > 0) {
+        f.delay -= dt;
+        d.root.position.copy(f.from);
+        flyScale = f.fromScale;
+      } else {
+        f.t = Math.min(1, f.t + dt / f.duration);
+        const k = f.arc > 0 ? ease.inOut(f.t) : ease.out(f.t);
+        d.root.position.lerpVectors(f.from, d.slot, k);
+        d.root.position.y += Math.sin(Math.PI * k) * f.arc;
+        flyScale = THREE.MathUtils.lerp(f.fromScale, 1, k);
+        if (f.t >= 1) {
+          d.flight = null;
+          d.root.position.copy(d.slot);
+          this.land(d);
+        }
+      }
+      this.moving = true;
+    } else if (d.root.position.distanceToSquared(d.slot) > 1e-8) {
+      d.root.position.lerp(d.slot, 1 - Math.exp(-12 * dt));
+      this.moving = true;
+    } else d.root.position.copy(d.slot);
+    const s0 = d.scale, q0 = d.squash;
+    d.scale = damp(d.scale, d.scaleTarget, 10, dt);
+    d.squash = damp(d.squash, d.squashTarget, 12, dt);
+    if (Math.abs(d.scale - s0) > 1e-4 || Math.abs(d.squash - q0) > 1e-4) this.moving = true;
+    if (Number.isFinite(d.impact)) {
+      d.impact += dt;
+      this.moving = true;
+      if (d.impact > 1.4) d.impact = Infinity;
+    }
+    d.holder.scale.setScalar(Math.max(0.001, d.base * d.scale * flyScale));
+    this.poseFood(d);
   }
 
-  private updateChopsticks(dt: number): void {
-    const P = this.chopPose;
-    const selectedDish = this.selected ? this.trayDishes.get(this.selected) : undefined;
-    const holding = !P.active && selectedDish !== undefined && !this.idle();
-    if (holding) {
-      selectedDish.lifter.getWorldPosition(this.tmpV);
-      P.target.copy(this.tmpV).add(new THREE.Vector3(0, 0.2, 0));
-      P.openTarget = 0.035;
-    } else if (!P.active) {
-      P.target.copy(this.restPoint());
-      P.openTarget = 0.05;
+  /**
+   * Pose that grips a dish: tips closed on it (or `open` around it), `raise` world units above the grip. The sticks run
+   * towards the hand, which sits low and to the right just in front of the camera, so they reach in from the viewer's
+   * lower right; they tilt up only as far as needed to pass over the dishes around the one they hold. `pinch` closes
+   * across the piece, perpendicular to the sticks; `rim` takes the near rim of its bowl, cup or plate, one tip inside
+   * and one outside.
+   */
+  private gripPose(d: Dish, open: boolean, raise: number, out: StickPose): StickPose {
+    const food = d.food;
+    food.updateWorldMatrix(true, false);
+    const b = d.bounds;
+    const s = food.getWorldScale(this.gripS).x;
+    const e = food.matrixWorld.elements;
+    const ex = this.gripX.set(e[0] ?? 1, 0, e[2] ?? 0).normalize();
+    const ez = this.gripZ.set(e[8] ?? 0, 0, e[10] ?? 1).normalize();
+    const grip = d.traits.grip;
+    // Grip through the centre of the model's slice at the grip height; its outline says where the surface is. Further
+    // slices up to the top, and down to 15% of the model's height below the grip (where the sticks' undersides reach),
+    // keep them clear. Fractions of the model, so a recipe is measured once whatever its dish's scale at the time.
+    d.profile ??= foodOutlines(d.visual.type, d.visual.variant, { detail: d.visual.detail }, [
+      ...PROFILE_SLICES.map((k) => grip.at + (0.98 - grip.at) * k),
+      ...PROFILE_BELOW.map((k) => Math.max(0.005, grip.at - k)),
+    ]);
+    const profile = d.profile;
+    const outline = profile[0];
+    if (!outline) return out;
+    const centre = this.gripC.set(outline.x, outline.y, outline.z).applyMatrix4(food.matrixWorld);
+    const handAt = this.handPoint();
+    const hand = this.gripH.set(handAt.x - centre.x, 0, handAt.z - centre.z);
+    const handReach = hand.length();
+    hand.divideScalar(handReach || 1);
+    let slope: number;
+    if (grip.mode === 'pinch') {
+      // Come in along the piece's own axis nearest to the hand, so the sticks run along its sides instead of cutting
+      // across a corner; the tips close on its surface either side, across the sticks. The axis is kept through the
+      // grasp: a carried dish turning towards its slot turns the sticks with it.
+      if (d.gripPlan?.mode !== 'pinch') {
+        const alongX = Math.abs(hand.dot(ex)) >= Math.abs(hand.dot(ez));
+        d.gripPlan = { mode: 'pinch', alongX, sign: Math.sign((alongX ? hand.dot(ex) : hand.dot(ez)) || 1) };
+      }
+      hand.copy(d.gripPlan.alongX ? ex : ez).multiplyScalar(d.gripPlan.sign);
+      out.axis.set(hand.z, 0, -hand.x);
+      // Which parts of the piece the closed pair passes beside depends on its rise (a steeper pair meets a draped fish
+      // that a shallower one passes under), and the rise on the neighbours it must clear: place the closed tips for a
+      // rise, steepen it for the neighbours, and place them again until it holds. Open or raised poses use the same
+      // tips, so the pair comes straight down onto its grip.
+      let rise = Math.tan(this.stickElevation((handAt.y - centre.y) / Math.max(0.5, handReach)));
+      let [plus, minus] = this.pinchSides(profile, hand, out.axis, ex, ez, s, rise);
+      for (let pass = 0; pass < 4; pass++) {
+        const tip = this.gripT.copy(centre).addScaledVector(out.axis, (plus - minus) / 2);
+        const need = Math.tan(this.stickElevation(Math.max(rise, this.obstacleSlope(d, tip, (plus + minus) / 2 + TIP_R1, hand))));
+        if (need <= rise + 1e-4) break;
+        rise = need;
+        [plus, minus] = this.pinchSides(profile, hand, out.axis, ex, ez, s, rise);
+      }
+      out.tip.copy(centre).addScaledVector(out.axis, (plus - minus) / 2);
+      out.gap = (plus + minus) / 2 + (open ? 0.07 : TIP_R1);
+      out.tip.y += raise;
+      slope = Math.max((handAt.y - out.tip.y) / Math.max(0.5, handReach), raise === 0 ? rise : -Infinity);
+    } else {
+      // Take the wall at the side, where it runs towards the hand: one tip just inside it, one just outside, and the
+      // sticks lie along the rim, so the inner one clears the lip a little way along instead of having to climb over it
+      // at once. The side, and how far the inner tip stands off the inner wall (further off, the wall curves into its
+      // path later and the pair need not climb as steeply), are chosen as the closed pair clears most easily, and kept
+      // through the grasp, so the pair never swaps sides mid-gesture.
+      const wall = RIM_WALL * s;
+      const wallAt = (side: number, room: number): number => {
+        const n = this.gripN.set(hand.z * side, 0, -hand.x * side);
+        const k = ((Math.atan2(n.dot(ez), n.dot(ex)) / (Math.PI * 2)) * OUTLINE_STEPS + OUTLINE_STEPS) % OUTLINE_STEPS;
+        const i = Math.floor(k);
+        return THREE.MathUtils.lerp(outline.radius[i % OUTLINE_STEPS] ?? 0, outline.radius[(i + 1) % OUTLINE_STEPS] ?? 0, k - i) * s - (wall + room) / 2;
+      };
+      let plan = d.gripPlan?.mode === 'rim' ? d.gripPlan : null;
+      if (!plan) {
+        let best = Infinity;
+        for (const room of RIM_ROOMS) {
+          for (const side of [1, -1]) {
+            const at = wallAt(side, room);
+            const rise = this.rimRise(profile, hand, this.gripN, ex, ez, s, at, TIP_R1 + (wall + room) / 2, 0);
+            if (rise < best - 1e-6) {
+              best = rise;
+              plan = { mode: 'rim', side, room };
+            }
+          }
+        }
+        d.gripPlan = plan;
+      }
+      const { side, room } = plan ?? { side: 1, room: RIM_ROOMS[0] ?? 0 };
+      const at = wallAt(side, room);
+      out.axis.copy(this.gripN);
+      out.tip.copy(centre).addScaledVector(out.axis, at);
+      out.gap = open ? 0.06 : TIP_R1 + (wall + room) / 2;
+      out.tip.y += raise;
+      slope = Math.max((handAt.y - out.tip.y) / Math.max(0.5, handReach), this.rimRise(profile, hand, out.axis, ex, ez, s, at, out.gap, raise));
     }
-    if (P.pos.lengthSq() === 0) P.pos.copy(P.target);
-    const lambda = P.active ? 18 : 7;
-    P.pos.x = damp(P.pos.x, P.target.x, lambda, dt);
-    P.pos.y = damp(P.pos.y, P.target.y, lambda, dt);
-    P.pos.z = damp(P.pos.z, P.target.z, lambda, dt);
-    P.open = damp(P.open, P.openTarget, 14, dt);
-    P.held = damp(P.held, P.active || holding ? 1 : 0, P.active ? 16 : 6, dt);
-    // Resting: tips just left of the ceramic rest, sticks running right. Held: sticks rise towards the camera.
-    const rest = this.tmpV.set(this.layout.restAt.x - 0.35, COUNTER_Y + 0.15, this.layout.restAt.z + 0.05);
-    this.chopsticks.position.copy(rest).lerp(P.pos, P.held);
-    this.chopsticks.quaternion.slerpQuaternions(this.restQuat, this.heldQuat, P.held);
-    this.chopA.position.set(0, 0, -0.05 * (1 - P.held));
-    this.chopB.position.set(0, 0, 0.05 * (1 - P.held));
-    this.chopA.rotation.set(0, 0, P.open * P.held);
-    this.chopB.rotation.set(0, 0, -P.open * 0.4 * P.held);
+    // Steeper where needed to clear every other dish the sticks pass over on the way.
+    const elevation = this.stickElevation(Math.max(slope, this.obstacleSlope(d, out.tip, out.gap, hand)));
+    out.back.copy(hand).multiplyScalar(Math.cos(elevation)).addScaledVector(this.yAxis, Math.sin(elevation)).normalize();
+    out.handGap = HAND_GAP;
+    return out;
+  }
+
+  /**
+   * Slope at which both sticks of a rim grip (tips `gap` either side of the wall, which is `wallAt` out from the slice
+   * centre along `axis`) run towards the hand with their undersides clear of the vessel and what is in it: every cut
+   * point from the grip height up that a stick passes over, its inner wall included, stays under it (its tip `raise`
+   * above the grip).
+   */
+  private rimRise(profile: readonly Readonly<FoodOutline>[], hand: THREE.Vector3, axis: THREE.Vector3, ex: THREE.Vector3, ez: THREE.Vector3, s: number, wallAt: number, gap: number, raise: number): number {
+    const base = profile[0];
+    if (!base) return 0;
+    let rise = 0;
+    for (const o of profile) {
+      // Below the grip is the wall the tips straddle.
+      if (o.y < base.y) continue;
+      const above = (o.y - base.y) * s - raise;
+      for (const pts of [o.points, o.inner]) {
+        for (let k = 0; k < OUTLINE_STEPS; k++) {
+          const px = (pts[k * 2] ?? NaN) - base.x, pz = (pts[k * 2 + 1] ?? NaN) - base.z;
+          if (Number.isNaN(px) || Number.isNaN(pz)) continue;
+          const wx = (ex.x * px + ez.x * pz) * s, wz = (ex.z * px + ez.z * pz) * s;
+          const u = wx * hand.x + wz * hand.z;
+          if (u <= 0) continue;
+          // Across from the wall between the tips; each stick closes in towards the other on its way to the hand.
+          const w = wx * axis.x + wz * axis.z - wallAt, r = stickRadius(u), spread = gap - ((gap - HAND_GAP) * u) / STICK_LEN;
+          if (Math.abs(w - spread) < r || Math.abs(w + spread) < r) rise = Math.max(rise, (above + RIM_LIP + r) / u);
+        }
+      }
+    }
+    return rise;
+  }
+
+  private stickElevation(slope: number): number {
+    return THREE.MathUtils.clamp(Math.atan(slope), STICK_MIN_ELEVATION, STICK_MAX_ELEVATION);
+  }
+
+  /**
+   * How far a closed pinch reaches out either side of the grip slice's centre, across the sticks (`axis`), as the tip
+   * offsets [plus, minus] less one tip radius. Each stick lies against the piece and clear of every part of it at the
+   * height the stick passes there on its way to the hand (the profile around and above the grip: a nigiri's fish
+   * overhanging its rice, a roll's topping), allowing for its round section, for the pair closing in towards the hand
+   * and for the pair's slope `rise`.
+   */
+  private pinchSides(profile: readonly Readonly<FoodOutline>[], hand: THREE.Vector3, axis: THREE.Vector3, ex: THREE.Vector3, ez: THREE.Vector3, s: number, rise: number): [number, number] {
+    const base = profile[0];
+    if (!base) return [0, 0];
+    const cos = Math.cos(Math.atan(rise)), run = STICK_LEN * cos;
+    // Each slice's outline in the sticks' frame (u towards the hand, w across, height above the grip): the points along
+    // the sticks (u >= 0) and, where the outline crosses the tip line, the crossing (nothing beyond the tips counts).
+    const c = this.pinchPoints;
+    c.length = 0;
+    for (const o of profile) {
+      const above = (o.y - base.y) * s;
+      let prevU = NaN, prevW = NaN;
+      for (let k = 0; k <= OUTLINE_STEPS; k++) {
+        const j = k % OUTLINE_STEPS;
+        const px = (o.points[j * 2] ?? NaN) - base.x, pz = (o.points[j * 2 + 1] ?? NaN) - base.z;
+        const wx = (ex.x * px + ez.x * pz) * s, wz = (ex.z * px + ez.z * pz) * s;
+        const u = wx * hand.x + wz * hand.z, w = wx * axis.x + wz * axis.z;
+        if (k < OUTLINE_STEPS && u >= 0) c.push(u, w, above);
+        if ((u < 0) !== (prevU < 0) && !Number.isNaN(u) && !Number.isNaN(prevU)) c.push(0, prevW + ((w - prevW) * -prevU) / (u - prevU), above);
+        prevU = u;
+        prevW = w;
+      }
+    }
+    let plus = 0, minus = 0;
+    // The spread sets how fast the pair closes in; two refinements settle it.
+    for (let pass = 0; pass < 3; pass++) {
+      const closing = (plus + minus) / 2 + TIP_R1 - HAND_GAP;
+      let p = 0, m = 0;
+      for (let i = 0; i < c.length; i += 3) {
+        const along = c[i] ?? 0, w = c[i + 1] ?? 0, above = c[i + 2] ?? 0;
+        // The stick's round section where it passes that point: none if it passes under it (an overhang) or over it.
+        const r = stickRadius(along / cos), dy = rise * along - above;
+        if (Math.abs(dy) >= r) continue;
+        const inward = (closing * along) / run + Math.sqrt(r * r - dy * dy) - TIP_R1;
+        p = Math.max(p, w + inward);
+        m = Math.max(m, -w + inward);
+      }
+      plus = p;
+      minus = m;
+    }
+    return [plus, minus];
+  }
+
+  /**
+   * Slope at which a pair with tips around `tip` (spread `gap`, across `hand`) running along `hand` passes over the other
+   * dishes and, when the tips are inside the own tray, over its rim.
+   */
+  private obstacleSlope(d: Dish, tip: THREE.Vector3, gap: number, hand: THREE.Vector3): number {
+    let slope = this.trayRimSlope(tip, gap, hand);
+    for (const other of this.obstacles()) {
+      if (other === d || other.awaiting || !other.holder.visible) continue;
+      const o = other.food;
+      o.updateWorldMatrix(true, false);
+      const oe = o.matrixWorld.elements;
+      const os = o.getWorldScale(this.gripS).x;
+      const r = (Math.max(other.bounds.max.x - other.bounds.min.x, other.bounds.max.z - other.bounds.min.z) / 2) * os;
+      const dx = (oe[12] ?? 0) - tip.x, dz = (oe[14] ?? 0) - tip.z;
+      const along = dx * hand.x + dz * hand.z;
+      const side = Math.abs(dx * hand.z - dz * hand.x);
+      if (along <= 0 || side > r + gap + STICK_R1) continue;
+      const top = (oe[13] ?? 0) + other.bounds.max.y * os + STICK_R1 + 0.02;
+      slope = Math.max(slope, (top - tip.y) / Math.max(0.05, along - r));
+    }
+    return slope;
+  }
+
+  /** Slope at which both sticks, from tips inside the own tray, clear its rim where they leave it (underside over its top). */
+  private trayRimSlope(tip: THREE.Vector3, gap: number, hand: THREE.Vector3): number {
+    const own = this.ownTray();
+    if (!own) return -Infinity;
+    own.root.updateWorldMatrix(true, false);
+    const inv = this.rimM.copy(own.root.matrixWorld).invert();
+    const p = this.rimP.copy(tip).applyMatrix4(inv);
+    const h = this.rimH.copy(hand).transformDirection(inv);
+    const ix = TRAY_L / 2 - TRAY_RIM_W, iz = TRAY_D / 2 - TRAY_RIM_W;
+    if (Math.abs(p.x) >= ix || Math.abs(p.z) >= iz) return -Infinity;
+    let slope = -Infinity;
+    for (const side of [1, -1]) {
+      // This stick's start, across the pair from the tip midpoint; where it leaves the rim's inner edge.
+      const x = p.x + h.z * gap * side, z = p.z - h.x * gap * side;
+      const tx = h.x > 1e-6 ? (ix - x) / h.x : h.x < -1e-6 ? (-ix - x) / h.x : Infinity;
+      const tz = h.z > 1e-6 ? (iz - z) / h.z : h.z < -1e-6 ? (-iz - z) / h.z : Infinity;
+      const t = Math.max(0.02, Math.min(tx, tz));
+      if (!Number.isFinite(t)) continue;
+      slope = Math.max(slope, (BELT_Y + TRAY_RIM_TOP + RIM_LIP + stickRadius(t) - p.y) / t);
+    }
+    return slope;
+  }
+
+  /** Dishes the sticks must not pass through: everything in the open tray, on the own plate and on its dessert tray. */
+  private *obstacles(): Iterable<Dish> {
+    yield* this.trayDishes.values();
+    yield* this.ownItems.values();
+    yield* this.ownKept.values();
+  }
+
+  /** Where the hand holding the sticks is: low and right, just in front of the camera. */
+  private handPoint(): THREE.Vector3 {
+    const m = this.camera.matrixWorld.elements;
+    const right = this.handR3.set(m[0] ?? 1, m[1] ?? 0, m[2] ?? 0);
+    const up = this.handU3.set(m[4] ?? 0, m[5] ?? 1, m[6] ?? 0);
+    const back = this.handB3.set(m[8] ?? 0, m[9] ?? 0, m[10] ?? 1);
+    return this.handP3.copy(this.camPos).addScaledVector(right, HAND_OFFSET.x).addScaledVector(up, HAND_OFFSET.y).addScaledVector(back, -HAND_OFFSET.z);
+  }
+
+  private readonly handR3 = new THREE.Vector3();
+  private readonly handU3 = new THREE.Vector3();
+  private readonly handB3 = new THREE.Vector3();
+  private readonly handP3 = new THREE.Vector3();
+
+  private readonly gripS = new THREE.Vector3();
+  private readonly gripX = new THREE.Vector3();
+  private readonly gripZ = new THREE.Vector3();
+  private readonly gripC = new THREE.Vector3();
+  private readonly gripH = new THREE.Vector3();
+  private readonly gripN = new THREE.Vector3();
+  private readonly gripT = new THREE.Vector3();
+  private readonly rimM = new THREE.Matrix4();
+  private readonly rimP = new THREE.Vector3();
+  private readonly rimH = new THREE.Vector3();
+  private readonly pinchPoints: number[] = [];
+
+  /** The pair lying across the figure rest. */
+  private restPose(out: StickPose): StickPose {
+    out.tip.set(this.restAt.x + STICK_TIP.x, STICK_TIP.y, this.restAt.z + STICK_TIP.z);
+    out.axis.set(this.restDir.z, 0, -this.restDir.x).normalize().negate();
+    out.back.copy(this.restDir);
+    out.gap = out.handGap = 0.05;
+    return out;
+  }
+
+  /**
+   * Pose the sticks after the dishes have moved this frame, so a grip follows its dish exactly. During a gesture they
+   * follow its beat; otherwise they hold the selected dish or drift back to the rest.
+   */
+  private updateChopsticks(dt: number): void {
+    const current = this.steps[0];
+    const gesture = current && this.stepStarted ? current.sticks : undefined;
+    if (current && !this.stepStarted) {
+      // A beat just ended with the frame's time and the next starts next frame: hold the pose it ended in.
+      this.moving = true;
+    } else if (current && gesture) {
+      const goal = gesture.goal(this.stickGoal);
+      if (gesture.hold) copyPose(this.stickPose, goal);
+      else {
+        const t = current.duration > 0 ? Math.min(1, this.stepT / current.duration) : 1;
+        lerpPose(this.stickPose, this.stickFrom, goal, ease.inOut(t));
+        // A move across the table hops: the pair rises straight up off where it was, travels and turns only while it is
+        // up (its far end does not sweep through the tea cup beside the rest or dishes on the way), and comes straight
+        // down onto its goal. Opening, closing and straight up or down moves stay as they are.
+        const travel = Math.hypot(goal.tip.x - this.stickFrom.tip.x, goal.tip.z - this.stickFrom.tip.z);
+        const hop = Math.min(STICK_HOP, travel * 0.15);
+        if (hop > 0.02) {
+          const across = ease.inOut(THREE.MathUtils.clamp((t - 0.2) / 0.6, 0, 1));
+          this.stickPose.tip.x = THREE.MathUtils.lerp(this.stickFrom.tip.x, goal.tip.x, across);
+          this.stickPose.tip.z = THREE.MathUtils.lerp(this.stickFrom.tip.z, goal.tip.z, across);
+          this.stickPose.axis.lerpVectors(this.stickFrom.axis, goal.axis, across).normalize();
+          this.stickPose.back.lerpVectors(this.stickFrom.back, goal.back, across).normalize();
+        }
+        this.stickPose.tip.y += hop * Math.sin(Math.PI * t);
+      }
+      this.moving = true;
+    } else {
+      const held = this.heldId ? this.trayDishes.get(this.heldId) : undefined;
+      if (held) this.gripPose(held, false, 0, this.stickGoal);
+      else this.restPose(this.stickGoal);
+      const k = 1 - Math.exp(-(held ? 30 : 7) * dt);
+      const moved = this.stickPose.tip.distanceToSquared(this.stickGoal.tip) + Math.abs(this.stickPose.gap - this.stickGoal.gap);
+      // Turning counts too, however slowly (a held pair re-aims as the camera eases), so its shadow follows.
+      const turned = this.stickPose.back.distanceToSquared(this.stickGoal.back) + this.stickPose.axis.distanceToSquared(this.stickGoal.axis);
+      lerpPose(this.stickPose, this.stickPose, this.stickGoal, k);
+      if (moved > 1e-7 || turned > 1e-10) this.moving = true;
+    }
+    this.sticks.apply(this.stickPose);
   }
 
   private updateAmbient(dt: number, motion: number): void {
@@ -1730,10 +2987,13 @@ export class SushiScene {
       s.rotation.x = Math.sin(this.time * 0.9 + i * 0.7) * 0.05 * motion;
     });
     const game = this.idle() ? 0 : 1;
+    const h0 = this.heroAmount;
     this.heroAmount = damp(this.heroAmount, 1 - game, 4, dt);
+    if (Math.abs(this.heroAmount - h0) > 1e-4) this.moving = true;
     this.heroGroup.visible = this.heroAmount > 0.01;
     this.heroGroup.scale.setScalar(0.6 + 0.4 * this.heroAmount);
     this.heroGroup.position.y = COUNTER_Y - (1 - this.heroAmount) * 0.4;
+    if (!this.heroGroup.visible) return;
     this.heroItems.forEach((f) => {
       const s = Number(f.userData.baseScale ?? 1);
       const ph = Number(f.userData.phase ?? 0);
@@ -1760,7 +3020,9 @@ export class SushiScene {
         plateAt: new THREE.Vector3(-2.2, 0, counterZ + 1.0),
         plateYaw: 0.1,
         plateCols: 6,
+        plateScale: 1,
         restAt: new THREE.Vector3(2.4, 0, counterZ + 1.1),
+        restYaw: 0.25,
       };
     }
     if (portrait) {
@@ -1770,10 +3032,14 @@ export class SushiScene {
         fov: 60,
         dist: 4.6,
         halfWidth: 1.72,
-        plateAt: new THREE.Vector3(0, 0, counterZ + 0.72),
+        // Five slim columns at 0.8 scale keep the whole figure (head included) in frame and leave room for the
+        // dessert column without a fourth row.
+        plateAt: new THREE.Vector3(0.22, 0, counterZ + 0.72),
         plateYaw: 0,
-        plateCols: 4,
-        restAt: new THREE.Vector3(1.05, 0, counterZ + 1.6),
+        plateCols: 5,
+        plateScale: 0.8,
+        restAt: new THREE.Vector3(0.55, 0, counterZ + 1.6),
+        restYaw: 0,
       };
     }
     return {
@@ -1785,7 +3051,9 @@ export class SushiScene {
       plateAt: new THREE.Vector3(0, 0, counterZ + 0.62),
       plateYaw: 0.06,
       plateCols: 5,
+      plateScale: 1,
       restAt: new THREE.Vector3(1.75, 0, counterZ + 0.8),
+      restYaw: 0.25,
     };
   }
 
@@ -1794,14 +3062,52 @@ export class SushiScene {
     const aspect = this.camera.aspect || 1.6;
     const half = THREE.MathUtils.degToRad(L.fov / 2);
     const fitDist = L.halfWidth / (Math.tan(half) * aspect);
-    const dist = Math.max(L.dist, fitDist);
+    const dist = this.frameDistance(Math.max(L.dist, fitDist));
     const pos = new THREE.Vector3(L.target.x + this.parallax.x * 0.25, L.target.y + Math.sin(L.pitch) * dist + this.parallax.y * 0.12, L.target.z + Math.cos(L.pitch) * dist);
+    if (this.camPos.distanceToSquared(pos) > 1e-7 || this.camLook.distanceToSquared(L.target) > 1e-7) this.cameraMoving = true;
     this.camPos.lerp(pos, blend);
     this.camLook.lerp(L.target, blend);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    this.camera.updateMatrixWorld();
   }
 
+  /**
+   * Seated: pull the camera back (same aim and pitch) until the front of the own platter clears the bottom dock, so a
+   * third row of dishes is never hidden under the seat bar. Returns `dist` unchanged when idle or when it already fits.
+   */
+  private frameDistance(dist: number): number {
+    if (this.idle() || !this.ownPlate.visible) return dist;
+    const L = this.layout;
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const limit = -1 + (2 * DOCK_PX) / h;
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(L.fov / 2));
+    const near = this.frameV.set(L.plateAt.x, MAT_TOP + PLATEAU_Y, this.plateFront - 0.12);
+    const ndcY = (d: number): number => {
+      const cy = L.target.y + Math.sin(L.pitch) * d, cz = L.target.z + Math.cos(L.pitch) * d;
+      // Camera basis for a pitch-only look at the target: forward f = -(0, sin, cos), up u = (0, cos, -sin).
+      const dy = near.y - cy, dz = near.z - cz;
+      const forward = -(dy * Math.sin(L.pitch) + dz * Math.cos(L.pitch));
+      const up = dy * Math.cos(L.pitch) - dz * Math.sin(L.pitch);
+      return forward > 0 ? up / forward / tanHalf : -Infinity;
+    };
+    // And its right end stays on screen (portrait, where the figure fills the width).
+    const right = this.frameR.set(this.plateRight, MAT_TOP + PLATEAU_Y, this.plateFront);
+    const aspect = this.camera.aspect || 1;
+    const ndcX = (d: number): number => {
+      const cy = L.target.y + Math.sin(L.pitch) * d, cz = L.target.z + Math.cos(L.pitch) * d;
+      const dy = right.y - cy, dz = right.z - cz;
+      const forward = -(dy * Math.sin(L.pitch) + dz * Math.cos(L.pitch));
+      return forward > 0 ? (right.x - L.target.x) / forward / (tanHalf * aspect) : Infinity;
+    };
+    let d = dist;
+    for (let i = 0; i < 24 && (ndcY(d) < limit || ndcX(d) > 0.97); i++) d *= 1.03;
+    return d;
+  }
+
+  private readonly frameR = new THREE.Vector3();
+
+  private readonly frameV = new THREE.Vector3();
   private wasIdle = true;
 
   private updateCamera(dt: number, motion: number): void {
@@ -1812,159 +3118,13 @@ export class SushiScene {
       this.camera.fov = this.layout.fov;
       this.camera.updateProjectionMatrix();
       this.placeOwnPlate();
+      this.shadowsStale = true;
     }
     const targetPx = this.parallaxTarget.clone().multiplyScalar(motion * (idleNow ? 1 : 0.35));
     this.parallax.lerp(targetPx, 1 - Math.exp(-3 * dt));
     const sway = idleNow ? Math.sin(this.time * 0.25) * 0.08 * motion : 0;
     this.parallax.x += sway * dt;
     this.applyCamera(1 - Math.exp(-(motion ? 2.6 : 30) * dt));
-  }
-
-  /* ---------------------------------------------------------------------------------------------
-   * Menu hands
-   * ------------------------------------------------------------------------------------------- */
-
-  private buildHands(): void {
-    const skin = new THREE.MeshPhysicalMaterial({ color: '#df9f78', roughness: 0.5, sheen: 0.3, sheenColor: '#ffc9a8', sheenRoughness: 0.6, emissive: '#5a2410', emissiveIntensity: 0.1 });
-    const nail = new THREE.MeshPhysicalMaterial({ color: '#f6d3c6', roughness: 0.22, clearcoat: 1 });
-    const sleeve = new THREE.MeshStandardMaterial({ color: PALETTE.emerald, roughness: 0.82 });
-    const cuff = new THREE.MeshStandardMaterial({ color: PALETTE.ivory, roughness: 0.75 });
-    const capsule = (r: number, l: number): THREE.BufferGeometry => new THREE.CapsuleGeometry(r, l, 8, 16).rotateZ(-Math.PI / 2).translate(l / 2, 0, 0);
-    const build = (): THREE.Group => {
-      // Hand space (left hand): the paper edge is the plane x = 0 and the paper extends towards +x; the camera
-      // looks down -z. The back of the hand faces the camera, fingers reach over the edge and curl behind the
-      // paper, the thumb crosses the edge in front of it.
-      const hand = new THREE.Group();
-      const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), skin);
-      palm.scale.set(0.3, 0.37, 0.15);
-      palm.position.set(-0.36, -0.02, -0.04);
-      palm.rotation.z = -0.12;
-      hand.add(palm);
-      const fingers: [number, number, number][] = [[0.24, 0.074, 0.3], [0.08, 0.078, 0.33], [-0.08, 0.075, 0.31], [-0.23, 0.066, 0.26]];
-      fingers.forEach(([y, r, len], i) => {
-        const base = new THREE.Group();
-        base.position.set(-0.2 + Math.abs(i - 1.2) * -0.025, y, 0.02);
-        base.rotation.set(0, 0.25, 0.05 * (1.5 - i));
-        hand.add(base);
-        let parent: THREE.Object3D = base;
-        const segs = [len * 0.5, len * 0.32, len * 0.25];
-        const curls = [0.15, 1.25, 0.95];
-        segs.forEach((l, k) => {
-          const seg = new THREE.Group();
-          seg.rotation.y = curls[k] ?? 0;
-          seg.add(new THREE.Mesh(capsule(r * (1 - k * 0.12), l), skin));
-          parent.add(seg);
-          if (k === 0) {
-            const knuckle = new THREE.Mesh(new THREE.SphereGeometry(r * 1.05, 14, 10), skin);
-            knuckle.scale.set(1, 0.95, 0.8);
-            seg.add(knuckle);
-          }
-          if (k === segs.length - 1) {
-            const n = new THREE.Mesh(new THREE.SphereGeometry(r * 0.72, 12, 8).scale(1, 0.5, 0.9), nail);
-            n.position.set(l * 0.9, 0, -r * 0.55);
-            seg.add(n);
-          } else {
-            const next = new THREE.Group();
-            next.position.x = l;
-            seg.add(next);
-            parent = next;
-          }
-        });
-      });
-      // Thumb: rooted low on the palm, rises across the edge on the camera side.
-      const thumb = new THREE.Group();
-      thumb.position.set(-0.3, -0.24, 0.1);
-      thumb.rotation.set(0, -0.35, 0.75);
-      hand.add(thumb);
-      thumb.add(new THREE.Mesh(capsule(0.1, 0.24), skin));
-      const tip = new THREE.Group();
-      tip.position.x = 0.24;
-      tip.rotation.set(0, -0.1, -0.45);
-      thumb.add(tip);
-      tip.add(new THREE.Mesh(capsule(0.088, 0.17), skin));
-      const tn = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 8).scale(1, 0.8, 0.45), nail);
-      tn.position.set(0.19, 0.01, 0.06);
-      tip.add(tn);
-      const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), skin);
-      mound.scale.set(0.17, 0.15, 0.12);
-      mound.position.set(-0.3, -0.24, 0.06);
-      hand.add(mound);
-      // Wrist, ivory cuff and emerald sleeve run down and out towards the screen corner.
-      const arm = new THREE.Group();
-      arm.position.set(-0.42, -0.3, -0.06);
-      arm.rotation.set(0.25, 0, -0.45);
-      hand.add(arm);
-      const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 0.5, 24).translate(0, -0.25, 0), skin);
-      wrist.scale.z = 0.7;
-      arm.add(wrist);
-      const c = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.075, 12, 32).rotateX(Math.PI / 2), cuff);
-      c.position.y = -0.46;
-      c.scale.z = 0.78;
-      arm.add(c);
-      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 2.6, 28).translate(0, -1.8, 0), sleeve);
-      s.scale.z = 0.78;
-      arm.add(s);
-      hand.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.renderOrder = 10;
-      });
-      return hand;
-    };
-    this.handL = build();
-    this.handR = build();
-    this.hands = new THREE.Group();
-    this.hands.add(this.handL, this.handR);
-    this.hands.visible = false;
-    this.camera.add(this.hands);
-  }
-
-  private menuRectOrDefault(): MenuRect {
-    if (this.menuRect) return this.menuRect;
-    const w = window.innerWidth, h = window.innerHeight;
-    const width = Math.min(MENU_DEFAULT_RATIO.width, w * MENU_DEFAULT_RATIO.maxVw);
-    const height = h * MENU_DEFAULT_RATIO.height;
-    return { left: (w - width) / 2, top: (h - height) / 2, width, height };
-  }
-
-  /** Map the paper's left/right edges to camera space at a fixed depth and size the hands to the paper. */
-  private placeHands(): void {
-    if (!this.hands) return;
-    const rect = this.menuRectOrDefault();
-    const bounds = this.renderer.domElement.getBoundingClientRect();
-    const vw = bounds.width || window.innerWidth;
-    const vh = bounds.height || window.innerHeight;
-    const depth = 3;
-    const half = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * depth;
-    const toCam = (px: number, py: number): THREE.Vector3 => new THREE.Vector3((((px - bounds.left) / vw) * 2 - 1) * half * this.camera.aspect, -(((py - bounds.top) / vh) * 2 - 1) * half, -depth);
-    const gripY = rect.top + rect.height * 0.62;
-    const left = toCam(rect.left, gripY);
-    const right = toCam(rect.left + rect.width, gripY);
-    const unitPerPx = (2 * half) / vh;
-    const handPx = THREE.MathUtils.clamp(Math.min(rect.height * 0.3, vw * 0.2), 80, 240);
-    const scale = handPx * unitPerPx;
-    this.handL.position.copy(left);
-    this.handR.position.copy(right);
-    this.handL.userData.base = left.clone();
-    this.handR.userData.base = right.clone();
-    this.handL.userData.scale = scale;
-    this.handR.userData.scale = scale;
-    this.handL.userData.drop = (vh - gripY + handPx * 2) * unitPerPx;
-  }
-
-  private updateHands(dt: number, motion: number): void {
-    this.menuAmount = damp(this.menuAmount, this.menuOpen ? 1 : 0, motion ? 6 : 40, dt);
-    const k = this.menuAmount;
-    this.hands.visible = k > 0.005;
-    if (!this.hands.visible) return;
-    const drop = Number(this.handL.userData.drop ?? 2);
-    const scale = Number(this.handL.userData.scale ?? 0.3);
-    const e = ease.out(k);
-    [this.handL, this.handR].forEach((hand, i) => {
-      const base = hand.userData.base instanceof THREE.Vector3 ? hand.userData.base : new THREE.Vector3();
-      const sway = Math.sin(this.time * 1.3 + i * 1.7) * 0.012 * motion;
-      hand.position.set(base.x + (i ? 1 : -1) * (1 - e) * scale * 0.8, base.y - (1 - e) * drop + sway, base.z);
-      hand.rotation.z = (i ? 1 : -1) * (1 - e) * 0.5;
-      hand.scale.set(i ? -scale : scale, scale, scale);
-    });
   }
 
   /* ---------------------------------------------------------------------------------------------
@@ -1994,6 +3154,7 @@ export class SushiScene {
       this.hovered = null;
       this.domeHover = false;
       this.updateCursor();
+      this.requestFrame();
     });
     listen(el, 'click', (e) => {
       if (document.elementFromPoint(e.clientX, e.clientY) !== el) return;
@@ -2002,11 +3163,14 @@ export class SushiScene {
       if (hit === 'dome') {
         this.options.onOpenTray?.();
       } else if (hit) {
-        this.selected = this.selected === hit ? null : hit;
+        this.setSelected(this.selected === hit ? null : hit);
         this.onPick(hit);
       }
       this.requestFrame();
     });
+    // Pointer parallax over the DOM UI is ambient motion: it never wakes the loop. The loop is only stopped under reduced
+    // motion (no parallax) or when the renderer is too slow for ambient motion (see needsContinuous), where the camera
+    // takes the latest target on the next frame something else asks for.
     const onWindowMove = (e: PointerEvent): void => {
       this.parallaxTarget.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
     };
@@ -2020,7 +3184,11 @@ export class SushiScene {
     };
     document.addEventListener('visibilitychange', onVisibility);
     this.disposers.push(() => document.removeEventListener('visibilitychange', onVisibility));
-    const onMotion = (): void => this.requestFrame();
+    const onMotion = (): void => {
+      // Switched to reduced motion: effects in progress stop now rather than playing out.
+      if (this.reducedMotion.matches) this.fx.clear();
+      this.requestFrame();
+    };
     this.reducedMotion.addEventListener('change', onMotion);
     this.disposers.push(() => this.reducedMotion.removeEventListener('change', onMotion));
     const ro = new ResizeObserver(() => this.resize());
@@ -2030,15 +3198,19 @@ export class SushiScene {
 
   private pick(): string | 'dome' | null {
     const own = this.ownTray();
-    if (!own || this.steps.length > 0 || this.menuOpen) return null;
+    if (!own || this.menuOpen) return null;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     if (own.domeOpen < 0.2 && own.domeTarget === 0) {
       const proxy = own.dome.children.find((c) => c.userData.dome === true);
       return proxy && this.raycaster.intersectObject(proxy, false).length > 0 && this.covered ? 'dome' : null;
     }
     if (!this.enabled || own.domeOpen < 0.8) return null;
+    // Only cards of the latest hand: the tray may still show the previous one while its pass is queued.
+    const hand = this.pendingHand ?? this.hand;
     const proxies: THREE.Object3D[] = [];
-    for (const d of this.trayDishes.values()) if (d.proxy && !this.transferring.has(d.id)) proxies.push(d.proxy);
+    for (const d of this.trayDishes.values()) {
+      if (d.proxy && !this.transferring.has(d.id) && !d.flight && hand.some((c) => c.id === d.id)) proxies.push(d.proxy);
+    }
     const hit = this.raycaster.intersectObjects(proxies, false)[0];
     const id = hit?.object.userData.dishId;
     return typeof id === 'string' ? id : null;
@@ -2053,6 +3225,8 @@ export class SushiScene {
       this.hovered = nextHover;
       this.domeHover = dome;
       this.updateCursor();
+      // Found after this frame's dish and dome updates: keep rendering so the tilt (or dome nudge) plays.
+      this.moving = true;
     }
   }
 

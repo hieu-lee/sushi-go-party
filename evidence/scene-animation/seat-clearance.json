@@ -1,0 +1,321 @@
+{
+  "ok": true,
+  "results": [
+    {
+      "view": "desktop",
+      "seats": 2,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 3,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 4,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 5,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 6,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 7,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 8,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": [
+        {
+          "a": "own:mat",
+          "b": "p1:mat",
+          "cells": 4212,
+          "depthMm": 25,
+          "at": {
+            "x": -2.75,
+            "z": 5.83
+          },
+          "resolved": true
+        },
+        {
+          "a": "own:mat",
+          "b": "p7:mat",
+          "cells": 4212,
+          "depthMm": 25,
+          "at": {
+            "x": 2.56,
+            "z": 5.33
+          },
+          "resolved": true
+        }
+      ]
+    },
+    {
+      "view": "desktop",
+      "seats": 2,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 3,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 4,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 5,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 6,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 7,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "desktop",
+      "seats": 8,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": [
+        {
+          "a": "own:mat",
+          "b": "p1:mat",
+          "cells": 6296,
+          "depthMm": 25,
+          "at": {
+            "x": -3,
+            "z": 6.48
+          },
+          "resolved": true
+        },
+        {
+          "a": "own:mat",
+          "b": "p7:mat",
+          "cells": 6296,
+          "depthMm": 25,
+          "at": {
+            "x": 2.56,
+            "z": 5.33
+          },
+          "resolved": true
+        }
+      ]
+    },
+    {
+      "view": "portrait",
+      "seats": 2,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 3,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 4,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 5,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 6,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 7,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 8,
+      "ownDishes": 1,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": [
+        {
+          "a": "own:mat",
+          "b": "p1:mat",
+          "cells": 6296,
+          "depthMm": 25,
+          "at": {
+            "x": -3,
+            "z": 6.48
+          },
+          "resolved": true
+        },
+        {
+          "a": "own:mat",
+          "b": "p7:mat",
+          "cells": 6296,
+          "depthMm": 25,
+          "at": {
+            "x": 2.56,
+            "z": 5.33
+          },
+          "resolved": true
+        }
+      ]
+    },
+    {
+      "view": "portrait",
+      "seats": 2,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 3,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 4,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 5,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 6,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 7,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": []
+    },
+    {
+      "view": "portrait",
+      "seats": 8,
+      "ownDishes": 11,
+      "ok": true,
+      "clashes": [],
+      "matOverlaps": [
+        {
+          "a": "own:mat",
+          "b": "p1:mat",
+          "cells": 6296,
+          "depthMm": 25,
+          "at": {
+            "x": -3,
+            "z": 6.48
+          },
+          "resolved": true
+        },
+        {
+          "a": "own:mat",
+          "b": "p7:mat",
+          "cells": 6296,
+          "depthMm": 25,
+          "at": {
+            "x": 2.56,
+            "z": 5.33
+          },
+          "resolved": true
+        }
+      ]
+    }
+  ]
+}

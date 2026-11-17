@@ -34,7 +34,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
     await update([{ id: 'a', type: 'wasabi' }], [{ id: 's', type: 'nigiri', variant: 3 }]);
     await update([{ id: 'a', type: 'wasabi' }, { id: 's', type: 'nigiri', variant: 3, onWasabi: 'a' }], []);
     const stacked = scene.ownItems.get('s'), base = scene.ownItems.get('a');
-    results.push({ name: 'nigiri lands on this wasabi', ok: stacked?.root.userData.onWasabi === 'a' && Math.abs(stacked.slot.x - base.slot.x) < 0.03 && stacked.slot.y > base.slot.y });
+    results.push({ name: 'nigiri lands on this wasabi', ok: stacked?.restsOn === 'a' && Math.abs(stacked.slot.x - base.slot.x) < 0.03 && stacked.slot.y > base.slot.y });
     scene.setCovered(true);
     await settled();
     scene.setCovered(false);
@@ -53,9 +53,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       await update([], [{ id: 'n', type: 'wasabi' }], count);
       scene.setPlates(players([{ id: 'n', type: 'wasabi' }], count), 'p0');
       scene.setHand([]);
-      await wait(() => scene.chopPose.active, 'transfer starts');
+      await wait(() => !scene.pendingPlates, 'transfer starts');
       scene.setPlates([], ''); scene.setHand([]); await settled();
-      const cleared = scene.transferring.size === 0 && !scene.chopPose.active;
+      const cleared = scene.transferring.size === 0 && scene.carried.size === 0;
       await update([], [{ id: 'n', type: 'wasabi' }], count);
       await update([{ id: 'n', type: 'wasabi' }], [], count);
       results.push({ name: `leave ${count}-seat transfer then reuse card id`, ok: cleared && scene.ownItems.get('n')?.root.parent === scene.ownPlate });

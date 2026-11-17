@@ -90,8 +90,9 @@ platters are sculpted lazily on the first seated layout and pre-warmed in idle c
   chopstick rest are each one connected piece, closed (no open edges), consistently wound (no edge shared in the same direction) and have no
   inverted triangles. Quad winding follows the grid topology; the diagonal is chosen to avoid folded triangles. One
   sliver in the crease under the own plate's front arm disagrees only with its summed normal and is reported separately.
-* Hero sushi rest on the figure's plateau by their exact lowest vertex (every mesh and rice-grain instance, via
-  `lowestPoint`), measured at -0.13 to +0.05 mm before the 2% breathing allowance.
+* Hero sushi rest on the figure's plateau by their exact lowest vertex (every mesh and rice-grain instance; now via
+  the cached `foodBounds` in `food.ts`, see `docs/polish/scene-animation.md`), measured at -0.13 to +0.05 mm before
+  the 2% breathing allowance.
 * Own counter (`own-counter-placement.json`): desktop and 390 px portrait, idle and 1–3 plate rows. Stick-to-rest gap
   2.5–2.7 mm (raycasts along both sticks), no platter vertex inside the rest, the soy dish never touches the rest, and
   every object is either fully on the mat top or on the counter clear of the mat. The platter stays within the counter
@@ -102,7 +103,8 @@ platters are sculpted lazily on the first seated layout and pre-warmed in idle c
   object of another seat by more than 1 mm, and every placemat overlap is drawn with the own mat's depth offset. The
   baseline layout fails the same check at 8 seats: the own chopsticks run into the right neighbour's seat pieces, which
   also sink into the own mat on both sides.
-* Scene lifecycle (`scripts/verify-scene-browser.js` with a 240 s wait, `scene-lifecycle.json`): nigiri on wasabi,
+* Scene lifecycle (`scripts/verify-scene-browser.js` with a 240 s wait, `scene-lifecycle.json`; the scene pass later
+  made reduced motion settle by convergence, and the extended script runs with the stock 20 s deadline): nigiri on wasabi,
   reduced-motion dome opening, bounded geometry counts across three matches, and leaving mid-transfer with 2 and 6 seats
   all pass. The stock 20 s deadline also times out for the unmodified baseline on this GPU.
 * Real gameplay in an isolated task browser against a private dev server with socket bots: 2 seats (closed dome, open
@@ -116,17 +118,17 @@ platters are sculpted lazily on the first seated layout and pre-warmed in idle c
 
 ## Limits
 
-* Figure generation is CPU work at start-up (hero) and in idle time (seated platters). On this WSL test machine
-  (about 8x slower than a typical laptop on a math micro-benchmark) the hero takes about 0.4–0.6 s and the own master
+* Figure generation is CPU work at start-up (hero) and in idle time (seated platters). On this WSL test machine the
+  hero takes about 0.4–0.6 s and the own master
   0.35–0.6 s (warm Node timings); nine-slice resizes take 40–50 ms.
-* On 390 px portrait the own plate's head lies beyond the left screen edge; the arm, shoulder and hip silhouette stay
-  visible.
+* On 390 px portrait the own plate's head used to lie beyond the left screen edge. The scene pass
+  (`docs/polish/scene-animation.md`) now uses five columns at 0.8 scale, shifted right, so the figure stays in frame;
+  only the hair bun touches the edge.
 * Multi-row own plates slide towards the guest to stay on the counter; this differs slightly from the old per-row offset
   (2 rows: 0.09 further forward on desktop).
 * Glaze boundaries are vertex colours, so they are soft rather than razor sharp.
-* Dishes on the own, opponent and kaiten plates are still placed by the reconciliation code at the plate surface by
-  their origin (unchanged here). Some recipes reach below their origin (rice grains, up to 0.03 at recipe scale, about
-  0.016 at dish scale), so those grains dip into the glaze as they did before; the asset contract asks recipes for a base
-  at y = 0, and the animation pass could rest dishes with `lowestPoint` the way the hero does.
+* Dishes on the own, opponent and kaiten plates used to be placed by their origin, so rice grains dipped into the
+  glaze. The scene pass now rests every dish by its exact lowest point (`foodBounds`), measured by
+  `evidence/scene-animation/contact-proof.js`.
 * The plateau proof uses the dish footprints measured from the current food recipes plus a margin; a recipe that grows
   past its card footprint would need the proof rerun.

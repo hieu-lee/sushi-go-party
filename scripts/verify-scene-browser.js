@@ -1,63 +1,1384 @@
-// Run in a task-owned /healthz page on the dev server. No production test hooks.
+// Run in a task-owned /healthz page on the dev server. No production test hooks: it drives the public SushiScene API
+// and reads the scene's own state. `(await import('/scripts/verify-scene-browser.js')).default()`.
+import * as THREE from 'three';
+
+/** Lowest world-space vertex of `root` (every mesh; instanced meshes per instance). */
+function lowestWorld(root) {
+  root.updateWorldMatrix(true, true);
+  const m = new THREE.Matrix4(), inst = new THREE.Matrix4(), v = new THREE.Vector3();
+  let min = Infinity;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    const p = o.geometry.getAttribute('position');
+    const n = o.isInstancedMesh ? o.count : 1;
+    for (let k = 0; k < n; k++) {
+      m.copy(o.matrixWorld);
+      if (o.isInstancedMesh) { o.getMatrixAt(k, inst); m.multiply(inst); }
+      for (let i = 0; i < p.count; i++) min = Math.min(min, v.fromBufferAttribute(p, i).applyMatrix4(m).y);
+    }
+  });
+  return min;
+}
+
+// The scene's reduced-motion media query, as the browser would report it; `change` listeners are kept so a check can
+// switch the preference while the scene runs.
+const reduced = (on) => {
+  const originalMedia = window.matchMedia;
+  const motion = { matches: on, listeners: [], addEventListener(type, fn) { this.listeners.push(fn); }, removeEventListener() {} };
+  window.matchMedia = (query) => query === '(prefers-reduced-motion: reduce)' ? motion : originalMedia.call(window, query);
+  return { motion, restore: () => { window.matchMedia = originalMedia; } };
+};
+
 export default async function verifyScene(modulePath = '/src/client/scene.ts') {
   const { SushiScene } = await import(/* @vite-ignore */ modulePath);
   const container = document.createElement('div');
   container.style.cssText = 'position:fixed;inset:0';
   document.body.replaceChildren(container);
-  const originalMedia = window.matchMedia;
-  window.matchMedia = (query) => query === '(prefers-reduced-motion: reduce)'
-    ? { matches: true, addEventListener() {}, removeEventListener() {} }
-    : originalMedia.call(window, query);
-  let scene;
-  try { scene = new SushiScene(container, () => {}); }
-  finally { window.matchMedia = originalMedia; }
+  let motion = null;
+  const make = (reducedMotion) => {
+    const media = reduced(reducedMotion);
+    motion = media.motion;
+    try { return new SushiScene(container, () => {}); } finally { media.restore(); }
+  };
+  const setReduced = (on) => {
+    motion.matches = on;
+    for (const fn of motion.listeners) fn();
+  };
+  let scene = make(true);
   const results = [];
   window.sceneProofProgress = results;
-  const wait = async (predicate, label) => {
-    const deadline = performance.now() + 20000;
+  const wait = async (predicate, label, ms = 20000) => {
+    const deadline = performance.now() + ms;
     while (!predicate()) {
       if (performance.now() > deadline) throw new Error(`Timed out: ${label}`);
       await new Promise(resolve => setTimeout(resolve, 30));
     }
   };
   const settled = () => wait(() => !scene.running, 'scene idle');
-  const players = (played = [], count = 2) => Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `Seat ${i}`, played: i === 0 ? played : [] }));
-  const update = async (played, hand, count = 2) => {
-    scene.setPlates(players(played, count), 'p0');
+  // Normal motion may keep ambient frames running on a fast GPU: wait for the choreography itself to come to rest.
+  // Let at least one frame run first: a state change made outside setPlates/setHand (setCovered, setSelected) is only
+  // reflected in `moving` once a frame has seen it.
+  const quiet = async () => {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await wait(() => scene.steps.length === 0 && !scene.moving && !scene.pendingPlates && !scene.pendingHand, 'choreography at rest').catch((e) => {
+      throw new Error(`${e.message} (beats ${scene.steps.length}, moving ${scene.moving}, pending ${!!scene.pendingPlates}/${!!scene.pendingHand}, running ${scene.running})`);
+    });
+  };
+  const calm = async (played, hand, count = 2, desserts = [], others = [], othersKept = []) => {
+    scene.setPlates(players(played, count, desserts, others, othersKept), 'p0');
+    scene.setHand(hand);
+    await quiet();
+  };
+  const players = (played = [], count = 2, desserts = [], others = [], othersKept = []) => Array.from({ length: count }, (_, i) => ({
+    id: `p${i}`, name: `Seat ${i}`, played: i === 0 ? played : (others[i - 1] ?? []), desserts: i === 0 ? desserts : (othersKept[i - 1] ?? []),
+  }));
+  const update = async (played, hand, count = 2, desserts = [], others = []) => {
+    scene.setPlates(players(played, count, desserts, others), 'p0');
     scene.setHand(hand);
     await settled();
   };
+  const tips = () => {
+    const p = scene.stickPose;
+    return [p.tip.clone().addScaledVector(p.axis, p.gap), p.tip.clone().addScaledVector(p.axis, -p.gap)];
+  };
   try {
+    // Nigiri lands on its wasabi (the wasabi squashes under it) and keeps the onWasabi link through the transfer.
     await update([{ id: 'w', type: 'wasabi' }], [{ id: 'n', type: 'nigiri', variant: 2 }]);
+    scene.setCovered(false);
+    await settled();
     await update([{ id: 'w', type: 'wasabi' }, { id: 'n', type: 'nigiri', variant: 2, onWasabi: 'w' }], []);
     const nigiri = scene.ownItems.get('n');
     const wasabi = scene.ownItems.get('w');
-    results.push({ name: 'nigiri lands on wasabi', ok: nigiri?.root.userData.onWasabi === 'w' && Math.abs(nigiri.slot.x - wasabi.slot.x) < 0.03 && nigiri.slot.y > wasabi.slot.y });
+    results.push({ name: 'nigiri lands on wasabi', ok: nigiri?.restsOn === 'w' && Math.abs(nigiri.slot.x - wasabi.slot.x) < 0.03 && nigiri.slot.y > wasabi.slot.y && wasabi.squash < 0.9 && !nigiri.awaiting });
+
+    // The wasabi's face stays in view under its nigiri: seen from the seat, its face decal is mostly not behind the
+    // nigiri.
+    {
+      const w = scene.ownItems.get('w'), n = scene.ownItems.get('n');
+      scene.scene.updateMatrixWorld(true);
+      const face = [];
+      w.food.traverse((m) => { if (m.isMesh && [].concat(m.material).some((x) => x.name === 'wasabi-face')) face.push(m); });
+      const cam = scene.camera.getWorldPosition(new THREE.Vector3()), v = new THREE.Vector3();
+      let seen = 0, hidden = 0;
+      for (const m of face) {
+        const pos = m.geometry.getAttribute('position');
+        const step = Math.max(1, Math.floor(pos.count / 200));
+        for (let i = 0; i < pos.count; i += step) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+          const dir = v.clone().sub(cam), dist = dir.length();
+          const hit = new THREE.Raycaster(cam, dir.normalize(), 0, dist + 0.01).intersectObjects([n.food, w.food], true)[0];
+          if (!hit) continue;
+          let o = hit.object, onNigiri = false;
+          for (; o; o = o.parent) if (o === n.food) onNigiri = true;
+          if (onNigiri) hidden++;
+          else seen++;
+        }
+      }
+      results.push({ name: "the wasabi's face shows under its nigiri", ok: face.length > 0 && seen / Math.max(1, seen + hidden) > 0.8, faceMeshes: face.length, seen, hidden });
+    }
 
     scene.setCovered(true);
     await settled();
+    const t0 = performance.now();
     scene.setCovered(false);
     await settled();
-    results.push({ name: 'reduced-motion dome opens after idle', ok: scene.ownTray().domeOpen > 0.8, open: scene.ownTray().domeOpen });
+    results.push({ name: 'reduced-motion dome opens and the scene idles promptly', ok: scene.ownTray().domeOpen > 0.99 && performance.now() - t0 < 4000, open: scene.ownTray().domeOpen, ms: Math.round(performance.now() - t0) });
 
-    const counts = [];
-    for (let i = 0; i < 3; i++) {
-      scene.setPlates([], ''); scene.setHand([]); await settled();
-      await update([], [], 2);
-      counts.push(scene.renderer.info.memory.geometries);
+    // Chopsticks grip the selected dish: both tips at its grip height on either side, the dish lifted off its plate.
+    await update([], [{ id: 'a', type: 'nigiri', variant: 1 }, { id: 'b', type: 'miso-soup' }]);
+    for (const id of ['a', 'b']) {
+      scene.setSelected(id);
+      await settled();
+      const d = scene.trayDishes.get(id);
+      d.food.updateWorldMatrix(true, true);
+      const box = new THREE.Box3().setFromObject(d.food, true);
+      const [t1, t2] = tips();
+      const grip = box.min.y + (box.max.y - box.min.y) * d.traits.grip.at;
+      // Tips touch the food or its rim from outside: within a stick radius plus a few millimetres of its bounds.
+      const inside = (t) => t.x > box.min.x - 0.05 && t.x < box.max.x + 0.05 && t.z > box.min.z - 0.05 && t.z < box.max.z + 0.05;
+      const well = d.plate.localToWorld(new THREE.Vector3(0, 0.03, 0)).y;
+      // Neither stick passes through the dish it holds: along each stick's centre line, nothing of the dish is hit
+      // beyond the first 8 mm (where the tip touches it).
+      const p = scene.stickPose;
+      const through = [];
+      for (const side of [1, -1]) {
+        const from = p.tip.clone().addScaledVector(p.axis, p.gap * side);
+        const to = p.tip.clone().addScaledVector(p.back, 2.2).addScaledVector(p.axis, p.handGap * side);
+        const ray = new THREE.Raycaster(from, to.clone().sub(from).normalize(), 0.008, from.distanceTo(to));
+        const hit = ray.intersectObject(d.food, true)[0];
+        if (hit) through.push(+hit.distance.toFixed(3));
+      }
+      results.push({
+        name: `chopsticks hold the selected ${d.traits.grip.mode} dish`, ok: scene.heldId === id && Math.abs(t1.y - grip) < 0.02 && Math.abs(t2.y - grip) < 0.02 && inside(t1) && inside(t2) && box.min.y - well > 0.15 && through.length === 0,
+        lifted: +(box.min.y - well).toFixed(3), throughAt: through,
+      });
     }
-    results.push({ name: 'seat resources stay bounded across matches', ok: counts.every(n => n === counts[0]), geometries: counts });
+    // Held sticks never pass through another dish: sample both sticks (tip to hand end) against every other dish's
+    // world bounds, shrunk by 15% because bounds are boxier than the food. Covers full trays, a full own plate and its
+    // kept desserts.
+    const full = ['nigiri', 'miso-soup', 'temaki', 'green-tea-ice-cream', 'tempura', 'uramaki', 'maki-roll', 'tea', 'pudding', 'onigiri'];
+    const plate = ['temaki', 'miso-soup', 'uramaki', 'tea', 'onigiri', 'green-tea-ice-cream', 'eel', 'tofu', 'dumpling', 'sashimi'].map((type, i) => ({ id: `q${i}`, type, variant: type === 'uramaki' ? 4 : undefined }));
+    // Kept desserts on the own dessert tray beside the plate's dishes: obstacles like any other dish.
+    const keptDesserts = [{ id: 'k1', type: 'green-tea-ice-cream' }, { id: 'k2', type: 'pudding' }];
+    await update(plate, full.map((type, i) => ({ id: `f${i}`, type, variant: type === 'uramaki' ? 4 : type === 'nigiri' ? 2 : undefined })), 2, keptDesserts);
+    const boxes = (map, except, keep = 0.85) => [...map.values()].filter((o) => o !== except).map((o) => {
+      o.food.updateWorldMatrix(true, true);
+      const b = new THREE.Box3().setFromObject(o.food, true);
+      const c = b.getCenter(new THREE.Vector3()), h = b.getSize(new THREE.Vector3()).multiplyScalar(keep / 2);
+      return { id: o.id, box: new THREE.Box3(c.clone().sub(h), c.clone().add(h)) };
+    });
+    const pierced = (pose, others) => {
+      const hits = [];
+      for (const side of [1, -1]) {
+        const tip = pose.tip.clone().addScaledVector(pose.axis, pose.gap * side);
+        const end = pose.tip.clone().addScaledVector(pose.back, 2.2).addScaledVector(pose.axis, pose.handGap * side);
+        for (let k = 0; k <= 44; k++) {
+          const p = tip.clone().lerp(end, k / 44);
+          for (const o of others) if (o.box.containsPoint(p)) hits.push(o.id);
+        }
+      }
+      return [...new Set(hits)];
+    };
+    // A bowl at the end of the tray is taken at an angle: the tips still straddle its rim (inner inside the radius).
+    {
+      scene.setSelected('f1');
+      await settled();
+      const d = scene.trayDishes.get('f1');
+      d.food.updateWorldMatrix(true, false);
+      const inv = d.food.matrixWorld.clone().invert();
+      const cx = (d.bounds.min.x + d.bounds.max.x) / 2, cz = (d.bounds.min.z + d.bounds.max.z) / 2;
+      const rimR = (d.bounds.max.x - d.bounds.min.x) / 2;
+      const radii = tips().map((t) => { const l = t.clone().applyMatrix4(inv); return Math.hypot(l.x - cx, l.z - cz); }).sort((a, b) => a - b);
+      results.push({ name: 'rim grip straddles a round rim taken at an angle', ok: radii[0] < rimR && radii[1] > rimR * 0.85 && radii[1] < rimR * 1.25, radii: radii.map((r) => +r.toFixed(3)), rim: +rimR.toFixed(3) });
+    }
+    const clashes = [];
+    // Each stick's core (its centre line, and lines 12 mm off it towards the other stick, downwards and upwards; the
+    // stick is 14-30 mm thick) never enters the dish it holds.
+    const selfHits = (pose, d) => {
+      const out = [];
+      for (const side of [1, -1]) {
+        const tip = pose.tip.clone().addScaledVector(pose.axis, pose.gap * side);
+        const end = pose.tip.clone().addScaledVector(pose.back, 2.2).addScaledVector(pose.axis, pose.handGap * side);
+        for (const offset of [new THREE.Vector3(), pose.axis.clone().multiplyScalar(-side * 0.012), new THREE.Vector3(0, -0.012, 0), new THREE.Vector3(0, 0.012, 0)]) {
+          const from = tip.clone().add(offset), to = end.clone().add(offset);
+          const hit = new THREE.Raycaster(from, to.clone().sub(from).normalize(), 0.008, from.distanceTo(to)).intersectObject(d.food, true)[0];
+          if (hit) out.push(+hit.distance.toFixed(3));
+        }
+      }
+      return out;
+    };
+    // Whether any part of either stick's body (eight lines around its axis at 90% of its radius, which grows from
+    // 14 mm at the tip to 30 mm at the hand end) passes through dish `d`'s meshes.
+    const { stickRadius } = await import('/src/client/scene-motion.ts');
+    const bodyHits = (pose, d) => {
+      const out = [];
+      for (const side of [1, -1]) {
+        const tip = pose.tip.clone().addScaledVector(pose.axis, pose.gap * side);
+        const end = pose.tip.clone().addScaledVector(pose.back, 2.2).addScaledVector(pose.axis, pose.handGap * side);
+        const along = end.clone().sub(tip).normalize();
+        const u = new THREE.Vector3().crossVectors(along, new THREE.Vector3(0, 1, 0)).normalize(), v = new THREE.Vector3().crossVectors(u, along);
+        for (let seg = 0; seg < 4; seg++) {
+          const a = tip.clone().lerp(end, seg / 4), b = tip.clone().lerp(end, (seg + 1) / 4);
+          const r = 0.9 * stickRadius((seg * 2.2) / 4);
+          for (let k = 0; k < 8; k++) {
+            const off = u.clone().multiplyScalar(Math.cos((k * Math.PI) / 4) * r).addScaledVector(v, Math.sin((k * Math.PI) / 4) * r);
+            const from = a.clone().add(off), to = b.clone().add(off);
+            const hit = new THREE.Raycaster(from, to.clone().sub(from).normalize(), 0, from.distanceTo(to)).intersectObject(d.food, true)[0];
+            if (hit) out.push(+(seg * 0.55 + hit.distance).toFixed(3));
+          }
+        }
+      }
+      return out;
+    };
+    // For each stick: the smallest gap between its centre line (first 12 cm from the tip) and the dish, in any
+    // direction on the side facing the other stick (it may rest against the rice from the side or under a fish).
+    const touch = (pose, d) => [1, -1].map((side) => {
+      const tip = pose.tip.clone().addScaledVector(pose.axis, pose.gap * side);
+      const end = pose.tip.clone().addScaledVector(pose.back, 2.2).addScaledVector(pose.axis, pose.handGap * side);
+      const along = end.sub(tip).normalize();
+      const n = pose.axis.clone().multiplyScalar(-side);
+      n.addScaledVector(along, -n.dot(along)).normalize();
+      const up = new THREE.Vector3().crossVectors(along, n).normalize();
+      // Straight across towards the other stick (a rim wall), and fanned around the stick on that side.
+      const dirs = [pose.axis.clone().multiplyScalar(-side)];
+      for (let a = -90; a <= 90; a += 15) dirs.push(n.clone().multiplyScalar(Math.cos((a * Math.PI) / 180)).addScaledVector(up, Math.sin((a * Math.PI) / 180)));
+      let best = Infinity;
+      for (let k = 0; k <= 24; k++) {
+        const at = tip.clone().addScaledVector(along, (k / 24) * 0.12);
+        for (const dir of dirs) {
+          const hit = new THREE.Raycaster(at, dir, 0, 0.3).intersectObject(d.food, true)[0];
+          if (hit) best = Math.min(best, hit.distance);
+        }
+      }
+      return best;
+    });
+    // Hold each dish of a tray in turn: no stick through its neighbours or itself, and each closed stick touches it
+    // somewhere along its first 12 cm: the dish's surface lies one stick radius away (12 mm, inside the 14-16 mm stick
+    // there, to 28 mm) on the side towards the other stick.
+    // How steeply each held pair climbs from its tips towards the hand (degrees above the table).
+    const climbs = [];
+    const holdEach = async (set, dishes) => {
+      for (let i = 0; i < dishes.length; i++) {
+        scene.setSelected(`${set}${i}`);
+        await settled();
+        const held = scene.trayDishes.get(`${set}${i}`);
+        const name = `${dishes[i].type}${dishes[i].variant === undefined ? '' : `:${dishes[i].variant}`}`;
+        climbs.push({ held: name, tray: set, deg: +((Math.asin(scene.stickPose.back.y) * 180) / Math.PI).toFixed(1) });
+        const hit = pierced(scene.stickPose, boxes(new Map([...scene.trayDishes, ...scene.ownItems, ...scene.ownKept]), held));
+        if (hit.length) clashes.push({ held: name, through: hit });
+        const own = selfHits(scene.stickPose, held);
+        if (own.length) clashes.push({ held: name, throughItselfAt: own });
+        // The kept desserts beside the plate, by the sticks' whole bodies against their meshes (bounds are too coarse).
+        for (const k of scene.ownKept.values()) {
+          const kept = bodyHits(scene.stickPose, k);
+          if (kept.length) clashes.push({ held: name, throughKept: k.key, at: kept.slice(0, 4) });
+        }
+        for (const t of touch(scene.stickPose, held)) if (!(t > 0.012 && t < 0.028)) clashes.push({ held: name, tipToSurface: Number.isFinite(t) ? +t.toFixed(3) : 'miss' });
+      }
+    };
+    await holdEach('f', full.map((type) => ({ type, variant: type === 'uramaki' ? 4 : type === 'nigiri' ? 2 : undefined })));
+    // An empty plate but for one kept ice cream at its front left: the sticks holding the front-left tray dishes pass
+    // over the dessert tray.
+    const nigiriTray = Array.from({ length: 10 }, (_, i) => ({ type: 'nigiri', variant: 1 + (i % 3) }));
+    await update([], nigiriTray.map((dish, i) => ({ id: `n${i}`, ...dish })), 2, [{ id: 'k3', type: 'green-tea-ice-cream' }]);
+    await holdEach('n', nigiriTray);
+    // Low dishes in the tray's front row: the closed and open sticks around them (before the lift, after the set-down)
+    // pass over the tray's front rim, not through it. An empty plate, so no dish on it steepens the sticks anyway.
+    {
+      const low = ['sashimi', 'edamame', 'tempura', 'spoon', 'menu'];
+      await update([], Array.from({ length: 10 }, (_, i) => ({ id: `r${i}`, type: i >= 5 ? low[i - 5] : 'onigiri' })), 2);
+      const trayParts = scene.ownTray().root.children.filter((c) => c.isMesh);
+      for (let i = 5; i < 10; i++) {
+        const d = scene.trayDishes.get(`r${i}`);
+        for (const open of [false, true]) {
+          const pose = scene.gripPose(d, open, 0, { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 });
+          const hits = trayParts.flatMap((m) => bodyHits(pose, { food: m }));
+          if (hits.length) clashes.push({ held: d.key, open, throughTrayRim: hits.slice(0, 3) });
+        }
+      }
+    }
+    // The other families, every variant, and a crowded tray whose neighbours steepen the sticks over a squid nigiri
+    // (a steeper pair must still pass beside its draped fish), from further trays.
+    const kinds = (type, variants) => variants.map((variant) => ({ type, variant }));
+    for (const [set, dishes] of [
+      ['c', kinds('nigiri', [3]).concat(kinds('tea', [undefined]), kinds('temaki', [undefined]), kinds('miso-soup', [undefined]), kinds('green-tea-ice-cream', [undefined]), kinds('chopsticks', [undefined]), kinds('temaki', [undefined]), kinds('tea', [undefined]), kinds('miso-soup', [undefined]), kinds('green-tea-ice-cream', [undefined]))],
+      ['g', kinds('maki-roll', [1, 2, 3]).concat(kinds('sashimi', [undefined]), kinds('dumpling', [undefined]), kinds('tofu', [undefined]), kinds('edamame', [undefined]), kinds('wasabi', [undefined]), kinds('special-order', [undefined]), kinds('spoon', [undefined]))],
+      ['h', kinds('chopsticks', [undefined]).concat(kinds('soy-sauce', [undefined]), kinds('takeout-box', [undefined]), kinds('flipped', [undefined]), kinds('eel', [undefined]), kinds('menu', [undefined]), kinds('nigiri', [1, 3]), kinds('uramaki', [3]))],
+      ['v', kinds('uramaki', [5]).concat(kinds('onigiri', [0, 1, 2, 3]), kinds('fruit', [0, 1, 2, 3, 4]))],
+      ['w', kinds('fruit', [5])],
+    ]) {
+      await update(plate, dishes.map((dish, i) => ({ id: `${set}${i}`, ...dish })), 2, keptDesserts);
+      await holdEach(set, dishes);
+    }
+    // Setting each plate dish down (open and closed around it): clear of the other plate dishes and the kept desserts.
+    const placeEach = () => {
+      for (const d of scene.ownItems.values()) {
+        for (const open of [true, false]) {
+          const pose = scene.gripPose(d, open, 0, { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 });
+          const hit = pierced(pose, boxes(new Map([...scene.ownItems, ...scene.ownKept]), d));
+          if (hit.length) clashes.push({ placing: d.key, open, through: hit });
+          for (const k of scene.ownKept.values()) {
+            const kept = bodyHits(pose, k);
+            if (kept.length) clashes.push({ placing: d.key, open, throughKept: k.key, at: kept.slice(0, 4) });
+          }
+        }
+      }
+    };
+    placeEach();
+    // A plate of nigiri with one kept ice cream beside its front-left dish.
+    await update(Array.from({ length: 10 }, (_, i) => ({ id: `pn${i}`, type: 'nigiri', variant: 1 + (i % 3) })), [], 2, [{ id: 'k3', type: 'green-tea-ice-cream' }]);
+    placeEach();
+    results.push({ name: 'sticks close on the dish they hold, not through it or its neighbours (tray and plate)', ok: clashes.length === 0, clashes });
+    // From the seat a pair climbing much past 30 degrees looks like it comes down from the ceiling: every family is held
+    // from low down, also in the crowded tray whose neighbours steepen the sticks.
+    const steep = climbs.filter((c) => c.deg > 30);
+    const steepest = climbs.reduce((a, c) => (c.deg > a.deg ? c : a), climbs[0]);
+    results.push({ name: 'held sticks reach in low, not from above (every family)', ok: climbs.length > 0 && steep.length === 0, steepest, steep });
 
+    // A recipe is measured once: a dish of it on the tray and one on the plate (at another scale) share every slice.
+    {
+      await update([{ id: 'sa', type: 'nigiri', variant: 2 }], [{ id: 'sb', type: 'nigiri', variant: 2 }, { id: 'sc', type: 'tofu' }], 2);
+      const pose = { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 };
+      const tray = scene.trayDishes.get('sb'), plated = scene.ownItems.get('sa');
+      tray.profile = plated.profile = null;
+      scene.gripPose(tray, false, 0, pose);
+      scene.gripPose(plated, false, 0, pose);
+      const shared = tray.profile.length === plated.profile.length && tray.profile.every((o, i) => o === plated.profile[i]);
+      results.push({ name: 'a recipe is measured once whatever its dish scale', ok: shared, slices: tray.profile.length });
+    }
+
+    // Portrait, three rows and kept desserts: the whole platter stays on screen (its right end too).
+    {
+      container.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px';
+      scene.resize();
+      await update(Array.from({ length: 11 }, (_, i) => ({ id: `fr${i}`, type: ['nigiri', 'tempura', 'maki-roll', 'tofu'][i % 4], variant: 2 })), [{ id: 'fh', type: 'tofu' }], 2, [{ id: 'fk1', type: 'pudding' }, { id: 'fk2', type: 'green-tea-ice-cream' }]);
+      await wait(() => !scene.cameraMoving && !scene.running, 'camera settled');
+      scene.ownPlate.updateWorldMatrix(true, true);
+      const box = new THREE.Box3().setFromObject(scene.ownPlate);
+      let right = -Infinity;
+      for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) right = Math.max(right, new THREE.Vector3(x, y, z).project(scene.camera).x);
+      const rightPx = ((right + 1) / 2) * 390;
+      container.style.cssText = 'position:fixed;inset:0';
+      scene.resize();
+      await settled();
+      results.push({ name: 'portrait keeps the platter\'s right end on screen', ok: rightPx <= 392, rightPx: +rightPx.toFixed(1) });
+    }
+
+    // Resting sticks lie clear of the plate's dishes on desktop and portrait, with one row or a full plate and desserts.
+    const restClashes = [];
+    for (const [view, w, h] of [['desktop', 1440, 900], ['portrait', 390, 844]]) {
+      container.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:${h}px`;
+      scene.resize();
+      for (const n of [1, 11]) {
+        // Long nigiri and eel reach furthest towards the rest; temaki, miso and tea are the tallest.
+        const dishes = Array.from({ length: n }, (_, i) => ({ id: `r${i}`, type: ['nigiri', 'temaki', 'miso-soup', 'eel', 'tea'][i % 5], variant: i % 5 === 0 ? 2 : undefined }));
+        await update(dishes, [], 2, n > 1 ? [{ id: 'rk1', type: 'pudding' }, { id: 'rk2', type: 'fruit', variant: 2 }, { id: 'rk3', type: 'green-tea-ice-cream' }] : []);
+        const hit = pierced(scene.stickPose, [...boxes(scene.ownItems, null, 1), ...boxes(scene.ownKept, null, 1)]);
+        if (hit.length) restClashes.push({ view, dishes: n, through: hit });
+      }
+    }
+    container.style.cssText = 'position:fixed;inset:0';
+    scene.resize();
+    results.push({ name: 'resting sticks clear the plate (desktop and portrait, 1 and 11 dishes)', ok: restClashes.length === 0, restClashes });
+    await update([], [{ id: 'a', type: 'nigiri', variant: 1 }, { id: 'b', type: 'miso-soup' }]);
+
+    scene.setSelected(null);
+    await settled();
+    results.push({ name: 'deselect sets the dish back down and rests the sticks', ok: scene.heldId === null && [...scene.trayDishes.values()].every((d) => d.lift === 0) && tips()[0].distanceTo(scene.restPose({ tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 }).tip) < 0.1 });
+
+    // renderer.info counts a geometry from its first draw: each pass also records what it first drew (three.js listens
+    // for a geometry's disposal when it uploads it), so a difference between passes names its source.
+    const counts = [], uploads = [];
+    const proto = THREE.BufferGeometry.prototype, own = Object.prototype.hasOwnProperty.call(proto, 'addEventListener');
+    const addEvent = proto.addEventListener;
+    let drawn = [];
+    proto.addEventListener = function (type, fn) {
+      if (type === 'dispose') drawn.push(this.type);
+      return addEvent.call(this, type, fn);
+    };
+    try {
+      for (let i = 0; i < 3; i++) {
+        drawn = [];
+        scene.setPlates([], ''); scene.setHand([]); await settled();
+        await update([{ id: 'k', type: 'pudding' }], [], 2, [{ id: 'kd', type: 'pudding' }]);
+        counts.push(scene.renderer.info.memory.geometries);
+        uploads.push(drawn.join(','));
+      }
+    } finally {
+      if (own) proto.addEventListener = addEvent;
+      else delete proto.addEventListener;
+    }
+    results.push({ name: 'seat resources stay bounded across matches', ok: counts.every(n => n === counts[0]), geometries: counts, firstDrawnPerPass: uploads });
+
+    // Metadata survives face changes: a takeout box drops over a flipped dish; a special order shows its copy.
+    await update([{ id: 't', type: 'tempura' }, { id: 's', type: 'special-order', as: { type: 'eel' } }], [], 2);
+    await update([{ id: 't', type: 'tempura', flipped: true }, { id: 's', type: 'special-order', as: { type: 'eel' } }], [], 2);
+    results.push({ name: 'flipped and special-order faces', ok: scene.ownItems.get('t')?.key.startsWith('flipped') && scene.ownItems.get('s')?.key === 'eel::so' });
+
+    // Callers that only show plates (the recipe harnesses) leave `desserts` out: no kept desserts, nothing thrown.
+    {
+      let error = null;
+      try {
+        scene.setPlates([{ id: 'p0', name: 'Me', played: [{ id: 'nd', type: 'tofu' }] }, { id: 'p1', name: 'Guest', played: [{ id: 'nd1', type: 'eel' }] }], 'p0');
+        await settled();
+      } catch (e) { error = String(e); }
+      results.push({ name: 'players without desserts show their plates', ok: error === null && scene.ownItems.has('nd') && scene.ownKept.size === 0, error });
+    }
+
+    scene.dispose();
+
+    // Normal motion: views arriving faster than the choreography never leave the table trailing the game.
+    scene = make(false);
+    const hands = Array.from({ length: 9 }, (_, t) => Array.from({ length: 9 - t }, (_, k) => ({ id: `t${t}k${k}`, type: k % 2 ? 'nigiri' : 'miso-soup', variant: 2 })));
+    scene.setPlates(players([], 4), 'p0');
+    scene.setHand(hands[0]);
+    scene.setCovered(false);
+    await wait(() => scene.steps.length === 0 && scene.trayDishes.size === 9, 'first hand');
+    const played = [];
+    let last = 0;
+    // Tray dishes are only swapped under a closed dome, also when the queue is sped up or fast-forwarded. Several beats
+    // can run inside one frame, so record the dome at the moment each full-size tray dish is dropped (passing hands).
+    const swapsWhileOpen = [];
+    const drop = scene.dropDish;
+    scene.dropDish = function (d) {
+      const open = this.ownTray()?.domeOpen ?? 0;
+      if (d.plate && d.scale > 0.5 && open > 0.02) swapsWhileOpen.push({ id: d.id, open: +open.toFixed(2) });
+      return drop.call(this, d);
+    };
+    for (let t = 1; t < hands.length; t++) {
+      played.push(hands[t - 1][0]);
+      scene.setPlates(players(played.map((c) => ({ ...c })), 4), 'p0');
+      scene.setHand(hands[t]);
+      last = performance.now();
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    await wait(() => scene.steps.length === 0, 'backlog drains');
+    delete scene.dropDish;
+    // Eight turns of choreography (about 30 s) queued within a second: the table catches up a few seconds after the last view.
+    const drained = performance.now() - last;
+    const trayIds = [...scene.trayDishes.keys()].sort().join();
+    results.push({
+      name: 'rapid views coalesce: the queue drains quickly and shows the latest hand', ok: drained < 8000 && swapsWhileOpen.length === 0 && trayIds === hands.at(-1).map((c) => c.id).sort().join() && played.every((c) => scene.ownItems.get(c.id) && !scene.ownItems.get(c.id).awaiting) && scene.carried.size === 0,
+      drainedAfterLastViewMs: Math.round(drained), swapsWhileOpen: swapsWhileOpen.slice(0, 3),
+    });
+    // Leaving mid-carry (normal motion, so the carry spans many frames) clears everything; a reused card id works.
     for (const count of [2, 6]) {
-      await update([], [{ id: 'n', type: 'nigiri', variant: 2 }], count);
+      await calm([], [{ id: 'n', type: 'nigiri', variant: 2 }], count);
+      scene.setCovered(false);
+      await quiet();
       scene.setPlates(players([{ id: 'n', type: 'nigiri', variant: 2 }], count), 'p0');
       scene.setHand([]);
-      await wait(() => scene.chopPose.active, 'transfer starts');
-      scene.setPlates([], ''); scene.setHand([]); await settled();
-      const cleared = scene.transferring.size === 0 && !scene.chopPose.active;
-      await update([], [{ id: 'n', type: 'nigiri', variant: 2 }], count);
-      await update([{ id: 'n', type: 'nigiri', variant: 2 }], [], count);
-      results.push({ name: `leave ${count}-seat transfer then reuse card id`, ok: cleared && scene.ownItems.get('n')?.root.parent === scene.ownPlate });
+      // Leave while the dish is in the air between the tray and the plate.
+      await wait(() => scene.carried.size > 0, 'carry in flight');
+      // The idle restaurant (no seats) keeps its belt turning, so wait for the queue rather than for stillness.
+      scene.setPlates([], ''); scene.setHand([]);
+      await wait(() => scene.steps.length === 0 && !scene.pendingPlates && !scene.pendingHand, 'left the table');
+      const cleared = scene.transferring.size === 0 && scene.carried.size === 0 && scene.heldId === null && scene.steps.length === 0;
+      await calm([], [{ id: 'n', type: 'nigiri', variant: 2 }], count);
+      await calm([{ id: 'n', type: 'nigiri', variant: 2 }], [], count);
+      results.push({ name: `leave ${count}-seat transfer then reuse card id`, ok: cleared && scene.ownItems.get('n')?.root.parent === scene.ownPlate && !scene.ownItems.get('n').awaiting });
+    }
+
+    // Desserts (normal motion, so the hop spans several frames): picked onto the plate, carried to the board at round end, kept through later rounds, gone on rematch.
+    scene.setPlates([], ''); scene.setHand([]);
+    await wait(() => scene.steps.length === 0 && !scene.pendingPlates && !scene.pendingHand, 'left the table');
+    await calm([], [{ id: 'd1', type: 'pudding' }, { id: 'x', type: 'tempura' }], 3);
+    scene.setCovered(false);
+    await quiet();
+    await calm([{ id: 'd1', type: 'pudding' }], [{ id: 'x', type: 'tempura' }], 3, [], [[{ id: 'o1', type: 'pudding' }]]);
+    const onPlate = scene.ownItems.get('d1');
+    scene.setPlates(players([], 3, [{ id: 'd1', type: 'pudding' }], []).map((p, i) => i === 1 ? { ...p, desserts: [{ id: 'o1', type: 'pudding' }] } : p), 'p0');
+    scene.setHand([]);
+    await wait(() => !scene.pendingPlates, 'round end applied');
+    const flying = scene.ownKept.get('d1');
+    const hop = flying?.flight !== null && flying?.flight !== undefined;
+    await quiet();
+    const opp = [...scene.seats.values()].find((s) => s.playerId === 'p1');
+    const kept = scene.ownKept.get('d1');
+    results.push({ name: 'round end carries desserts from the plate to the kept board', ok: hop && !!onPlate && !scene.ownItems.has('d1') && kept?.root.parent === scene.ownBoard && kept.scale > 0.99 && opp?.kept.get('o1')?.root.parent === opp.board && !scene.leavingDishes.has(kept) });
+    const sameKept = scene.ownKept.get('d1');
+    // (Desserts only ever grow within a match: the opponent keeps its pudding too.)
+    const oppKept = [[{ id: 'o1', type: 'pudding' }]];
+    await calm([], [{ id: 'd1x', type: 'tofu' }], 3, [{ id: 'd1', type: 'pudding' }], [], oppKept);
+    await calm([{ id: 'r2', type: 'green-tea-ice-cream' }], [], 3, [{ id: 'd1', type: 'pudding' }], [], oppKept);
+    await calm([], [], 3, [{ id: 'd1', type: 'pudding' }, { id: 'r2', type: 'green-tea-ice-cream' }], [], oppKept);
+    results.push({ name: 'kept desserts persist across rounds and new ones join', ok: scene.ownKept.get('d1') === sameKept && scene.ownKept.size === 2 && scene.ownKept.get('r2')?.root.parent === scene.ownBoard });
+    scene.setPlates([], ''); scene.setHand([]);
+    await wait(() => scene.steps.length === 0 && !scene.pendingPlates && !scene.pendingHand, 'left the table');
+    await calm([], [], 3);
+    results.push({ name: 'rematch or leave clears kept desserts', ok: scene.ownKept.size === 0 && [...scene.seats.values()].every((s) => s.kept.size === 0) });
+
+    // A dessert played on the round's last turn goes straight to the kept desserts (no view shows it on the plate): the
+    // held dish is carried to the dessert tray; it is not dissolved and no second model shows meanwhile.
+    {
+      await calm([], [{ id: 'e1', type: 'pudding' }, { id: 'e2', type: 'tempura' }], 3);
+      scene.setCovered(false);
+      await quiet();
+      scene.setSelected('e1');
+      await quiet();
+      const d = scene.trayDishes.get('e1');
+      let dissolved = false, carried = false, twins = 0, on = true;
+      const watch = () => {
+        const original = scene.trayDishes.get('e1') === d || scene.carried.has(d.food);
+        if (scene.trayDishes.get('e1') === d && d.scaleTarget === 0) dissolved = true;
+        if (scene.carried.has(d.food)) carried = true;
+        const k = scene.ownKept.get('e1');
+        if (original && k && !k.awaiting && k.holder.visible) twins++;
+        if (on) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      // main.ts order: hand, plates, then the selection.
+      scene.setHand([]);
+      scene.setPlates(players([], 3, [{ id: 'e1', type: 'pudding' }]), 'p0');
+      scene.setSelected(null);
+      await quiet();
+      on = false;
+      const k = scene.ownKept.get('e1');
+      results.push({ name: 'a dessert played on the last turn is carried to the kept desserts', ok: carried && !dissolved && twins === 0 && k?.root.parent === scene.ownBoard && !k.awaiting && k.scale > 0.99 && !scene.trayDishes.has('e1') && scene.carried.size === 0, carried, dissolved, twins });
+      scene.setPlates([], ''); scene.setHand([]);
+      await wait(() => scene.steps.length === 0 && !scene.pendingPlates && !scene.pendingHand, 'left the table');
+    }
+
+    // A new seat order (someone leaves, seats reshuffle) resets the draft, but the hand is unchanged, so main.ts does
+    // not resend it: the tray refills from the hand it was showing.
+    {
+      await calm([], [{ id: 'q1', type: 'tempura' }, { id: 'q2', type: 'tofu' }], 3);
+      const seats = players([], 3);
+      scene.setPlates([seats[1], seats[0], seats[2]], 'p0');
+      await quiet();
+      const tray = [...scene.trayDishes.keys()].sort().join();
+      results.push({ name: 'a new seat order keeps the hand on the tray', ok: tray === 'q1,q2', tray });
+    }
+
+    // A soup carried to the plate lands with its ripple (the plate dish is shown before its landing response).
+    {
+      await calm([], [{ id: 'v1', type: 'miso-soup' }, { id: 'v2', type: 'tempura' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      let ripples = 0, on = true;
+      const watch = () => {
+        const t = scene.ownItems.get('v1');
+        if (t) ripples = Math.max(ripples, scene.fx.ripples.filter((r) => r.mesh.parent === t.food).length);
+        if (on) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      scene.setPlates(players([{ id: 'v1', type: 'miso-soup' }], 2), 'p0');
+      scene.setHand([{ id: 'v2', type: 'tempura' }]);
+      await quiet();
+      on = false;
+      results.push({ name: 'a soup carried to the plate lands with a ripple', ok: ripples > 0, ripples });
+    }
+
+    // Reveal while holding the pick (the UI clears its selection in the same view): the sticks keep the dish up and
+    // carry it, instead of setting it down, going back to the rest and picking it up again.
+    await calm([], [{ id: 'g1', type: 'green-tea-ice-cream' }, { id: 'g2', type: 'miso-soup' }], 2);
+    scene.setCovered(false);
+    await quiet();
+    scene.setSelected('g1');
+    await quiet();
+    // Sample the held dish's lift every frame from before the reveal until it leaves its plate.
+    const lifts = [];
+    const probe = () => {
+      const d = scene.trayDishes.get('g1');
+      if (d && scene.carried.size === 0) {
+        lifts.push(d.lift * d.base);
+        requestAnimationFrame(probe);
+      }
+    };
+    probe();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    scene.setSelected(null);
+    scene.setPlates(players([{ id: 'g1', type: 'green-tea-ice-cream' }], 2), 'p0');
+    scene.setHand([{ id: 'g3', type: 'tempura' }, { id: 'g4', type: 'tofu' }]);
+    await quiet();
+    results.push({ name: 'a held pick is carried straight to the plate at the reveal', ok: lifts.length > 0 && Math.min(...lifts) > 0.15 && scene.ownItems.has('g1') && !scene.ownItems.get('g1').awaiting, lowestLift: lifts.length ? +Math.min(...lifts).toFixed(3) : null });
+
+    // Lifting and setting down a selected dish: while the sticks hold it, their tips are on its grip every frame.
+    {
+      await calm([], [{ id: 'l1', type: 'nigiri', variant: 2 }, { id: 'l2', type: 'green-tea-ice-cream' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      for (const id of ['l1', 'l2']) {
+        const d = scene.trayDishes.get(id);
+        let worst = 0, samples = 0, on = true;
+        const pose = { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 };
+        const follow = () => {
+          // Only while the dish is up in the sticks (lifting, holding, lowering): once it is down it wobbles on its
+          // plate as the sticks open.
+          if (scene.heldId === id && scene.steps.length > 0 && d.lift > 1e-4) {
+            scene.gripPose(d, false, 0, pose);
+            worst = Math.max(worst, pose.tip.distanceTo(scene.stickPose.tip));
+            samples++;
+          }
+          if (on) requestAnimationFrame(follow);
+        };
+        requestAnimationFrame(follow);
+        scene.setSelected(id);
+        await quiet();
+        scene.setSelected(null);
+        await quiet();
+        on = false;
+        results.push({ name: `the sticks stay on the grip while lifting and lowering (${d.traits.grip.mode})`, ok: samples > 2 && worst < 0.01, samples, worstTipOffset: +worst.toFixed(4) });
+      }
+    }
+
+    // Picked again while it is being set down: the dish goes back up in the sticks instead of staying on its plate.
+    {
+      await calm([], [{ id: 'r1', type: 'nigiri', variant: 2 }, { id: 'r2', type: 'tofu' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      const d = scene.trayDishes.get('r1');
+      scene.setSelected('r1');
+      await quiet();
+      const up = d.lift * d.base;
+      scene.setSelected(null);
+      // Reselect on the first frame of the set-down (before the sticks open).
+      await new Promise((resolve, reject) => {
+        const t0 = performance.now();
+        const tick = () => {
+          if (scene.heldId === 'r1' && d.lift > 0 && d.lift * d.base < up - 1e-4) resolve();
+          else if (performance.now() - t0 > 5000) reject(new Error('Timed out: setting down'));
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      scene.setSelected('r1');
+      await quiet();
+      const lift = d.lift * d.base;
+      results.push({ name: 'a dish picked again while it is set down goes back up', ok: up > 0.1 && scene.heldId === 'r1' && Math.abs(lift - up) < 1e-3, up: +up.toFixed(3), lift: +lift.toFixed(3) });
+      scene.setSelected(null);
+      await quiet();
+    }
+
+    // Carrying: the tips stay on the dish's grip all the way from the tray to the plate.
+    {
+      await calm([], [{ id: 'k1', type: 'nigiri', variant: 2 }, { id: 'k2', type: 'miso-soup' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      const source = scene.trayDishes.get('k1');
+      let worst = 0, samples = 0, on = true;
+      const pose = { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 };
+      const follow = () => {
+        if (scene.carried.has(source.food) && scene.steps[0]?.sticks) {
+          scene.gripPose(source, false, 0, pose);
+          worst = Math.max(worst, pose.tip.distanceTo(scene.stickPose.tip));
+          samples++;
+        }
+        if (on) requestAnimationFrame(follow);
+      };
+      requestAnimationFrame(follow);
+      scene.setPlates(players([{ id: 'k1', type: 'nigiri', variant: 2 }], 2), 'p0');
+      scene.setHand([{ id: 'k2', type: 'miso-soup' }]);
+      await quiet();
+      on = false;
+      results.push({ name: 'the sticks hold the dish throughout the carry', ok: samples > 2 && worst < 0.01 && scene.ownItems.has('k1'), samples, worstTipOffset: +worst.toFixed(4) });
+    }
+
+    // A card that leaves the plate before its dish is lifted (miso discarded after the bonus choices): the dish
+    // dissolves in the sticks; nothing is carried to a slot that no longer exists.
+    {
+      await calm([], [{ id: 'm1', type: 'miso-soup' }, { id: 'm2', type: 'tempura' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      let carriedEver = 0, on = true;
+      const spy = () => { carriedEver = Math.max(carriedEver, scene.carried.size); if (on) requestAnimationFrame(spy); };
+      requestAnimationFrame(spy);
+      scene.setPlates(players([{ id: 'm1', type: 'miso-soup' }], 2), 'p0');
+      scene.setHand([{ id: 'm2', type: 'tempura' }]);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      scene.setPlates(players([], 2), 'p0');
+      await quiet();
+      on = false;
+      results.push({ name: 'a transfer whose card vanished is abandoned in place', ok: carriedEver === 0 && !scene.trayDishes.has('m1') && !scene.ownItems.has('m1') && scene.transferring.size === 0 && scene.heldId === null, carriedEver });
+    }
+
+    // Two players pick miso: the reveal never shows the soup on the plate, and the UI clears its selection in the same
+    // view as the new hand (or the empty hand at the round end). The held soup dissolves in the sticks; it is never set
+    // back on the tray first.
+    for (const next of [[{ id: 'c3', type: 'tempura' }, { id: 'c4', type: 'tofu' }], []]) {
+      await calm([], [{ id: 'c1', type: 'miso-soup' }, { id: 'c2', type: 'tempura' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      scene.setSelected('c1');
+      await quiet();
+      const d = scene.trayDishes.get('c1');
+      let lowest = Infinity, dissolved = false, on = true;
+      const watch = () => {
+        if (scene.trayDishes.get('c1') === d) {
+          lowest = Math.min(lowest, d.lift * d.base);
+          if (d.scaleTarget === 0) dissolved = true;
+        }
+        if (on) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      // main.ts order: hand, plates, then the selection.
+      scene.setHand(next);
+      scene.setPlates(players([], 2), 'p0');
+      scene.setSelected(null);
+      await quiet();
+      on = false;
+      results.push({ name: `a clashing miso dissolves in the sticks (${next.length ? 'hands pass' : 'round end'})`, ok: lowest > 0.15 && dissolved && !scene.trayDishes.has('c1') && scene.heldId === null && !scene.ownItems.has('c1'), lowestLift: Number.isFinite(lowest) ? +lowest.toFixed(3) : null, dissolved });
+    }
+
+    // After a clashing pick dissolves in the sticks at a pass, the sticks rise out of the tray and go home: their bodies
+    // never touch the tray (its rim, its floor) or the cloche closing for the pass. Picks at both ends and the middle.
+    {
+      const types = ['miso-soup', 'sashimi', 'edamame', 'tempura', 'miso-soup', 'tofu', 'onigiri', 'eel', 'tea', 'miso-soup'];
+      const touches = [];
+      for (const pick of [0, 4, 9]) {
+        const hand = types.map((type, i) => ({ id: `dh${pick}-${i}`, type }));
+        await calm([], hand, 2);
+        scene.setCovered(false);
+        await quiet();
+        scene.setSelected(hand[pick].id);
+        await quiet();
+        const own = scene.ownTray();
+        const parts = [...own.root.children.filter((c) => c.isMesh), own.dome.children.find((c) => c.isMesh && c.geometry.type === 'LatheGeometry')];
+        const shell = parts[parts.length - 1], side = shell.material.side;
+        shell.material.side = THREE.DoubleSide;
+        let frames = 0, touching = 0, on = true;
+        const sample = () => {
+          if (!on) return;
+          if (scene.ownTray() === own && scene.heldId === null) {
+            frames++;
+            own.root.updateWorldMatrix(true, true);
+            if (parts.some((m) => bodyHits(scene.stickPose, { food: m }).length)) touching++;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+        scene.setHand([{ id: `dn${pick}`, type: 'eel' }]);
+        scene.setPlates(players([], 2, [], [[{ id: `do${pick}`, type: 'miso-soup' }]]), 'p0');
+        scene.setSelected(null);
+        await quiet();
+        on = false;
+        shell.material.side = side;
+        touches.push({ pick, frames, touching });
+      }
+      results.push({ name: 'sticks leave the tray cleanly after a clashing pick dissolves at a pass', ok: touches.every((t) => t.frames > 3 && t.touching === 0), touches });
+    }
+
+    // Steam never shows under a closed cloche: dishes arriving under it, or a soup set down just before it closes.
+    {
+      const wisps = () => scene.fx.wisps.filter((w) => w.anchor).length + scene.fx.ripples.filter((r) => r.mesh.parent).length;
+      scene.setCovered(true);
+      await calm([], [{ id: 's1', type: 'miso-soup' }, { id: 's2', type: 'tea' }], 3);
+      const underClosed = wisps();
+      // Lifting the cloche releases steam that stays visible while it rises.
+      let opened = 0, on = true;
+      const watchSteam = () => { opened = Math.max(opened, scene.fx.wisps.filter((w) => w.anchor && w.age > 0.3).length); if (on) requestAnimationFrame(watchSteam); };
+      requestAnimationFrame(watchSteam);
+      scene.setCovered(false);
+      await wait(() => scene.ownTray().domeOpen > 0.99, 'cloche lifted');
+      await wait(() => opened > 0, 'cloche steam', 4000).catch(() => undefined);
+      on = false;
+      await quiet();
+      scene.setSelected('s1');
+      await quiet();
+      scene.setSelected(null);
+      scene.setCovered(true);
+      await quiet();
+      results.push({ name: 'steam rises when the cloche lifts, never through a closed dome', ok: underClosed === 0 && opened > 0 && wisps() === 0, underClosed, openingWisps: opened, afterClosing: wisps() });
+    }
+
+    // Hover tips the kaiten plate up while its foot ring keeps touching the tray.
+    {
+      scene.setCovered(false);
+      scene.setEnabled(true);
+      await quiet();
+      const d = scene.trayDishes.get('s2');
+      const canvas = scene.renderer.domElement;
+      d.root.updateWorldMatrix(true, true);
+      const p = d.root.getWorldPosition(new THREE.Vector3()).project(scene.camera);
+      const r = canvas.getBoundingClientRect();
+      const x = r.left + ((p.x + 1) / 2) * r.width, y = r.top + ((1 - p.y) / 2) * r.height - 15;
+      canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, bubbles: true }));
+      await wait(() => d.tilt > 0.95, 'hover tilt');
+      await quiet();
+      const surface = scene.ownTray().content.getWorldPosition(new THREE.Vector3()).y;
+      const gap = lowestWorld(d.plate) - surface;
+      // Leaving the canvas lowers the plate again, with no other event to wake the renderer.
+      canvas.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
+      await wait(() => d.tilt < 0.05 || !scene.running, 'hover released');
+      const leftTilt = d.tilt;
+      results.push({ name: 'hovered plate pivots on its foot ring and settles back on leave', ok: Math.abs(gap) < 0.002 && leftTilt < 0.05, gap: +gap.toFixed(4), tiltAfterLeave: +leftTilt.toFixed(2) });
+
+      // Picking the hovered dish: its plate lies flat again for the sticks, which stay exactly on the grip once they
+      // hold it (they are posed after the dishes move each frame).
+      canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, bubbles: true }));
+      await wait(() => d.tilt > 0.95, 'hover tilt before picking');
+      await quiet();
+      const pose = { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 };
+      let worst = 0, samples = 0, tiltAtGrip = null, on = true;
+      const follow = () => {
+        if (scene.heldId === d.id && scene.steps.length > 0) {
+          tiltAtGrip ??= d.tilt;
+          scene.gripPose(d, false, 0, pose);
+          worst = Math.max(worst, pose.tip.distanceTo(scene.stickPose.tip));
+          samples++;
+        }
+        if (on) requestAnimationFrame(follow);
+      };
+      requestAnimationFrame(follow);
+      scene.setSelected(d.id);
+      await quiet();
+      on = false;
+      results.push({ name: 'a hovered dish lies flat when picked and the sticks stay on its grip', ok: samples > 0 && worst < 1e-3 && tiltAtGrip < 0.05 && d.tilt < 0.01, samples, worstTipOffset: +worst.toFixed(5), tiltAtGrip: tiltAtGrip === null ? null : +tiltAtGrip.toFixed(3) });
+      scene.setSelected(null);
+      canvas.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
+      await quiet();
+      scene.setEnabled(false);
+    }
+
+    // The open paper menu blocks the table: a click on a dish under it picks nothing and nothing is hovered; once the
+    // menu closes the same click picks a dish.
+    {
+      scene.setCovered(false);
+      scene.setEnabled(true);
+      await quiet();
+      const d = [...scene.trayDishes.values()][0];
+      const canvas = scene.renderer.domElement;
+      d.root.updateWorldMatrix(true, true);
+      const p = d.root.getWorldPosition(new THREE.Vector3()).project(scene.camera);
+      const r = canvas.getBoundingClientRect();
+      const at = { clientX: r.left + ((p.x + 1) / 2) * r.width, clientY: r.top + ((1 - p.y) / 2) * r.height - 15, bubbles: true };
+      scene.setMenuOpen(true);
+      canvas.dispatchEvent(new PointerEvent('pointermove', at));
+      await quiet();
+      const hoveredWhileOpen = scene.hovered;
+      canvas.dispatchEvent(new MouseEvent('click', at));
+      await quiet();
+      const pickedWhileOpen = scene.selected;
+      scene.setMenuOpen(false);
+      canvas.dispatchEvent(new PointerEvent('pointermove', at));
+      await quiet();
+      canvas.dispatchEvent(new MouseEvent('click', at));
+      await quiet();
+      const pickedAfter = scene.selected;
+      results.push({ name: 'the open menu blocks picks and hover on the table', ok: hoveredWhileOpen === null && pickedWhileOpen === null && pickedAfter !== null, hoveredWhileOpen, pickedWhileOpen, pickedAfter });
+      scene.setSelected(null);
+      canvas.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
+      scene.setEnabled(false);
+      await quiet();
+    }
+
+    // A utensil going back into the hand flies from the plate into the open tray instead of vanishing.
+    scene.setPlates(players([{ id: 'c', type: 'chopsticks' }], 2), 'p0');
+    scene.setHand([{ id: 'h1', type: 'tempura' }, { id: 'h2', type: 'sashimi' }]);
+    scene.setCovered(false);
+    await quiet();
+    scene.setPlates(players([{ id: 'h1', type: 'tempura' }], 2), 'p0');
+    scene.setHand([{ id: 'h2', type: 'sashimi' }, { id: 'c', type: 'chopsticks' }]);
+    await wait(() => scene.trayDishes.has('c'), 'utensil back in the tray');
+    const back = scene.trayDishes.get('c');
+    // The flight must start at the chopsticks' place on the plate (towards the guest, +z in tray space), not above
+    // the tray as a generic arrival would.
+    const flew = back.flight !== null && back.flight.from.z > 1;
+    await quiet();
+    results.push({ name: 'utensil returns from the plate into the tray', ok: flew && !scene.ownItems.has('c') && back.root.parent === scene.ownTray().content && [...scene.leavingDishes].every((d) => d.id !== 'c') });
+
+    // A utensil answered while an earlier pick is still being carried: two tray fills are queued, and the older one
+    // must not drop the utensil on its way back, which still flies in from the plate.
+    {
+      await calm([{ id: 'u0', type: 'chopsticks' }], [{ id: 'u1', type: 'nigiri', variant: 1 }, { id: 'u2', type: 'tempura' }, { id: 'u3', type: 'tofu' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      scene.setHand([{ id: 'u2', type: 'tempura' }, { id: 'u3', type: 'tofu' }]);
+      scene.setPlates(players([{ id: 'u0', type: 'chopsticks' }, { id: 'u1', type: 'nigiri', variant: 1 }], 2), 'p0');
+      await wait(() => scene.carried.size > 0, 'pick carried');
+      scene.setHand([{ id: 'u2', type: 'tempura' }, { id: 'u3', type: 'tofu' }, { id: 'u0', type: 'chopsticks' }]);
+      scene.setPlates(players([{ id: 'u1', type: 'nigiri', variant: 1 }], 2), 'p0');
+      let flew = false, on = true;
+      const watch = () => {
+        const t = scene.trayDishes.get('u0');
+        if (t?.flight && t.flight.from.z > 1) flew = true;
+        if (on) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      await quiet();
+      on = false;
+      results.push({ name: 'a utensil answered mid-transfer still flies back from the plate', ok: flew && scene.trayDishes.has('u0') && !scene.ownItems.has('u0') && scene.returning.size === 0, flew });
+    }
+
+    // A used utensil comes back in the hand passed to its owner: the tray shows it at once under the closed dome, and
+    // the plate's copy goes instead of staying beside it.
+    {
+      await calm([{ id: 'sp', type: 'spoon' }], [{ id: 'y1', type: 'tempura' }, { id: 'y2', type: 'tofu' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      scene.setHand([{ id: 'sp', type: 'spoon' }, { id: 'y3', type: 'eel' }]);
+      scene.setPlates(players([{ id: 'y1', type: 'tempura' }], 2), 'p0');
+      await quiet();
+      results.push({ name: 'a utensil passed back in the next hand leaves the plate', ok: scene.trayDishes.has('sp') && !scene.ownItems.has('sp') && scene.returning.size === 0, returning: scene.returning.size });
+    }
+
+    // From the rest to a dish at the back left and back (an empty plate, a full tray): the sticks hop over the tea cup
+    // and soy dish beside the rest instead of sweeping through them.
+    {
+      await calm([], Array.from({ length: 10 }, (_, i) => ({ id: `o${i}`, type: 'onigiri', variant: i % 4 })), 2);
+      scene.setCovered(false);
+      await quiet();
+      const props = ['own-tea', 'own-soy'].map((n) => scene.scene.getObjectByName(n)).filter(Boolean);
+      let through = 0, samples = 0, on = true;
+      const watch = () => {
+        if (scene.steps.length > 0) {
+          samples++;
+          for (const prop of props) if (bodyHits(scene.stickPose, { food: prop }).length) through++;
+        }
+        if (on) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      scene.setSelected('o0');
+      await quiet();
+      scene.setSelected(null);
+      await quiet();
+      on = false;
+      results.push({ name: 'the sticks hop over the tea cup and soy dish on the way to the tray and back', ok: props.length === 2 && samples > 3 && through === 0, samples, through });
+    }
+
+    // Moving the pointer over a still table only eases the camera: frames run, the shadow map is not redrawn.
+    {
+      await quiet();
+      const canvas = scene.renderer.domElement;
+      let frames = 0, shadowFrames = 0;
+      const render = scene.renderer.render;
+      scene.renderer.render = function (...args) {
+        frames++;
+        if (this.shadowMap.needsUpdate) shadowFrames++;
+        return render.apply(this, args);
+      };
+      canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: innerWidth * 0.92, clientY: innerHeight * 0.12, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 1500));
+      // WebGLRenderer.render is an own property, so put the original back (deleting it would remove it).
+      scene.renderer.render = render;
+      results.push({ name: 'camera parallax alone does not redraw shadows', ok: frames > 2 && shadowFrames === 0, frames, shadowFrames });
+    }
+
+    // Ambient sway (lanterns, noren) runs on over a settled table while frames keep up, and stops once they slow down.
+    {
+      await quiet();
+      const getDelta = scene.clock.getDelta;
+      let interval = 1 / 60;
+      scene.clock.getDelta = function () { getDelta.call(this); return interval; };
+      try {
+        scene.frameAvg = 1 / 60;
+        scene.requestFrame();
+        await new Promise((r) => setTimeout(r, 1000));
+        const keptUp = scene.running;
+        interval = 0.1;
+        const deadline = performance.now() + 3000;
+        while (scene.running && performance.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+        results.push({ name: 'ambient sway runs while frames keep up and stops when they slow down', ok: keptUp && !scene.running, keptUp, stopped: !scene.running, frameAvg: +scene.frameAvg.toFixed(3) });
+      } finally {
+        scene.clock.getDelta = getDelta;
+      }
+    }
+
+    // Holding a dish while the camera eases (pointer parallax): the pair re-aims at the moving hand, and its shadow is
+    // redrawn with it. Portrait, where the held pair is steeper than the lowest elevation and follows the hand's height.
+    {
+      container.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px';
+      scene.resize();
+      await calm([], [{ id: 'w1', type: 'wasabi' }, { id: 'w2', type: 'tofu' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      scene.setSelected('w1');
+      await quiet();
+      const back0 = scene.stickPose.back.clone();
+      let shadowFrames = 0;
+      const render = scene.renderer.render;
+      scene.renderer.render = function (...args) {
+        if (this.shadowMap.needsUpdate) shadowFrames++;
+        return render.apply(this, args);
+      };
+      scene.renderer.domElement.dispatchEvent(new PointerEvent('pointermove', { clientX: 20, clientY: 820, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 1500));
+      scene.renderer.render = render;
+      const turned = scene.stickPose.back.angleTo(back0);
+      results.push({ name: 'held sticks re-aiming with the camera redraw their shadow', ok: turned > 1e-4 && shadowFrames > 0, turnedDeg: +((turned * 180) / Math.PI).toFixed(3), shadowFrames });
+      scene.setSelected(null);
+      scene.renderer.domElement.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
+      container.style.cssText = 'position:fixed;inset:0';
+      scene.resize();
+      await quiet();
+    }
+
+    // Holding one dish, the player picks another and plays it before the first is set down, and that miso clashes:
+    // the first dish was not played, so it is set down (and leaves with the tray), never dissolved in the sticks.
+    {
+      await calm([], [{ id: 'x1', type: 'tempura' }, { id: 'x2', type: 'miso-soup' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      scene.setSelected('x1');
+      await quiet();
+      const first = scene.trayDishes.get('x1');
+      let dissolved = false, on = true;
+      const watch = () => {
+        if (scene.trayDishes.get('x1') === first && first.scaleTarget === 0) dissolved = true;
+        if (on) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      scene.setSelected('x2');
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      scene.setHand([{ id: 'x3', type: 'eel' }, { id: 'x4', type: 'tofu' }]);
+      scene.setPlates(players([], 2), 'p0');
+      scene.setSelected(null);
+      await quiet();
+      on = false;
+      results.push({ name: 'a dish still in the sticks that was not the pick is not dissolved', ok: !dissolved && scene.trayDishes.has('x3') && scene.heldId === null, dissolved });
+    }
+
+    // Slow frames: a set-down that ends inside a long frame leaves the sticks on the landed dish, so the opening that
+    // follows starts from its grip (not from where the dish was the frame before).
+    {
+      await calm([], [{ id: 'sl1', type: 'wasabi' }, { id: 'sl2', type: 'tofu' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      scene.setSelected('sl1');
+      await quiet();
+      const d = scene.trayDishes.get('sl1');
+      const getDelta = scene.clock.getDelta;
+      scene.clock.getDelta = function () { getDelta.call(this); return 0.25; };
+      const pose = { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 };
+      let worst = 0, samples = 0, on = true;
+      const watch = () => {
+        const step = scene.steps[0];
+        // The opening after the set-down: the held dish is down and the sticks open around it.
+        if (step && scene.stepStarted && step.sticks && !step.sticks.hold && scene.heldId === 'sl1' && d.lift === 0) {
+          scene.gripPose(d, false, 0, pose);
+          worst = Math.max(worst, pose.tip.distanceTo(scene.stickFrom.tip));
+          samples++;
+        }
+        if (on) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      scene.setSelected(null);
+      await quiet();
+      on = false;
+      scene.clock.getDelta = getDelta;
+      results.push({ name: 'after a set-down inside a long frame the sticks open from the landed dish', ok: samples > 0 && worst < 0.01, samples, worstOffset: +worst.toFixed(4) });
+    }
+
+    // A beat that ends exactly with a frame's time: the sticks keep the pose it ended in until the next beat starts the
+    // frame after, instead of easing towards the rest for a frame.
+    {
+      await calm([], [{ id: 'bb1', type: 'nigiri', variant: 2 }, { id: 'bb2', type: 'tofu' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      const d = scene.trayDishes.get('bb1');
+      // The 0.34 s reach: 0.25 s, then exactly its remaining 0.09 s. The loop is woken first: starting it reads the clock
+      // once, which must not use up a scripted frame time.
+      scene.requestFrame();
+      const times = [0.25, 0.34 - 0.25];
+      const getDelta = scene.clock.getDelta;
+      scene.clock.getDelta = function () { const raw = getDelta.call(this); return times.length ? times.shift() : raw; };
+      const poses = [];
+      const render = scene.renderer.render;
+      scene.renderer.render = function (...args) {
+        if (poses.length < 2) poses.push(scene.stickPose.tip.clone());
+        return render.apply(this, args);
+      };
+      scene.setSelected('bb1');
+      await wait(() => poses.length >= 2, 'two frames');
+      scene.renderer.render = render;
+      scene.clock.getDelta = getDelta;
+      // Where the reach ends: open, REACH_CLEAR (0.26, scene.ts) above the grip.
+      const reach = scene.gripPose(d, true, 0.26, { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 });
+      const off = poses[1].distanceTo(reach.tip);
+      await quiet();
+      scene.setSelected(null);
+      await quiet();
+      results.push({ name: 'a beat ending with the frame leaves the sticks where it ended', ok: off < 0.02, offset: +off.toFixed(3) });
+    }
+
+    // A rematch with the same seats while the tab is hidden: the final reveal, the lobby (no players) and the rematch's
+    // first view all arrive before a frame. The previous game's choreography goes at once, whether its last pick was a
+    // dessert carried to the kept desserts or, in a game where nobody kept one, a dish carried to the plate. The
+    // opponent's plate and kept desserts are those of the new match, also where a card id comes back as another dish
+    // (the rematch view may already be rounds in, when many views were coalesced).
+    {
+      const rematch = {};
+      for (const [label, pick, kept] of [['dessert', 'pudding', true], ['no desserts', 'tempura', false]]) {
+        const id = `rm-${pick}`, op = `${id}-op`, ok = `${id}-ok`;
+        const opponent = [[{ id: op, type: 'tempura' }]], opponentKept = [[{ id: ok, type: 'fruit', variant: 0 }]];
+        scene.setPlates(players([], 2, [], opponent, opponentKept), 'p0');
+        scene.setHand([{ id, type: pick }, { id: `${id}-2`, type: 'tofu' }]);
+        await quiet();
+        scene.setCovered(false);
+        await quiet();
+        scene.setSelected(id);
+        await quiet();
+        scene.setHand([]);
+        scene.setPlates(kept ? players([], 2, [{ id, type: pick }], opponent, opponentKept) : players([{ id, type: pick }], 2, [], opponent, opponentKept), 'p0');
+        scene.setSelected(null);
+        await wait(() => scene.carried.size > 0, `${label}: last pick carried`);
+        scene.setPlates([], 'p0');
+        scene.setPlates(players([], 2, [], [[{ id: op, type: 'eel' }]], [[{ id: ok, type: 'fruit', variant: 5 }]]), 'p0');
+        scene.setHand([{ id: `${id}-3`, type: 'eel' }, { id: `${id}-4`, type: 'tofu' }]);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const seat = scene.seats.get('p1');
+        rematch[label] = { carried: scene.carried.size, kept: scene.ownKept.size, plate: scene.ownItems.size, opponentDish: seat?.items.get(op)?.key ?? null, opponentKept: seat?.kept.get(ok)?.key ?? null };
+        await quiet();
+        rematch[label].tray = scene.trayDishes.has(`${id}-3`);
+      }
+      results.push({
+        name: 'a rematch with the same seats drops the previous game at once',
+        ok: Object.values(rematch).every((r) => r.carried === 0 && r.kept === 0 && r.plate === 0 && r.tray && r.opponentDish?.startsWith('eel') && r.opponentKept === 'fruit:5'),
+        ...rematch,
+      });
+    }
+
+    // After the reveal, while the tray still shows the passed hand: a click on one of its dishes picks nothing (it is no
+    // longer the player's), so a dish left in the sticks is not taken for the played pick and dissolved.
+    {
+      await calm([], [{ id: 'st1', type: 'tempura' }, { id: 'st2', type: 'miso-soup' }], 2);
+      scene.setCovered(false);
+      scene.setEnabled(true);
+      await quiet();
+      scene.setSelected('st1');
+      await quiet();
+      const first = scene.trayDishes.get('st1');
+      let dissolved = false, on = true;
+      const watch = () => {
+        if (scene.trayDishes.get('st1') === first && first.scaleTarget === 0) dissolved = true;
+        if (on) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      scene.setSelected('st2');
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      scene.setHand([{ id: 'st3', type: 'eel' }, { id: 'st4', type: 'tofu' }]);
+      scene.setPlates(players([], 2), 'p0');
+      scene.setSelected(null);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const canvas = scene.renderer.domElement;
+      first.root.updateWorldMatrix(true, true);
+      const p = first.root.getWorldPosition(new THREE.Vector3()).project(scene.camera);
+      const r = canvas.getBoundingClientRect();
+      const at = { clientX: r.left + ((p.x + 1) / 2) * r.width, clientY: r.top + ((1 - p.y) / 2) * r.height - 15, bubbles: true };
+      canvas.dispatchEvent(new PointerEvent('pointermove', at));
+      canvas.dispatchEvent(new MouseEvent('click', at));
+      const pickedStale = scene.selected;
+      await quiet();
+      on = false;
+      scene.setEnabled(false);
+      results.push({ name: 'a click on the passed tray picks nothing', ok: pickedStale === null && !dissolved, pickedStale, dissolved });
+    }
+
+    // A closed cloche over a full tray with tall props (the chopsticks cup, temaki, soy bottle) at its ends: nothing
+    // reaches through it (rays straight up from the dishes' vertices all meet the shell from inside), neither once the
+    // tray is full nor while a new hand is dealt under it (the first frames of the deal, when dishes arrive).
+    {
+      // Chopsticks cups at both ends of both rows (their sticks lean one way, so either end can be the tight one).
+      const tall = ['chopsticks', 'temaki', 'soy-sauce', 'tea', 'chopsticks', 'chopsticks', 'green-tea-ice-cream', 'soy-sauce', 'temaki', 'chopsticks'];
+      await calm([], tall.map((type, i) => ({ id: `dm${i}`, type })), 2);
+      scene.setCovered(true);
+      await wait(() => scene.ownTray().domeOpen < 1e-3 && scene.steps.length === 0, 'cloche closed');
+      const own = scene.ownTray();
+      const shell = own.dome.children.find((c) => c.isMesh && c.geometry.type === 'LatheGeometry');
+      // Slightly off vertical: a ray running exactly along the dome's lathe seam (the plane x = 0) can slip between its
+      // edges.
+      const up = new THREE.Vector3(0.0031, 1, 0.0017).normalize(), v = new THREE.Vector3(), ray = new THREE.Raycaster();
+      const throughShell = () => {
+        const side = shell.material.side;
+        shell.material.side = THREE.DoubleSide;
+        own.root.updateWorldMatrix(true, true);
+        const through = [];
+        for (const d of scene.trayDishes.values()) {
+          d.root.updateWorldMatrix(true, true);
+          let out = 0;
+          d.food.traverse((m) => {
+            if (!m.isMesh || m.isInstancedMesh) return;
+            const pos = m.geometry.getAttribute('position');
+            const step = Math.max(1, Math.floor(pos.count / 300));
+            for (let i = 0; i < pos.count; i += step) {
+              v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+              ray.set(v, up);
+              ray.far = 3;
+              if (!ray.intersectObject(shell, false).length) out++;
+            }
+          });
+          if (out) through.push({ key: d.key, slot: [+d.slot.x.toFixed(2), +d.slot.z.toFixed(2)], vertices: out });
+        }
+        shell.material.side = side;
+        return through;
+      };
+      const full = throughShell();
+      // The next hand dealt under the closed cloche (as at a round start): sample the frames right after it arrives.
+      scene.setHand([]);
+      await quiet();
+      const dealt = [];
+      let frames = 0;
+      await new Promise((resolve) => {
+        const sample = () => {
+          if (scene.trayDishes.size > 0) {
+            frames++;
+            for (const t of throughShell()) dealt.push({ frame: frames, ...t });
+          }
+          if (frames >= 3) resolve();
+          else requestAnimationFrame(sample);
+        };
+        scene.setHand(tall.map((type, i) => ({ id: `dn${i}`, type })));
+        requestAnimationFrame(sample);
+      });
+      await quiet();
+      scene.setCovered(false);
+      await quiet();
+      results.push({ name: 'nothing in a full tray reaches through the closed cloche', ok: !!shell && full.length === 0 && frames === 3 && dealt.length === 0, through: full, dealtThrough: dealt.slice(0, 6) });
+
+      // A chopsticks card going back into the hand (bonus used) while a pending choice covers the tray: the cloche waits
+      // for the utensil's flight back from the plate to land before it closes, and nothing then shows through it.
+      // Part of the same hand (no pass, so this is still the tray and cloche measured above), the chopsticks on the plate.
+      const rest = tall.slice(0, 4).map((type, i) => ({ id: `dn${i}`, type }));
+      await calm([{ id: 'ur', type: 'chopsticks' }], rest, 2);
+      if (scene.ownTray() !== own) throw new Error('the tray changed: the utensil check must stay on the measured tray');
+      const flight = { frames: 0, cloche: 1, target: 1 };
+      let watching = true;
+      const watch = () => {
+        if (!watching) return;
+        if (scene.trayDishes.get('ur')?.flight) {
+          flight.frames++;
+          flight.cloche = Math.min(flight.cloche, own.domeOpen);
+          flight.target = Math.min(flight.target, own.domeTarget);
+        }
+        requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      scene.setPlates(players([], 2), 'p0');
+      scene.setHand([...rest, { id: 'ur', type: 'chopsticks' }]);
+      scene.setCovered(true);
+      await wait(() => own.domeOpen < 1e-3 && scene.steps.length === 0 && !scene.trayDishes.get('ur')?.flight, 'cloche closed after the return');
+      watching = false;
+      const afterReturn = throughShell();
+      scene.setCovered(false);
+      await quiet();
+      results.push({ name: 'a utensil flying back into a tray that is about to close lands before the cloche comes down', ok: flight.frames > 2 && flight.cloche >= 0.999 && flight.target === 1 && afterReturn.length === 0 && scene.trayDishes.has('ur'), ...flight, afterReturn });
+
+      // A bonus chopsticks card going back into the hand at a pass while a choice had closed the cloche: the cloche lifts
+      // for the utensil's flight from the plate into the leaving tray, then closes for the pass. Landed (without a kaiten
+      // plate) it stands on the tray floor.
+      await calm([{ id: 'oc', type: 'chopsticks' }], rest, 2);
+      if (scene.ownTray() !== own) throw new Error('the tray changed: the outgoing check must start on the measured tray');
+      scene.setCovered(true);
+      await wait(() => own.domeOpen < 1e-3 && scene.steps.length === 0, 'cloche closed for a choice');
+      const outgoing = { frames: 0, cloche: 1, target: 1, landedGap: Infinity };
+      watching = true;
+      const watchOut = () => {
+        if (!watching) return;
+        const d = scene.trayDishes.get('oc');
+        if (d?.flight && d.root.parent === own.content) {
+          outgoing.frames++;
+          outgoing.cloche = Math.min(outgoing.cloche, own.domeOpen);
+          outgoing.target = Math.min(outgoing.target, own.domeTarget);
+        } else if (d && !d.flight && d.root.parent === own.content) {
+          const floor = own.content.getWorldPosition(new THREE.Vector3()).y;
+          outgoing.landedGap = Math.min(outgoing.landedGap, lowestWorld(d.food) - floor);
+        }
+        requestAnimationFrame(watchOut);
+      };
+      requestAnimationFrame(watchOut);
+      scene.setPlates(players([], 2), 'p0');
+      scene.setHand([{ id: 'oz1', type: 'tofu' }, { id: 'oz2', type: 'eel' }]);
+      await quiet();
+      watching = false;
+      scene.setCovered(false);
+      await quiet();
+      results.push({ name: 'a utensil going back into the leaving tray at a pass flies under a lifted cloche and lands on the floor', ok: outgoing.frames > 2 && outgoing.cloche >= 0.999 && outgoing.target === 1 && Math.abs(outgoing.landedGap) < 0.0025, ...outgoing, landedGap: Number.isFinite(outgoing.landedGap) ? +outgoing.landedGap.toFixed(4) : null });
+    }
+
+    // Revealing the tray and picking a dish in the same moment (the DOM hand, before the next frame): the cloche lifts
+    // before the sticks reach in and raise the dish. A dish picked while the tray is still covered waits at the rest
+    // and is taken once the tray is uncovered.
+    {
+      await calm([], [{ id: 'rv1', type: 'chopsticks' }, { id: 'rv2', type: 'tofu' }], 2);
+      scene.setCovered(true);
+      await wait(() => scene.ownTray().domeOpen < 1e-3 && scene.steps.length === 0, 'cloche closed');
+      const own = scene.ownTray();
+      let lifted = 0, lowest = 1, on = true;
+      const watch = () => {
+        if (!on) return;
+        const d = scene.trayDishes.get('rv1');
+        if (d && d.lift * d.base > 0.01) {
+          lifted++;
+          lowest = Math.min(lowest, own.domeOpen);
+        }
+        requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      scene.setCovered(false);
+      scene.setSelected('rv1');
+      await quiet();
+      const heldAtReveal = scene.heldId === 'rv1';
+      scene.setSelected(null);
+      scene.setCovered(true);
+      await wait(() => own.domeOpen < 1e-3 && scene.steps.length === 0, 'cloche closed again');
+      scene.setSelected('rv1');
+      await quiet();
+      const waitedCovered = scene.heldId === null && scene.selected === 'rv1';
+      scene.setCovered(false);
+      await quiet();
+      on = false;
+      const heldAfterUncover = scene.heldId === 'rv1';
+      scene.setSelected(null);
+      await quiet();
+      results.push({ name: 'a dish picked as the tray is revealed is raised only under a lifted cloche', ok: heldAtReveal && waitedCovered && heldAfterUncover && lifted > 2 && lowest >= 0.9, heldAtReveal, waitedCovered, heldAfterUncover, lifted, cloche: +lowest.toFixed(3) });
+    }
+
+    // A second transfer (a chopsticks bonus) answered just as the cloche started closing after the first: the cloche goes
+    // back up before the sticks reach in, so their bodies never meet the shell. The clock is slowed while the cloche
+    // starts down, so the transfer is planned while it is still almost fully open.
+    {
+      await calm([], [{ id: 'cb1', type: 'tempura' }, { id: 'cb2', type: 'tofu' }, { id: 'cb3', type: 'eel' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      await calm([{ id: 'cb1', type: 'tempura' }], [{ id: 'cb2', type: 'tofu' }, { id: 'cb3', type: 'eel' }], 2);
+      const own = scene.ownTray();
+      const shell = own.dome.children.find((c) => c.isMesh && c.geometry.type === 'LatheGeometry');
+      const getDelta = scene.clock.getDelta;
+      scene.clock.getDelta = function () { getDelta.call(this); return 0.004; };
+      let planned = null, hits = 0, samples = 0;
+      try {
+        scene.setCovered(true);
+        await wait(() => own.domeTarget === 0 && own.domeOpen < 0.999, 'cloche starting down');
+        scene.setPlates(players([{ id: 'cb1', type: 'tempura' }, { id: 'cb2', type: 'tofu' }], 2), 'p0');
+        await wait(() => scene.steps.length > 0 && !scene.pendingPlates, 'transfer planned');
+        planned = +own.domeOpen.toFixed(3);
+      } finally {
+        scene.clock.getDelta = getDelta;
+      }
+      const side = shell.material.side;
+      shell.material.side = THREE.DoubleSide;
+      let on = true;
+      const sample = () => {
+        if (!on) return;
+        if (scene.transferring.has('cb2')) {
+          samples++;
+          own.root.updateWorldMatrix(true, true);
+          if (bodyHits(scene.stickPose, { food: shell }).length) hits++;
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      await quiet();
+      on = false;
+      shell.material.side = side;
+      results.push({ name: 'a transfer answered as the cloche starts closing lifts it first', ok: planned !== null && planned > 0.9 && samples > 3 && hits === 0 && scene.ownItems.has('cb2'), planned, samples, hits });
+      scene.setCovered(false);
+      await quiet();
+    }
+
+    // Turning reduced motion on mid-game stops the effects in progress at once.
+    {
+      await calm([], [{ id: 'm8', type: 'miso-soup' }, { id: 'm9', type: 'tea' }], 2);
+      scene.setCovered(true);
+      await quiet();
+      scene.setCovered(false);
+      await wait(() => scene.fx.wisps.some((w) => w.anchor), 'cloche steam', 6000);
+      setReduced(true);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const left = scene.fx.wisps.filter((w) => w.anchor).length + scene.fx.ripples.filter((r) => r.mesh.parent).length;
+      setReduced(false);
+      await quiet();
+      results.push({ name: 'turning reduced motion on stops effects in progress', ok: left === 0, effectsLeft: left });
     }
     return { ok: results.every(r => r.ok), results };
   } finally { scene.dispose(); container.remove(); }

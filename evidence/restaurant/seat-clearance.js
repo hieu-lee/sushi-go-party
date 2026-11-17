@@ -111,7 +111,10 @@ export default async function seatClearance(modulePath = '/src/client/scene.ts')
       window.dispatchEvent(new Event('resize'));
       for (const dishes of [1, 11]) {
         for (let n = 2; n <= 8; n++) {
-          const players = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Seat ${i}`, played: i === 0 ? Array.from({ length: dishes }, (_, k) => dish(k)) : [] }));
+          // With a full own plate every seat also keeps two desserts, so the placard shelves and the own dessert tray are
+          // part of the check.
+          const kept = (i) => (dishes > 1 ? [{ id: `k${i}a`, type: 'pudding' }, { id: `k${i}b`, type: 'fruit', variant: 3 }] : []);
+          const players = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Seat ${i}`, played: i === 0 ? Array.from({ length: dishes }, (_, k) => dish(k)) : [], desserts: kept(i) }));
           scene.setPlates(players, 'p0');
           scene.setHand([]);
           await wait(() => !scene.running);
@@ -119,7 +122,7 @@ export default async function seatClearance(modulePath = '/src/client/scene.ts')
           const named = (name) => scene.scene.getObjectByName(name);
           const own = {
             mat: named('own-mat'), fittings: named('own-fittings'), rest: named('chopstick-rest'), tea: named('own-tea'),
-            soy: named('own-soy'), chopsticks: scene.chopsticks, platter: scene.ownPlateMesh,
+            soy: named('own-soy'), chopsticks: scene.chopsticks ?? scene.sticks?.root, platter: scene.ownPlateMesh,
           };
           const groups = [];
           for (const [part, o] of Object.entries(own)) if (o) groups.push({ seat: 'own', part, cols: columns([o]), mat: part === 'mat', offset: part === 'mat' && o.material.polygonOffset && o.material.polygonOffsetUnits < 0 });

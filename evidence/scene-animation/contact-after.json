@@ -1,0 +1,1023 @@
+{
+  "ok": true,
+  "toleranceWorld": 0.0025,
+  "summary": {
+    "own": {
+      "n": 40,
+      "fail": 0,
+      "minGap": 0,
+      "maxGap": 0
+    },
+    "own-on-wasabi": {
+      "n": 1,
+      "fail": 0,
+      "minGap": -0.0106,
+      "maxGap": -0.0106
+    },
+    "opponent": {
+      "n": 40,
+      "fail": 0,
+      "minGap": 0,
+      "maxGap": 0
+    },
+    "opponent-on-wasabi": {
+      "n": 1,
+      "fail": 0,
+      "minGap": -0.0072,
+      "maxGap": -0.0072
+    },
+    "own-kept": {
+      "n": 15,
+      "fail": 0,
+      "minGap": 0,
+      "maxGap": 0
+    },
+    "opponent-kept": {
+      "n": 15,
+      "fail": 0,
+      "minGap": 0,
+      "maxGap": 0
+    },
+    "tray": {
+      "n": 50,
+      "fail": 0,
+      "minGap": 0,
+      "maxGap": 0
+    }
+  },
+  "failed": [],
+  "rows": [
+    {
+      "where": "own",
+      "id": "p-w",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-on-wasabi",
+      "id": "p-nw",
+      "gap": -0.0106,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-flip",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-so",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-nigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-nigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-nigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-maki-roll-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-maki-roll-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-maki-roll-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-w",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-on-wasabi",
+      "id": "p-nw",
+      "gap": -0.0072,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-flip",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-so",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-nigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-nigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-nigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-maki-roll-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-maki-roll-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-maki-roll-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "temaki-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-4",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-5",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "tempura-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "sashimi-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "dumpling-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "eel-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "tofu-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "onigiri-0",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-temaki-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-uramaki-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-uramaki-4",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-uramaki-5",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-tempura-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-sashimi-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-dumpling-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-eel-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-tofu-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-onigiri-0",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-temaki-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-uramaki-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-uramaki-4",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-uramaki-5",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-tempura-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-sashimi-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-dumpling-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-eel-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-tofu-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-onigiri-0",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "onigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "onigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "onigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "edamame-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-onigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-onigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-onigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-edamame-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-miso-soup-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-chopsticks-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-soy-sauce-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-tea-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-menu-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-spoon-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-onigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-onigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-onigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-edamame-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-miso-soup-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-chopsticks-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-soy-sauce-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-tea-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-menu-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-spoon-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "temaki-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-4",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-5",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-special-order-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-takeout-box-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-wasabi-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-pudding-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-green-tea-ice-cream-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-fruit-0",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-fruit-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-fruit-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-fruit-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-fruit-4",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-special-order-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-takeout-box-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-wasabi-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-pudding-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-green-tea-ice-cream-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-fruit-0",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-fruit-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-fruit-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-fruit-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-fruit-4",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "temaki-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-4",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-5",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own",
+      "id": "p-fruit-5",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent",
+      "id": "p-fruit-5",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "own-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "opponent-kept",
+      "id": "k3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "nigiri-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-1",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-2",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "maki-roll-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "temaki-x",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-3",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-4",
+      "gap": 0,
+      "ok": true
+    },
+    {
+      "where": "tray",
+      "id": "uramaki-5",
+      "gap": 0,
+      "ok": true
+    }
+  ]
+}

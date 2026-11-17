@@ -52,7 +52,7 @@ for (let round = 0; round < 3; round++) {
   await settled();
   scene.setPlates(plates([{ id: 'h0', type: 'edamame' }]), 'me');
   scene.setHand(cards('h', 4).slice(1));
-  await wait(() => scene.chopPose.active, 'transfer starts');
+  await wait(() => !scene.pendingPlates, 'transfer starts');
   await settled();
   const landed = scene.ownItems.get('h0')?.root.parent === scene.ownPlate;
   const live = { ...scene.renderer.info.memory };
