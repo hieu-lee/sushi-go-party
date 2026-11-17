@@ -1,0 +1,331 @@
+{
+ "method": "Task-browser /healthz page. SushiScene in a fixed 1440x900 (desktop) or 390x844 (portrait) container; own seat with N played dishes (rows = ceil(N / layout columns)). stickGaps: min vertical gap between each resting chopstick (body and ivory tip sleeve) underside and the figure rest, ray casts every 0.005 along the stick. platterVertsInsideRest: platter vertices inside the rest's bounding box. support: precise world bounds of each counter object versus the placemat (standing on its top fully inside it, or on the counter without touching it); onCounter: within the guest counter (z 4.54..6.89).",
+ "results": [
+  {
+   "layout": "desktop",
+   "played": 0,
+   "rows": 0,
+   "restXZ": [
+    2.4,
+    5.601
+   ],
+   "stickGaps": [
+    0.0027,
+    0.0026
+   ],
+   "platterVertsInsideRest": 0,
+   "soyTouchesRest": false,
+   "support": {
+    "rest": {
+     "counter": true
+    },
+    "tea": {
+     "counter": true
+    },
+    "soy": {
+     "counter": true
+    }
+   },
+   "matZ": [
+    4.965,
+    6.215
+   ]
+  },
+  {
+   "layout": "desktop",
+   "played": 5,
+   "rows": 1,
+   "restXZ": [
+    1.75,
+    5.301
+   ],
+   "stickGaps": [
+    0.0026,
+    0.0025
+   ],
+   "platterVertsInsideRest": 0,
+   "soyTouchesRest": false,
+   "support": {
+    "rest": {
+     "onMat": true,
+     "marginFront": 0.32,
+     "marginBack": 0.481,
+     "onCounter": true
+    },
+    "tea": {
+     "onMat": true,
+     "marginFront": 0.854,
+     "marginBack": 0.102,
+     "onCounter": true
+    },
+    "soy": {
+     "onMat": false,
+     "touchesMat": false
+    },
+    "plate": {
+     "onMat": true,
+     "marginFront": 0.03,
+     "marginBack": 0.102,
+     "onCounter": true
+    }
+   },
+   "matZ": [
+    4.585,
+    5.846
+   ]
+  },
+  {
+   "layout": "desktop",
+   "played": 6,
+   "rows": 2,
+   "restXZ": [
+    1.75,
+    5.301
+   ],
+   "stickGaps": [
+    0.0026,
+    0.0025
+   ],
+   "platterVertsInsideRest": 0,
+   "soyTouchesRest": false,
+   "support": {
+    "rest": {
+     "onMat": true,
+     "marginFront": 0.792,
+     "marginBack": 0.521,
+     "onCounter": true
+    },
+    "tea": {
+     "onMat": true,
+     "marginFront": 1.326,
+     "marginBack": 0.142,
+     "onCounter": true
+    },
+    "soy": {
+     "onMat": true,
+     "marginFront": 0.127,
+     "marginBack": 1.044,
+     "onCounter": true
+    },
+    "plate": {
+     "onMat": true,
+     "marginFront": 0.03,
+     "marginBack": 0.015,
+     "onCounter": true
+    }
+   },
+   "matZ": [
+    4.545,
+    6.318
+   ]
+  },
+  {
+   "layout": "desktop",
+   "played": 11,
+   "rows": 3,
+   "restXZ": [
+    1.75,
+    5.301
+   ],
+   "stickGaps": [
+    0.0026,
+    0.0025
+   ],
+   "platterVertsInsideRest": 0,
+   "soyTouchesRest": false,
+   "support": {
+    "rest": {
+     "onMat": true,
+     "marginFront": 1.354,
+     "marginBack": 0.521,
+     "onCounter": true
+    },
+    "tea": {
+     "onMat": true,
+     "marginFront": 1.887,
+     "marginBack": 0.142,
+     "onCounter": true
+    },
+    "soy": {
+     "onMat": true,
+     "marginFront": 0.689,
+     "marginBack": 1.044,
+     "onCounter": true
+    },
+    "plate": {
+     "onMat": true,
+     "marginFront": 0.01,
+     "marginBack": -0.002,
+     "onCounter": true
+    }
+   },
+   "matZ": [
+    4.545,
+    6.88
+   ]
+  },
+  {
+   "layout": "portrait",
+   "played": 0,
+   "rows": 0,
+   "restXZ": [
+    2.4,
+    5.601
+   ],
+   "stickGaps": [
+    0.0027,
+    0.0026
+   ],
+   "platterVertsInsideRest": 0,
+   "soyTouchesRest": false,
+   "support": {
+    "rest": {
+     "counter": true
+    },
+    "tea": {
+     "counter": true
+    },
+    "soy": {
+     "counter": true
+    }
+   },
+   "matZ": [
+    4.965,
+    6.215
+   ]
+  },
+  {
+   "layout": "portrait",
+   "played": 4,
+   "rows": 1,
+   "restXZ": [
+    1.05,
+    6.101
+   ],
+   "stickGaps": [
+    0.0026,
+    0.0025
+   ],
+   "platterVertsInsideRest": 0,
+   "soyTouchesRest": false,
+   "support": {
+    "rest": {
+     "onMat": true,
+     "marginFront": 0.554,
+     "marginBack": 1.181,
+     "onCounter": true
+    },
+    "tea": {
+     "onMat": true,
+     "marginFront": 1.087,
+     "marginBack": 0.802,
+     "onCounter": true
+    },
+    "soy": {
+     "onMat": true,
+     "marginFront": 0.039,
+     "marginBack": 1.554,
+     "onCounter": true
+    },
+    "plate": {
+     "onMat": true,
+     "marginFront": 1.054,
+     "marginBack": 0.167,
+     "onCounter": true
+    }
+   },
+   "matZ": [
+    4.685,
+    6.88
+   ]
+  },
+  {
+   "layout": "portrait",
+   "played": 5,
+   "rows": 2,
+   "restXZ": [
+    1.408,
+    6.009
+   ],
+   "stickGaps": [
+    0.0026,
+    0.0026
+   ],
+   "platterVertsInsideRest": 0,
+   "soyTouchesRest": false,
+   "support": {
+    "rest": {
+     "onMat": true,
+     "marginFront": 0.055,
+     "marginBack": 1.132,
+     "onCounter": true
+    },
+    "tea": {
+     "onMat": true,
+     "marginFront": 0.497,
+     "marginBack": 0.845,
+     "onCounter": true
+    },
+    "soy": {
+     "onMat": false,
+     "touchesMat": false
+    },
+    "plate": {
+     "onMat": true,
+     "marginFront": 0.044,
+     "marginBack": 0.03,
+     "onCounter": true
+    }
+   },
+   "matZ": [
+    4.642,
+    6.289
+   ]
+  },
+  {
+   "layout": "portrait",
+   "played": 9,
+   "rows": 3,
+   "restXZ": [
+    1.408,
+    6.009
+   ],
+   "stickGaps": [
+    0.0026,
+    0.0026
+   ],
+   "platterVertsInsideRest": 0,
+   "soyTouchesRest": false,
+   "support": {
+    "rest": {
+     "onMat": true,
+     "marginFront": 0.646,
+     "marginBack": 1.229,
+     "onCounter": true
+    },
+    "tea": {
+     "onMat": true,
+     "marginFront": 1.087,
+     "marginBack": 0.942,
+     "onCounter": true
+    },
+    "soy": {
+     "onMat": true,
+     "marginFront": 0.039,
+     "marginBack": 1.694,
+     "onCounter": true
+    },
+    "plate": {
+     "onMat": true,
+     "marginFront": 0.147,
+     "marginBack": 0.015,
+     "onCounter": true
+    }
+   },
+   "matZ": [
+    4.545,
+    6.88
+   ]
+  }
+ ]
+}

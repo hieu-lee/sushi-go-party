@@ -1,0 +1,35 @@
+{
+  "script": "scripts/verify-scene-browser.js (run with a 240 s wait deadline instead of 20 s; this WSL GPU renders ~5-7 fps, so the stock 20 s deadline also times out for the unmodified baseline scene)",
+  "module": "/src/client/scene.ts",
+  "ok": true,
+  "results": [
+    {
+      "name": "nigiri lands on wasabi",
+      "ok": true
+    },
+    {
+      "name": "reduced-motion dome opens after idle",
+      "ok": true,
+      "open": 0.9999998966143845
+    },
+    {
+      "name": "seat resources stay bounded across matches",
+      "ok": true,
+      "geometries": [
+        248,
+        248,
+        248
+      ]
+    },
+    {
+      "name": "leave 2-seat transfer then reuse card id",
+      "ok": true
+    },
+    {
+      "name": "leave 6-seat transfer then reuse card id",
+      "ok": true
+    }
+  ],
+  "seconds": 100,
+  "codeState": "final code (after the seat-clearance fix: opponent fittings near the seat centre, own mat depth offset)"
+}

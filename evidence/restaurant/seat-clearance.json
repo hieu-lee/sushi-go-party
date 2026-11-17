@@ -1,0 +1,511 @@
+{
+ "method": "evidence/restaurant/seat-clearance.js in a task-browser dev-server page. SushiScene in a fixed 1440x900 (desktop) or 390x844 (portrait) container with reduced motion, 2-8 seats, own plate with 1 or 11 dishes (one or three rows). Every triangle of every counter object (own mat, fittings, rest, tea, soy, chopsticks, platter; each opponent mat and the rest of its seat furniture incl. platter and cup, excluding dishes and name cards) is rasterised into a 1 cm plan grid with per-cell height ranges. clashes: objects of different seats (or different own objects, except the resting chopsticks) whose height ranges overlap by more than 1 mm in a shared cell. matOverlaps: mat-against-mat overlap; resolved when the own mat draws with a negative depth offset.",
+ "ok": true,
+ "results": [
+  {
+   "view": "desktop",
+   "seats": 2,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 3,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 4,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 5,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 6,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 7,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 8,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": [
+    {
+     "a": "own:mat",
+     "b": "p1:mat",
+     "cells": 4212,
+     "depthMm": 25,
+     "at": {
+      "x": -2.75,
+      "z": 5.83
+     },
+     "resolved": true
+    },
+    {
+     "a": "own:mat",
+     "b": "p7:mat",
+     "cells": 4212,
+     "depthMm": 25,
+     "at": {
+      "x": 2.56,
+      "z": 5.33
+     },
+     "resolved": true
+    }
+   ]
+  },
+  {
+   "view": "desktop",
+   "seats": 2,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 3,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 4,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 5,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 6,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 7,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "desktop",
+   "seats": 8,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": [
+    {
+     "a": "own:mat",
+     "b": "p1:mat",
+     "cells": 6296,
+     "depthMm": 25,
+     "at": {
+      "x": -3,
+      "z": 6.48
+     },
+     "resolved": true
+    },
+    {
+     "a": "own:mat",
+     "b": "p7:mat",
+     "cells": 6296,
+     "depthMm": 25,
+     "at": {
+      "x": 2.56,
+      "z": 5.33
+     },
+     "resolved": true
+    }
+   ]
+  },
+  {
+   "view": "portrait",
+   "seats": 2,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 3,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 4,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 5,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 6,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 7,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 8,
+   "ownDishes": 1,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": [
+    {
+     "a": "own:mat",
+     "b": "p1:mat",
+     "cells": 6296,
+     "depthMm": 25,
+     "at": {
+      "x": -3,
+      "z": 6.48
+     },
+     "resolved": true
+    },
+    {
+     "a": "own:mat",
+     "b": "p7:mat",
+     "cells": 6296,
+     "depthMm": 25,
+     "at": {
+      "x": 2.56,
+      "z": 5.33
+     },
+     "resolved": true
+    }
+   ]
+  },
+  {
+   "view": "portrait",
+   "seats": 2,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 3,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 4,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 5,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 6,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 7,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": []
+  },
+  {
+   "view": "portrait",
+   "seats": 8,
+   "ownDishes": 11,
+   "ok": true,
+   "clashes": [],
+   "matOverlaps": [
+    {
+     "a": "own:mat",
+     "b": "p1:mat",
+     "cells": 6296,
+     "depthMm": 25,
+     "at": {
+      "x": -3,
+      "z": 6.48
+     },
+     "resolved": true
+    },
+    {
+     "a": "own:mat",
+     "b": "p7:mat",
+     "cells": 6296,
+     "depthMm": 25,
+     "at": {
+      "x": 2.56,
+      "z": 5.33
+     },
+     "resolved": true
+    }
+   ]
+  }
+ ],
+ "baselineCrossSeat": {
+  "note": "Same script run against the unmodified scene.ts from 2ef9fa3 (copied next to scene.ts for the run). Only cross-seat results are listed; seats 2-7 had none. Its own-seat objects also sank into the own mat at every seat count (fixed earlier in this change).",
+  "results": [
+   {
+    "view": "desktop",
+    "seats": 8,
+    "ownDishes": 1,
+    "clashes": [
+     {
+      "a": "own:mat",
+      "b": "p1:furniture",
+      "cells": 3093,
+      "depthMm": 24.5,
+      "at": {
+       "x": -3.2,
+       "z": 5
+      }
+     },
+     {
+      "a": "own:mat",
+      "b": "p7:furniture",
+      "cells": 3096,
+      "depthMm": 24.5,
+      "at": {
+       "x": 2.75,
+       "z": 5.19
+      }
+     },
+     {
+      "a": "own:chopsticks",
+      "b": "p7:furniture",
+      "cells": 327,
+      "depthMm": 60.9,
+      "at": {
+       "x": 3.04,
+       "z": 5.04
+      }
+     }
+    ],
+    "matOverlaps": [
+     {
+      "a": "own:mat",
+      "b": "p1:mat",
+      "cells": 4166,
+      "resolved": false
+     },
+     {
+      "a": "own:mat",
+      "b": "p7:mat",
+      "cells": 4166,
+      "resolved": false
+     }
+    ]
+   },
+   {
+    "view": "desktop",
+    "seats": 8,
+    "ownDishes": 11,
+    "clashes": [
+     {
+      "a": "own:mat",
+      "b": "p1:furniture",
+      "cells": 3093,
+      "depthMm": 24.5,
+      "at": {
+       "x": -3.2,
+       "z": 5
+      }
+     },
+     {
+      "a": "own:mat",
+      "b": "p7:furniture",
+      "cells": 3096,
+      "depthMm": 24.5,
+      "at": {
+       "x": 2.75,
+       "z": 5.19
+      }
+     },
+     {
+      "a": "own:chopsticks",
+      "b": "p7:furniture",
+      "cells": 327,
+      "depthMm": 60.9,
+      "at": {
+       "x": 3.04,
+       "z": 5.04
+      }
+     }
+    ],
+    "matOverlaps": [
+     {
+      "a": "own:mat",
+      "b": "p1:mat",
+      "cells": 4166,
+      "resolved": false
+     },
+     {
+      "a": "own:mat",
+      "b": "p7:mat",
+      "cells": 4166,
+      "resolved": false
+     }
+    ]
+   },
+   {
+    "view": "portrait",
+    "seats": 8,
+    "ownDishes": 1,
+    "clashes": [
+     {
+      "a": "own:mat",
+      "b": "p1:furniture",
+      "cells": 3321,
+      "depthMm": 24.5,
+      "at": {
+       "x": -3.2,
+       "z": 5
+      }
+     },
+     {
+      "a": "own:mat",
+      "b": "p7:furniture",
+      "cells": 3324,
+      "depthMm": 24.5,
+      "at": {
+       "x": 2.75,
+       "z": 5.19
+      }
+     }
+    ],
+    "matOverlaps": [
+     {
+      "a": "own:mat",
+      "b": "p1:mat",
+      "cells": 4612,
+      "resolved": false
+     },
+     {
+      "a": "own:mat",
+      "b": "p7:mat",
+      "cells": 4612,
+      "resolved": false
+     }
+    ]
+   },
+   {
+    "view": "portrait",
+    "seats": 8,
+    "ownDishes": 11,
+    "clashes": [
+     {
+      "a": "own:mat",
+      "b": "p1:furniture",
+      "cells": 3321,
+      "depthMm": 24.5,
+      "at": {
+       "x": -3.2,
+       "z": 5
+      }
+     },
+     {
+      "a": "own:mat",
+      "b": "p7:furniture",
+      "cells": 3324,
+      "depthMm": 24.5,
+      "at": {
+       "x": 2.75,
+       "z": 5.19
+      }
+     }
+    ],
+    "matOverlaps": [
+     {
+      "a": "own:mat",
+      "b": "p1:mat",
+      "cells": 4612,
+      "resolved": false
+     },
+     {
+      "a": "own:mat",
+      "b": "p7:mat",
+      "cells": 4612,
+      "resolved": false
+     }
+    ]
+   }
+  ]
+ }
+}
