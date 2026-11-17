@@ -1,0 +1,22 @@
+{
+ "note": "Cold builds (Builder, recipe, compact) after disposeCoreResources, interleaved in one task-owned page so every recipe ran under the same machine load. The old recipes are the commit 7718f92 versions (git show), served from a temporary folder for this run only. One warm-up round was dropped; the median is the mean of the middle two of six runs. Other tasks were using the machine: 5 million Math.sin calls took 344 ms in the same page. Compare the rows with each other rather than with numbers from other notes.",
+ "ms": {
+  "takeout-box (old) high": [15.1, 13.9, 7.5, 13.2, 13.5, 13.4],
+  "takeout-box (new) high": [36.2, 25.7, 28.8, 34.2, 40, 35.8],
+  "tempura (reference) high": [57.2, 28.3, 30.4, 36.5, 36.4, 40.2],
+  "flipped (old) high": [2.2, 1.7, 1.9, 2.3, 1.4, 2.2],
+  "flipped (new) high": [6.9, 3.5, 4.8, 6.6, 3.6, 5.6],
+  "takeout-box (old) low": [15.4, 10.3, 14.9, 10.1, 15.7, 16.6],
+  "takeout-box (new) low": [25.5, 17.5, 23.3, 18.8, 22.1, 22.4],
+  "tempura (reference) low": [16.2, 12.2, 15.4, 18.9, 18.3, 11.2],
+  "flipped (old) low": [2.3, 1.5, 2.7, 2.5, 2.4, 1.5],
+  "flipped (new) low": [4.7, 3.8, 5.5, 4.5, 4.7, 2.9]
+ },
+ "medians": {
+  "takeout-box (old) high": 13.4, "takeout-box (new) high": 35, "tempura (reference) high": 36.5,
+  "flipped (old) high": 2, "flipped (new) high": 5.2,
+  "takeout-box (old) low": 15.2, "takeout-box (new) low": 22.3, "tempura (reference) low": 15.8,
+  "flipped (old) low": 2.3, "flipped (new) low": 4.6
+ },
+ "loadIndicatorMsFor5MSin": 344.3
+}

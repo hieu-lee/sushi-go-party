@@ -1,0 +1,7 @@
+{
+  "note": "Stats of the original takeout-box and flipped recipes (commit 7718f92), measured in the render harness page with createFood after disposeFoodResources. Bounds are the merged geometry bounds.",
+  "takeout-box high": {"drawCalls": 13, "triangles": 11036, "min": [-0.4, -0.158, -0.47], "max": [0.4, 0.398, 0.292], "buildMs": [28.7, 17.6, 12.5]},
+  "takeout-box low": {"drawCalls": 12, "triangles": 4376, "min": [-0.4, -0.158, -0.47], "max": [0.4, 0.398, 0.292], "buildMs": [11.1, 14.4, 12.1]},
+  "flipped high": {"drawCalls": 5, "triangles": 1240, "min": [-0.25, 0, -0.268], "max": [0.25, 0.768, 0.268], "buildMs": [2.9, 3, 2.3]},
+  "flipped low": {"drawCalls": 5, "triangles": 1240, "min": [-0.25, 0, -0.268], "max": [0.25, 0.768, 0.268], "buildMs": [2.5, 2.8, 2.4]}
+}
