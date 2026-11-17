@@ -1,0 +1,113 @@
+{
+  "note": "Bounding boxes in model units (x, y, z), compacted mesh (draw call) count and triangles, measured with createFood in the task harness. Warm build: createFood after disposeFoodResources, five samples in one page with tempura and nigiri as controls on the same loaded host.",
+  "before": {
+    "high": {
+      "meshes": 7,
+      "triangles": 3104,
+      "min": [
+        -0.332,
+        0,
+        -0.332
+      ],
+      "max": [
+        0.332,
+        0.488,
+        0.332
+      ]
+    },
+    "low": {
+      "meshes": 7,
+      "triangles": 3104,
+      "min": [
+        -0.332,
+        0,
+        -0.332
+      ],
+      "max": [
+        0.332,
+        0.488,
+        0.332
+      ]
+    }
+  },
+  "after": {
+    "high": {
+      "meshes": 11,
+      "triangles": 18332,
+      "min": [
+        -0.403,
+        0,
+        -0.343
+      ],
+      "max": [
+        0.403,
+        0.443,
+        0.343
+      ]
+    },
+    "low": {
+      "meshes": 11,
+      "triangles": 5356,
+      "min": [
+        -0.403,
+        0,
+        -0.343
+      ],
+      "max": [
+        0.403,
+        0.449,
+        0.343
+      ]
+    }
+  },
+  "warmBuildMs": {
+    "tofu": {
+      "high": [
+        126.5,
+        73.9,
+        59.3,
+        55.2,
+        44.7
+      ],
+      "low": [
+        29.6,
+        16.8,
+        15.4,
+        13.6,
+        11
+      ]
+    },
+    "tempura": {
+      "high": [
+        89.7,
+        50.9,
+        58.4,
+        45.8,
+        45.6
+      ],
+      "low": [
+        30.3,
+        27.4,
+        17.5,
+        16.7,
+        20.9
+      ]
+    },
+    "nigiri": {
+      "high": [
+        51.8,
+        28,
+        23.9,
+        21.6,
+        18.4
+      ],
+      "low": [
+        13.9,
+        14.7,
+        12.5,
+        11,
+        9.4
+      ]
+    }
+  }
+}
