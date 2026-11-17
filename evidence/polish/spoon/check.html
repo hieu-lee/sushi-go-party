@@ -1,0 +1,317 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Spoon geometry checks</title>
+</head>
+<body>
+<pre id="out">running</pre>
+<script type="module">
+// Dev-only geometry checks on the real merged meshes from createFood('spoon'), at both detail levels.
+// Usage on the Vite dev server: /evidence/polish/spoon/check.html  (window.__check holds the result; ok is true when every check passes)
+// Add ?only=dome to measure only how far the model rises above the closed hand-tray dome (also works for the previous recipe).
+import * as THREE from '/node_modules/three/build/three.module.js';
+import { createFood, disposeFoodResources } from '/src/client/food.ts';
+
+const round = (v, n = 4) => +v.toFixed(n);
+
+const meshesOf = (food) => {
+  const out = {};
+  food.traverse((o) => { if (o.isMesh) out[o.material.name] = o; });
+  return out;
+};
+
+const positions = (mesh) => {
+  const p = mesh.geometry.getAttribute('position');
+  const out = [];
+  for (let i = 0; i < p.count; i++) out.push(new THREE.Vector3().fromBufferAttribute(p, i));
+  return out;
+};
+
+const triangles = (mesh) => {
+  const g = mesh.geometry, p = g.getAttribute('position'), index = g.index;
+  const out = [];
+  for (let t = 0; t < index.count; t += 3) {
+    const ids = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
+    out.push({ ids, v: ids.map((i) => new THREE.Vector3().fromBufferAttribute(p, i)) });
+  }
+  return out;
+};
+
+// Closed and consistently wound: every edge (by welded position) is used exactly twice, once in each direction.
+const manifold = (mesh) => {
+  // Rounded to 1e-6 (a lathe's seam column repeats the first one up to rounding, and -0 must equal 0).
+  const key = (v) => `${Math.round(v.x * 1e6)},${Math.round(v.y * 1e6)},${Math.round(v.z * 1e6)}`;
+  const edges = new Map();
+  let degenerate = 0;
+  for (const { v } of triangles(mesh)) {
+    const k = v.map(key);
+    if (k[0] === k[1] || k[1] === k[2] || k[0] === k[2]) { degenerate++; continue; }
+    for (let e = 0; e < 3; e++) {
+      const a = k[e], b = k[(e + 1) % 3];
+      const id = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const rec = edges.get(id) ?? { n: 0, forward: 0 };
+      rec.n++;
+      if (a < b) rec.forward++;
+      edges.set(id, rec);
+    }
+  }
+  let open = 0, overused = 0, misoriented = 0;
+  for (const rec of edges.values()) {
+    if (rec.n === 1) open++;
+    else if (rec.n > 2) overused++;
+    else if (rec.forward !== 1) misoriented++;
+  }
+  return { edges: edges.size, open, overused, misoriented, degenerate };
+};
+
+// Signed volume: positive when the triangles wind counter-clockwise seen from outside.
+const volume = (mesh) => {
+  let v = 0;
+  for (const { v: [a, b, c] } of triangles(mesh)) v += a.dot(new THREE.Vector3().crossVectors(b, c)) / 6;
+  return v;
+};
+
+// Triangles whose winding disagrees with their stored vertex normals.
+const facing = (mesh) => {
+  const n = mesh.geometry.getAttribute('normal');
+  let inverted = 0, total = 0;
+  for (const { ids, v: [a, b, c] } of triangles(mesh)) {
+    const face = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a));
+    if (face.lengthSq() < 1e-18) continue;
+    total++;
+    const avg = ids.reduce((s, i) => s.add(new THREE.Vector3().fromBufferAttribute(n, i)), new THREE.Vector3());
+    if (face.dot(avg) <= 0) inverted++;
+  }
+  return { total, inverted };
+};
+
+const hasNaN = (food) => {
+  let bad = false;
+  food.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const name of ['position', 'normal']) {
+      const a = o.geometry.getAttribute(name);
+      if (a && a.array.some((x) => !Number.isFinite(x))) bad = true;
+    }
+  });
+  return bad;
+};
+
+// Hits of a ray with a mesh (both sides), as sorted distances, or null when the ray grazes the surface (meets a
+// triangle within about 15 degrees of its plane), where crossings cannot be counted reliably.
+const raycaster = new THREE.Raycaster();
+const hitsAlong = (mesh, origin, dir) => {
+  raycaster.set(origin, dir);
+  raycaster.near = 0;
+  raycaster.far = 10;
+  const side = mesh.material.side;
+  mesh.material.side = THREE.DoubleSide;
+  const raw = raycaster.intersectObject(mesh, false);
+  mesh.material.side = side;
+  if (raw.some((h) => Math.abs(h.face.normal.dot(dir)) < 0.26)) return null;
+  const hits = raw.map((h) => h.distance);
+  // Rays through shared edges or vertices can report the same crossing twice.
+  return hits.filter((d, i) => i === 0 || d - hits[i - 1] > 1e-6);
+};
+
+// Closed shell: vertical rays over the spoon's plan footprint must cross it an even number of times.
+const parity = (spoon) => {
+  const box = new THREE.Box3().setFromObject(spoon);
+  let rays = 0, grazing = 0, odd = 0;
+  const step = 0.006;
+  for (let x = box.min.x + step / 2; x < box.max.x; x += step) {
+    for (let z = box.min.z + step / 2; z < box.max.z; z += step) {
+      const hits = hitsAlong(spoon, new THREE.Vector3(x, box.max.y + 0.1, z), new THREE.Vector3(0, -1, 0));
+      if (hits === null) grazing++;
+      else if (hits.length) { rays++; if (hits.length % 2) odd++; }
+    }
+  }
+  return { rays, grazing, odd };
+};
+
+// Local wall thickness: from every fifth shell vertex, the distance along its inward normal to the far surface.
+const thickness = (spoon) => {
+  const p = spoon.geometry.getAttribute('position'), n = spoon.geometry.getAttribute('normal');
+  const side = spoon.material.side;
+  spoon.material.side = THREE.DoubleSide;
+  let min = Infinity, misses = 0, samples = 0;
+  const at = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 5) {
+    const dir = new THREE.Vector3().fromBufferAttribute(n, i).negate().normalize();
+    raycaster.set(at.fromBufferAttribute(p, i).addScaledVector(dir, 1e-5), dir);
+    raycaster.near = 0;
+    raycaster.far = 1;
+    const hit = raycaster.intersectObject(spoon, false).find((h) => h.distance > 1e-4);
+    samples++;
+    if (!hit) misses++;
+    else if (hit.distance < min) min = hit.distance;
+  }
+  spoon.material.side = side;
+  return { samples, misses, min: round(min) };
+};
+
+// The plate's top surface height at plan radius r, from the merged lathe (the highest plate point near r).
+const plateTop = (plate) => {
+  const prof = [];
+  for (const v of positions(plate)) prof.push([Math.hypot(v.x, v.z), v.y]);
+  return (r) => {
+    let best = -Infinity;
+    for (const [pr, py] of prof) if (Math.abs(pr - r) < 0.004) best = Math.max(best, py);
+    return best;
+  };
+};
+
+// Where the spoon meets the plate: its lowest point, and how far any spoon vertex sinks below the plate's top.
+const contact = (spoon, plate) => {
+  const top = plateTop(plate);
+  const cache = new Map();
+  const at = (r) => { const k = Math.round(r * 500); if (!cache.has(k)) cache.set(k, top(k / 500)); return cache.get(k); };
+  let lowest = Infinity, sink = 0, maxContactRadius = 0;
+  for (const v of positions(spoon)) {
+    lowest = Math.min(lowest, v.y);
+    const r = Math.hypot(v.x, v.z);
+    if (r > 0.331) continue;
+    const depth = at(r) - v.y;
+    sink = Math.max(sink, depth);
+    if (v.y < 0.0225) maxContactRadius = Math.max(maxContactRadius, r);
+  }
+  return { lowest: round(lowest, 5), sinkBelowPlateTop: round(sink, 5), maxContactRadius: round(maxContactRadius, 3) };
+};
+
+// Face decal gap above the spoon's real faceted top: at every vertex, triangle centre and edge midpoint.
+const decalGap = (face, spoon) => {
+  let min = Infinity, max = -Infinity, misses = 0;
+  const probe = (p) => {
+    const hits = hitsAlong(spoon, p.clone().add(new THREE.Vector3(0, 0.05, 0)), new THREE.Vector3(0, -1, 0));
+    // The first hit going down from above is the spoon's top (inside the bowl).
+    if (hits === null) return;
+    if (!hits.length) { misses++; return; }
+    const gap = hits[0] - 0.05;
+    min = Math.min(min, gap);
+    max = Math.max(max, gap);
+  };
+  for (const { v: [a, b, c] } of triangles(face)) {
+    probe(a);
+    probe(a.clone().add(b).add(c).divideScalar(3));
+    probe(a.clone().add(b).multiplyScalar(0.5));
+  }
+  return { min: round(min, 5), max: round(max, 5), misses };
+};
+
+// Height of the hand tray's closed dome over a tray-local point, and the hand slots for n cards. Both copy the
+// constants in src/client/scene.ts (TRAY_L, TRAY_D, DOME_Y, the dome lathe, layoutTray and makeDish) the same way
+// evidence/polish/chopsticks/check.html does, so this measurement must follow that file.
+const TRAY_L = 3.2, TRAY_D = 1.72, DOME_Y = 0.2, CONTENT_Y = 0.08, DISH_SCALE = 0.5, PLATE_LIFT = 0.06, ON_PLATE = 0.92;
+const domeHeight = (x, z) => {
+  const rx = TRAY_L / 2 - 0.035, rz = TRAY_D / 2 - 0.035;
+  const rho = Math.pow(Math.pow(Math.abs(x / rx), 3.2) + Math.pow(Math.abs(z / rz), 3.2), 1 / 3.2);
+  return DOME_Y + 0.02 + (rho >= 1 ? 0 : 0.46 * Math.pow(1 - rho * rho, 0.425));
+};
+const handSlots = (n) => {
+  const cols = n <= 5 ? Math.max(n, 1) : Math.ceil(n / 2), rows = n <= 5 ? 1 : 2;
+  const dx = Math.min(0.62, (TRAY_L - 0.35) / cols), dz = 0.7;
+  return Array.from({ length: n }, (_, i) => {
+    const row = Math.floor(i / cols), inRow = Math.min(cols, n - row * cols);
+    return [((i % cols) - (inRow - 1) / 2) * dx, rows === 1 ? 0.02 : (row - 0.5) * dz];
+  });
+};
+// Largest height of any vertex above the closed dome, over every slot of hands with 1 to 10 cards.
+const domePoke = (food) => {
+  const pts = [];
+  food.traverse((o) => { if (o.isMesh) pts.push(...positions(o)); });
+  let worst = { poke: -Infinity };
+  for (let n = 1; n <= 10; n++) {
+    for (const [sx, sz] of handSlots(n)) {
+      for (const v of pts) {
+        const k = DISH_SCALE * ON_PLATE;
+        const x = sx + k * v.x, z = sz + k * v.z, y = CONTENT_Y + DISH_SCALE * (PLATE_LIFT + ON_PLATE * v.y);
+        const poke = y - domeHeight(x, z);
+        if (poke > worst.poke) worst = { poke, hand: n, slot: [round(sx, 3), round(sz, 3)] };
+      }
+    }
+  }
+  return { ...worst, poke: round(worst.poke, 4) };
+};
+
+const domeOnly = () => Object.fromEntries(['high', 'low'].map((detail) => [detail, domePoke(createFood('spoon', undefined, { detail }))]));
+
+const sameGeometry = (a, b) => {
+  const ma = meshesOf(a), mb = meshesOf(b);
+  const names = Object.keys(ma).sort();
+  if (names.join() !== Object.keys(mb).sort().join()) return false;
+  return names.every((n) => {
+    const pa = ma[n].geometry.getAttribute('position').array, pb = mb[n].geometry.getAttribute('position').array;
+    return pa.length === pb.length && pa.every((x, i) => x === pb[i]);
+  });
+};
+
+function fullChecks() {
+  const result = { ok: true, detail: {}, buildMs: { high: [], low: [] } };
+  const fail = (msg) => { result.ok = false; (result.failures ??= []).push(msg); };
+  for (const detail of ['high', 'low']) {
+    const food = createFood('spoon', undefined, { detail });
+    const m = meshesOf(food);
+    const spoon = m['spoon-ceramic'], face = m['spoon-face'], plate = m['spoon-plate'];
+    const r = {};
+    r.materials = Object.keys(m).sort();
+    r.drawCalls = Object.keys(m).length;
+    r.triangles = Object.values(m).reduce((s, o) => s + o.geometry.index.count / 3, 0);
+    const box = new THREE.Box3().setFromObject(food);
+    r.bounds = { min: box.min.toArray().map((v) => round(v, 3)), max: box.max.toArray().map((v) => round(v, 3)) };
+    r.nan = hasNaN(food);
+    r.spoonShell = manifold(spoon);
+    r.plateShell = manifold(plate);
+    r.volume = { spoon: round(volume(spoon), 6), plate: round(volume(plate), 6) };
+    r.facing = Object.fromEntries(Object.entries(m).map(([name, mesh]) => [name, facing(mesh)]));
+    r.parity = parity(spoon);
+    r.thickness = thickness(spoon);
+    r.contact = contact(spoon, plate);
+    r.faceGap = decalGap(face, spoon);
+    r.domePoke = domePoke(food);
+    r.variants = Object.fromEntries([undefined, 0, 1, 4, 5, 6, 7].map((v) => [String(v), sameGeometry(food, createFood('spoon', v, { detail }))]));
+    const again = createFood('spoon', undefined, { detail });
+    const m2 = meshesOf(again);
+    r.clonesShare = Object.keys(m).every((n) => m[n].geometry === m2[n].geometry && m[n].material === m2[n].material);
+    result.detail[detail] = r;
+
+    const where = `${detail}:`;
+    if (r.nan) fail(`${where} NaN`);
+    for (const [name, s] of [['spoon', r.spoonShell], ['plate', r.plateShell]]) {
+      if (s.open || s.overused || s.misoriented) fail(`${where} ${name} shell not closed and consistently wound ${JSON.stringify(s)}`);
+    }
+    if (!(r.volume.spoon > 0 && r.volume.plate > 0)) fail(`${where} inward winding`);
+    for (const [name, f] of Object.entries(r.facing)) if (f.inverted) fail(`${where} ${name} has ${f.inverted} triangles against their normals`);
+    if (r.parity.odd) fail(`${where} ${r.parity.odd} rays cross the spoon an odd number of times`);
+    // The rim bead is 0.015 to 0.017 wide. Its thinnest crossing is the rounded edge at the end of the steep handle,
+    // where an inward ray from the underside cuts the bead at an angle (about 0.0073 on high detail).
+    if (r.thickness.misses || r.thickness.min < 0.007) fail(`${where} shell thickness ${JSON.stringify(r.thickness)}`);
+    if (Math.abs(r.contact.lowest - 0.022) > 1e-4) fail(`${where} spoon does not rest on the plate floor (lowest ${r.contact.lowest})`);
+    if (r.contact.sinkBelowPlateTop > 1e-4) fail(`${where} spoon sinks ${r.contact.sinkBelowPlateTop} into the plate`);
+    if (r.contact.maxContactRadius > 0.25) fail(`${where} spoon base reaches the plate's raised rim`);
+    // The decal is lifted 0.0012 along the normal, which is a taller vertical gap where it reaches up a wall.
+    if (r.faceGap.misses || r.faceGap.min < 0.001 || r.faceGap.max > 0.008) fail(`${where} face decal gap ${JSON.stringify(r.faceGap)}`);
+    if (Object.values(r.variants).some((same) => !same)) fail(`${where} variants differ`);
+    if (!r.clonesShare) fail(`${where} clones do not share resources`);
+    for (const k of [0, 2]) {
+      if (Math.max(Math.abs(box.min.getComponent(k)), Math.abs(box.max.getComponent(k))) > 0.5) fail(`${where} footprint wider than 0.5 from the centre`);
+    }
+    if (Math.abs(box.min.y) > 1e-6) fail(`${where} base not at y = 0`);
+  }
+  for (let i = 0; i < 6; i++) {
+    disposeFoodResources();
+    for (const detail of ['high', 'low']) {
+      const t0 = performance.now();
+      createFood('spoon', undefined, { detail });
+      result.buildMs[detail].push(round(performance.now() - t0, 1));
+    }
+  }
+  return result;
+}
+
+const checked = new URLSearchParams(location.search).get('only') === 'dome' ? domeOnly() : fullChecks();
+window.__check = checked;
+document.getElementById('out').textContent = JSON.stringify(checked, null, 1);
+</script>
+</body>
+</html>
