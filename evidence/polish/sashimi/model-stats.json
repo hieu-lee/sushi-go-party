@@ -1,0 +1,15 @@
+{
+  "before": {
+    "high": {"drawCalls": 11, "triangles": 4622, "min": [-0.46, 0, -0.265], "max": [0.46, 0.29, 0.26]},
+    "low": {"drawCalls": 11, "triangles": 4622, "min": [-0.46, 0, -0.265], "max": [0.46, 0.29, 0.26]}
+  },
+  "after": {
+    "high": {"drawCalls": 6, "triangles": 18046, "maxRadiusXZ": 0.522, "min": [-0.454, 0, -0.312], "max": [0.43, 0.518, 0.25],
+      "perMaterial": {"sashimi-geta": 2940, "sashimi-shiso": 1280, "sashimi-tuna": 3356, "sashimi-face": 2934, "sashimi-salmon": 3780, "sashimi-whitefish": 3756},
+      "warmTemplateBuildMs": [52, 67, 81]},
+    "low": {"drawCalls": 6, "triangles": 6502, "maxRadiusXZ": 0.522, "min": [-0.453, 0, -0.312], "max": [0.43, 0.516, 0.25],
+      "perMaterial": {"sashimi-geta": 1500, "sashimi-shiso": 440, "sashimi-tuna": 1096, "sashimi-face": 1054, "sashimi-salmon": 1220, "sashimi-whitefish": 1192},
+      "warmTemplateBuildMs": [28, 29, 24]}
+  },
+  "note": "Before: x/z footprint radius of the old board corner was about 0.528. Build times are from the task browser, measured with fresh cache keys after textures were warm; nigiri measured 45 to 94 ms high in the same page."
+}
