@@ -1,0 +1,5 @@
+{
+  "note": "check.html?only=dome run against the previous recipe (git HEAD before this change): largest height of any vertex above the closed hand-tray dome over hands of 1 to 10 cards.",
+  "high": { "poke": 0.0985, "hand": 10, "slot": [1.14, 0.35] },
+  "low": { "poke": 0.0985, "hand": 10, "slot": [1.14, 0.35] }
+}
