@@ -1,0 +1,214 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8" /><title>Tea geometry checks</title></head>
+<body>
+<script type="module">
+// Dev-only checks on the real merged tea meshes from createFood(), at both detail levels.
+// Usage on the Vite dev server: /evidence/polish/tea/check.html  (window.__check holds the JSON result)
+import * as THREE from '/node_modules/three/build/three.module.js';
+import { createFood, releaseFood, disposeFoodResources } from '/src/client/food.ts';
+
+// Recipe facts mirrored here only to split the merged meshes: stroke rings per detail, bead and dot tessellation,
+// and the segments round the tea's edge ring (the last ring of the tea mesh).
+const AROUND = { high: 10, low: 6 };
+const BEAD = { high: { rings: 6, around: 28 }, low: { rings: 3, around: 14 } };
+const DOTS = { high: { count: 8, rings: 4, around: 16 }, low: null };
+const TEA_SEGMENTS = { high: 80, low: 32 };
+
+const round = (v) => +v.toFixed(5);
+const summary = (values) => (values.length ? { min: round(Math.min(...values)), max: round(Math.max(...values)) } : null);
+const domeVertices = ({ rings, around }) => 1 + rings * around;
+
+const meshByMaterial = (food) => {
+  const out = {};
+  food.traverse((o) => { if (o.isMesh) out[o.material.name] = o; });
+  return out;
+};
+
+/** A double-sided copy of the triangles whose vertices all lie in [start, end), so rays from inside hit it too. */
+const twoSided = (mesh, start = 0, end = Infinity) => {
+  const index = mesh.geometry.index.array;
+  const keep = [];
+  for (let i = 0; i < index.length; i += 3) {
+    if ([0, 1, 2].every((k) => index[i + k] >= start && index[i + k] < end)) keep.push(index[i], index[i + 1], index[i + 2]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', mesh.geometry.getAttribute('position'));
+  g.setIndex(keep);
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+};
+
+const raycaster = new THREE.Raycaster();
+const origin = new THREE.Vector3(), dir = new THREE.Vector3();
+
+/** Hits straight out from the axis toward (x, z) at height y, nearest first. */
+const outward = (targets, x, y, z) => {
+  origin.set(0, y, 0);
+  dir.set(x, 0, z).normalize();
+  raycaster.set(origin, dir);
+  return raycaster.intersectObjects(targets, false);
+};
+
+/** Radius of the outermost surface straight out from the axis toward (x, z) at height y. */
+const outerAt = (targets, x, y, z) => {
+  const hits = outward(targets, x, y, z);
+  return hits.length ? hits[hits.length - 1].distance : null;
+};
+
+const vertexAt = (mesh, i) => new THREE.Vector3().fromBufferAttribute(mesh.geometry.getAttribute('position'), i);
+
+/** Signed radial distance of a vertex from the outermost surface under it (negative: inside the surface). */
+const clearance = (targets, p) => {
+  const w = outerAt(targets, p.x, p.y, p.z);
+  return w === null ? Infinity : Math.hypot(p.x, p.z) - w;
+};
+
+/** Strokes: per cross-section ring, both side vertices (the visible edges) must lie in or under the surface; the top is the highest vertex. */
+function checkStrokes(mesh, count, around, targets) {
+  const edges = [], tops = [];
+  for (let first = 0; first < count; first += around) {
+    const ring = Array.from({ length: around }, (_, k) => vertexAt(mesh, first + k));
+    const clear = ring.map((v) => clearance(targets, v));
+    edges.push(clear[0], clear[around / 2]);
+    tops.push(Math.max(...clear));
+  }
+  return { rings: count / around, edgeClearance: summary(edges), edgesStandingProud: edges.filter((c) => c > 0.0001).length, topClearance: summary(tops) };
+}
+
+/** Domes: the outline ring must sit in the surface and the centre must stand above it. */
+function checkDomes(mesh, start, domes, tess, targets) {
+  const size = domeVertices(tess);
+  const outline = [], centre = [];
+  for (let d = 0; d < domes; d++) {
+    const first = start + d * size;
+    centre.push(clearance(targets, vertexAt(mesh, first)));
+    for (let j = 0; j < tess.around; j++) outline.push(clearance(targets, vertexAt(mesh, first + size - tess.around + j)));
+  }
+  return { domes, outlineClearance: summary(outline), outlineStandingProud: outline.filter((c) => c > 0.0001).length, centreHeight: summary(centre) };
+}
+
+const geometryHash = (food) => {
+  let h = 0, n = 0, nan = 0;
+  food.traverse((o) => {
+    if (!o.isMesh) return;
+    const p = o.geometry.getAttribute('position').array;
+    for (let i = 0; i < p.length; i++) {
+      if (!Number.isFinite(p[i])) nan++;
+      h = (h + p[i] * ((i % 97) + 1)) % 1e6;
+    }
+    n += p.length;
+  });
+  return { hash: round(h), floats: n, nan };
+};
+
+const stats = (food) => {
+  let meshes = 0, triangles = 0;
+  food.traverse((o) => {
+    if (!o.isMesh) return;
+    meshes++;
+    triangles += o.geometry.index.count / 3;
+  });
+  return { meshes, triangles };
+};
+
+const result = { detail: {} };
+for (const detail of ['high', 'low']) {
+  const food = createFood('tea', undefined, { detail });
+  food.updateMatrixWorld(true);
+  const m = meshByMaterial(food);
+  const cup = m['tea-cup'], ink = m['tea-ink'], tongue = m['tea-tongue'], brew = m['tea-brew'];
+  const cupCount = cup.geometry.getAttribute('position').count;
+  const dotSpec = DOTS[detail];
+  const dotVertices = dotSpec ? dotSpec.count * domeVertices(dotSpec) : 0;
+  const wall = twoSided(cup, 0, cupCount - dotVertices);
+  const tongueSurface = twoSided(tongue);
+  const inkCount = ink.geometry.getAttribute('position').count;
+  const eyeVertices = domeVertices(BEAD[detail]);
+  const r = { stats: stats(food), materials: Object.keys(m).sort() };
+
+  // Strokes ride on the cup wall and, near the mouth, on the tongue: check them against the outermost of the two.
+  r.strokes = checkStrokes(ink, inkCount - eyeVertices, AROUND[detail], [wall, tongueSurface]);
+  r.openEye = checkDomes(ink, inkCount - eyeVertices, 1, BEAD[detail], [wall]);
+  r.tongue = checkDomes(tongue, 0, 1, BEAD[detail], [wall]);
+  r.dots = dotSpec ? checkDomes(cup, cupCount - dotVertices, dotSpec.count, dotSpec, [wall]) : 'painted only at this detail';
+
+  // Tea meets the inner wall without a gap and stays inside the outer wall. Every edge vertex and every edge chord
+  // midpoint (where the polygon sags inward most) is tested against the real wall at its own height and angle.
+  {
+    const pos = brew.geometry.getAttribute('position');
+    let minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      minY = Math.min(minY, pos.getY(i));
+      maxY = Math.max(maxY, pos.getY(i));
+    }
+    const segments = TEA_SEGMENTS[detail];
+    const first = pos.count - segments;
+    const intoInner = [], clearOfOuter = [], chordRadius = [], vertexRadius = [];
+    for (let j = 0; j < segments; j++) {
+      const a = vertexAt(brew, first + j), b = vertexAt(brew, first + ((j + 1) % segments));
+      for (const [p, isChord] of [[a, false], [a.clone().add(b).multiplyScalar(0.5), true]]) {
+        // Tea vertices can share an angle with a wall segment column; a ray along a mesh edge can slip between
+        // triangles, so aim 0.0001 rad off it. The wall radius changes by far less than the margins measured.
+        const r = Math.hypot(p.x, p.z), aim = Math.atan2(p.x, p.z) + 1e-4;
+        const hits = outward([wall], Math.sin(aim), p.y, Math.cos(aim));
+        intoInner.push(hits.length ? r - hits[0].distance : -Infinity);
+        clearOfOuter.push(hits.length ? hits[hits.length - 1].distance - r : -Infinity);
+        (isChord ? chordRadius : vertexRadius).push(r);
+      }
+    }
+    r.tea = {
+      edgeHeight: summary(Array.from({ length: segments }, (_, j) => vertexAt(brew, first + j).y)),
+      surface: { min: round(minY), max: round(maxY) },
+      vertexRadius: summary(vertexRadius),
+      chordMidRadius: summary(chordRadius),
+      // Positive: the edge reaches past the inner wall (no gap). Must hold at every vertex and chord midpoint.
+      pastInnerWall: summary(intoInner),
+      gaps: intoInner.filter((d) => d <= 0).length,
+      // Positive: the edge stays inside the outer wall.
+      insideOuterWall: summary(clearOfOuter),
+    };
+  }
+
+  // The cup stands on y = 0, centred on the axis.
+  const box = new THREE.Box3().setFromObject(food);
+  r.bounds = { min: box.min.toArray().map(round), max: box.max.toArray().map(round) };
+
+  // Every variant value builds the same model; clones share geometry and materials.
+  const base = geometryHash(food);
+  r.base = base;
+  r.variants = [undefined, 0, 1, 2, 7].map((variant) => {
+    const copy = createFood('tea', variant, { detail });
+    const h = geometryHash(copy);
+    releaseFood(copy);
+    return { variant: variant ?? 'none', same: h.hash === base.hash && h.floats === base.floats, nan: h.nan };
+  });
+  {
+    const a = createFood('tea', undefined, { detail }), b = createFood('tea', undefined, { detail });
+    const ma = [], mb = [];
+    a.traverse((o) => { if (o.isMesh) ma.push(o); });
+    b.traverse((o) => { if (o.isMesh) mb.push(o); });
+    r.clonesShareResources = ma.length === mb.length && ma.every((o, i) => o.geometry === mb[i].geometry && o.material === mb[i].material);
+    releaseFood(a);
+    releaseFood(b);
+  }
+  releaseFood(food);
+  result.detail[detail] = r;
+}
+
+// Cold build times: every resource is disposed first, so each sample repaints the glaze texture too.
+result.coldBuildMs = {};
+for (const detail of ['high', 'low']) {
+  const samples = [];
+  for (let i = 0; i < 6; i++) {
+    disposeFoodResources();
+    const t0 = performance.now();
+    releaseFood(createFood('tea', undefined, { detail }));
+    samples.push(+(performance.now() - t0).toFixed(1));
+  }
+  result.coldBuildMs[detail] = samples;
+}
+disposeFoodResources();
+window.__check = { ...result, done: true };
+</script>
+</body>
+</html>

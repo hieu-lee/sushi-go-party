@@ -1,0 +1,1 @@
+{"ok":true,"results":[{"name":"tea on plate and in hand","ok":true},{"name":"reduced-motion dome opens after idle","ok":true,"open":0.9972354571765812},{"name":"seat resources stay bounded across matches","ok":true,"geometries":[222,222,222]},{"name":"leave 2-seat transfer then reuse card id","ok":true},{"name":"leave 6-seat transfer then reuse card id","ok":true}]}
