@@ -131,7 +131,7 @@ instantly inside the `act` that completed it. After the last card of a round `ph
   with simultaneous finishers ranked by icons, tied finishers share the place and skip the next, finishers discard their uramaki
   (special order copies too), one player can win several places; end of round the leader takes the next unclaimed place.
   Tempura, sashimi, dumpling, eel, tofu, onigiri (multiple sets), edamame (max 4 per card), miso soup (2+ in a turn, by anyone,
-  incl. via chopsticks/spoon/menu/special order, are all discarded), soy sauce, tea, wasabi, chopsticks, spoon (variant choice,
+  incl. via chopsticks/spoon/menu/special order, are immediately discarded before the next bonus choice; discarded soups still count for later soups that turn), soy sauce, tea, wasabi, chopsticks, spoon (variant choice,
   nobody holds it -> discarded), menu (draw 4, not another menu, reshuffle rest), special order (all clarifications in the rulebook
   list incl. copying wasabi, flipped cards, special orders, chopsticks/spoon numbers, desserts), takeout box (previous turns only,
   special orders keep copying what they copied), pudding, green tea ice cream, fruit. Tie-break: most dessert cards, else shared win.
@@ -155,7 +155,7 @@ instantly inside the `act` that completed it. After the last card of a round `ph
 
 ## Validation
 
-`pnpm test:rules` (`tsx --test src/game/*.test.ts`): 110 tests, 0 failures after parent review corrections. `pnpm check` (tsc) clean for `src/game`.
+`pnpm test:rules` (`tsx --test src/game/*.test.ts`): 113 tests, 0 failures after parent review corrections. `pnpm check` (tsc) clean for `src/game`.
 
 * `setup.test.ts` menus (8 presets exact, all player-count limits), dealing per table size, hidden info, payload validation.
 * `scoring.test.ts` every dish scoring with the rulebook's own examples as literal expected values.

@@ -9,6 +9,79 @@ const LAB: Menu = { roll: 'uramaki', appetizers: ['tempura', 'sashimi', 'miso-so
 const F = 'sashimi';
 
 describe('miso soup', () => {
+  it('discards revealed soups before bonus copy choices in a complete legal round', () => {
+    const menu: Menu = { roll: 'uramaki', appetizers: ['miso-soup', 'eel', 'tofu'], specials: ['special-order', 'chopsticks'], dessert: 'pudding' };
+    let g = newGame(2, menu);
+    const ids = (state: GameState) => [...state.deck, ...state.discard, ...state.dessertPile,
+      ...state.players.flatMap((p) => [...p.hand, ...p.played, ...p.desserts])].map((c) => c.id).sort();
+    const originalIds = ids(g);
+    assert.equal(originalIds.length, 69);
+    const pool = [...g.deck, ...g.players.flatMap((p) => p.hand)];
+    const take = (spec: string) => {
+      const [type, variant] = spec.split(':');
+      const index = pool.findIndex((c) => c.type === type && (variant === undefined || c.variant === Number(variant)));
+      assert.ok(index >= 0, `missing physical card ${spec}`);
+      return pool.splice(index, 1)[0]!;
+    };
+    g.players[0]!.hand = ['tofu', 'chopsticks', 'uramaki:5', 'uramaki:3', 'miso-soup', 'nigiri:1', 'nigiri:1', 'nigiri:2', 'nigiri:3', 'special-order'].map(take);
+    g.players[1]!.hand = ['tofu', 'uramaki:5', 'uramaki:3', 'uramaki:4', 'nigiri:1', 'nigiri:1', 'nigiri:2', 'nigiri:2', 'miso-soup', 'nigiri:3'].map(take);
+    g.deck = pool;
+    assert.deepEqual(ids(g), originalIds);
+    for (const [p1, p2] of [['tofu', 'nigiri:1'], ['tofu', 'nigiri:1'], ['chopsticks', 'nigiri:1'],
+      ['uramaki:5', 'nigiri:1'], ['uramaki:5', 'nigiri:2'], ['uramaki:3', 'nigiri:2'],
+      ['uramaki:3', 'nigiri:2'], ['uramaki:4', 'nigiri:3']]) {
+      g = turn(g, { p1: p1!, p2: p2! });
+    }
+    const clashedId = getView(g, 'p1').hand.find((c) => c.type === 'miso-soup')!.id;
+    g = pick(g, 'p1', 'miso-soup', { chopsticks: true });
+    g = pick(g, 'p2', 'miso-soup');
+    assert.equal(getView(g, 'p1').choice?.kind, 'chopsticks');
+    assert.ok(g.players.every((p) => p.played.every((c) => c.as.type !== 'miso-soup')));
+    g = chop(g, 'p1', 'special-order');
+    const choice = getView(g, 'p1').choice;
+    assert.ok(choice?.kind === 'copy');
+    assert.deepEqual(choice.targets.map((c) => c.as.type), ['tofu', 'tofu']);
+    const before = structuredClone(g);
+    assert.throws(() => act(g, 'p1', { type: 'copy', cardId: clashedId }), GameRuleError);
+    assert.deepEqual(g, before, 'rejecting the discarded target leaves the choice intact');
+    g = act(g, 'p1', { type: 'copy', cardId: choice.targets[0]!.id });
+    g = turn(g, { p1: 'nigiri:3', p2: 'chopsticks' });
+    assert.equal(g.phase, 'round-end');
+    assert.equal(roundTotal(g, 1, 'p1'), 16, '13 uramaki + 3 nigiri; forced third tofu scores zero');
+    assert.deepEqual(ids(g), originalIds, 'all 69 selected cards remain conserved');
+  });
+
+  it('discards later soups after an earlier clash while another bonus is still pending', () => {
+    const menu: Menu = { roll: 'maki-roll', appetizers: ['miso-soup', 'eel', 'tofu'], specials: ['chopsticks', 'spoon'], dessert: 'pudding' };
+    let g = rig(newGame(3, menu), { p1: ['miso-soup', 'miso-soup', 'nigiri:1'], p2: ['miso-soup', 'nigiri:2', 'nigiri:1'], p3: ['eel', 'nigiri:3', 'nigiri:2'] });
+    g = rigPlayed(g, 'p1', [{ spec: 'chopsticks#1', turn: 1 }]);
+    g = rigPlayed(g, 'p3', [{ spec: 'spoon#4', turn: 1 }]);
+    g = pick(rigTurn(g, 2), 'p1', 'miso-soup', { chopsticks: true });
+    g = pick(g, 'p2', 'miso-soup');
+    g = pick(g, 'p3', 'eel', { spoon: true });
+    assert.equal(getView(g, 'p1').choice?.kind, 'chopsticks');
+    assert.equal(discardTypes(g).filter((t) => t === 'miso-soup').length, 2);
+    g = chop(g, 'p1', 'miso-soup');
+    assert.equal(getView(g, 'p3').choice?.kind, 'spoon');
+    assert.ok(g.players.every((p) => p.played.every((c) => c.as.type !== 'miso-soup')));
+    assert.equal(discardTypes(g).filter((t) => t === 'miso-soup').length, 3);
+    assert.deepEqual(getView(g, 'p3').lastReveal!.events.filter((e) => e.kind === 'miso-discard').map((e) => e.cardIds.length), [2, 1]);
+  });
+
+  it('discards a Special Order soup immediately but keeps its earlier-turn original', () => {
+    const menu: Menu = { roll: 'maki-roll', appetizers: ['miso-soup', 'eel', 'tofu'], specials: ['special-order', 'spoon'], dessert: 'pudding' };
+    let g = rig(newGame(3, menu), { p1: ['special-order', 'nigiri:1'], p2: ['miso-soup', 'nigiri:2'], p3: ['tofu', 'nigiri:3'] });
+    g = rigPlayed(g, 'p1', [{ spec: 'miso-soup', id: 'earlier-miso', turn: 1 }]);
+    g = rigPlayed(g, 'p3', [{ spec: 'spoon#4', turn: 1 }]);
+    g = pick(rigTurn(g, 2), 'p1', 'special-order', { copyId: 'earlier-miso' });
+    g = pick(g, 'p2', 'miso-soup');
+    g = pick(g, 'p3', 'tofu', { spoon: true });
+    assert.equal(getView(g, 'p3').choice?.kind, 'spoon');
+    assert.deepEqual(played(g, 'p1').map((c) => c.id), ['earlier-miso']);
+    assert.equal(played(g, 'p2').length, 0);
+    assert.deepEqual(discardTypes(g), ['miso-soup', 'special-order']);
+  });
+
   it('a lone miso soup stays and scores 3; soups on different turns both stay', () => {
     let g = rig(newGame(2, LAB), { p1: ['miso-soup', 'miso-soup'], p2: [F, F] });
     g = turn(g, { p1: 'miso-soup', p2: F });

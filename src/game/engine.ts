@@ -242,7 +242,20 @@ function playCard(state: GameState, p: PlayerState, c: Card, via: PlayVia, prese
   return null;
 }
 
-// --- Uramaki ---------------------------------------------------------------------------------------------
+// --- Instant scoring and discards ------------------------------------------------------------------------
+
+function checkMiso(state: GameState) {
+  // Discarded soups still count when another soup arrives later in the same turn.
+  const soupsPlayed = state.reveal!.plays.filter(({ card }) => !card.flipped && card.as.type === 'miso-soup');
+  if (soupsPlayed.length < 2) return;
+  const misos = state.players.flatMap((p) => p.played.filter((c) => !c.flipped && c.as.type === 'miso-soup' && c.turn === state.turn).map((c) => ({ p, c })));
+  if (misos.length === 0) return;
+  for (const { p, c } of misos) {
+    takePlayed(p, c.id);
+    state.discard.push(plain(c));
+  }
+  emit(state, { kind: 'miso-discard', cardIds: misos.map((m) => m.c.id), playerIds: [...new Set(misos.map((m) => m.p.id))] });
+}
 
 const URAMAKI_PLACES = [8, 5, 2] as const;
 const uramakiCards = (p: PlayerState) => p.played.filter((c) => !c.flipped && c.as.type === 'uramaki');
@@ -378,6 +391,7 @@ function answerPending(state: GameState, p: PlayerState, action: Action) {
     fail(`Expected a ${pending.kind} answer.`);
   }
   state.pending = next;
+  checkMiso(state);
   if (!next) {
     checkUramaki(state);
     advance(state);
@@ -433,7 +447,7 @@ function submitPick(state: GameState, p: PlayerState, a: PickAction) {
   if (state.players.every((x) => x.pick !== null)) resolveTurn(state);
 }
 
-/** Simultaneous reveal, then bonus actions by printed number, then miso check and hand passing. */
+/** Simultaneous reveal and instant effects, then bonus actions by printed number and hand passing. */
 function resolveTurn(state: GameState) {
   state.phase = 'actions';
   state.reveal = { round: state.round, turn: state.turn, plays: [], events: [] };
@@ -451,19 +465,12 @@ function resolveTurn(state: GameState) {
       enqueue(state, { kind: 'spoon', playerId: p.id, cardId: used.id, order: used.as.order ?? 0 });
     }
   }
+  checkMiso(state);
   checkUramaki(state);
   advance(state);
 }
 
 function finishTurn(state: GameState) {
-  const misos = state.players.flatMap((p) => p.played.filter((c) => !c.flipped && c.as.type === 'miso-soup' && c.turn === state.turn).map((c) => ({ p, c })));
-  if (misos.length > 1) {
-    for (const { p, c } of misos) {
-      takePlayed(p, c.id);
-      state.discard.push(plain(c));
-    }
-    emit(state, { kind: 'miso-discard', cardIds: misos.map((m) => m.c.id), playerIds: [...new Set(misos.map((m) => m.p.id))] });
-  }
   const hands = state.players.map((p) => p.hand);
   state.players.forEach((p, i) => {
     p.hand = hands[(i - 1 + hands.length) % hands.length]!;
