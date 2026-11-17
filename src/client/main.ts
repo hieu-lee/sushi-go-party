@@ -14,11 +14,11 @@ import type {
   CardAsk,
   ChoiceView,
   GameView,
+  Phase,
   PlayedCard,
   PublicPlayer,
+  Reveal,
   RevealEvent,
-  RoundScore,
-  ScoreItem,
 } from "../game/types";
 import {
   MAX_PLAYERS,
@@ -31,6 +31,14 @@ import type { RoomView } from "../shared/protocol";
 import { RequestError, RoomConnection } from "./connection";
 import type { ConnectionState } from "./connection";
 import { SushiScene } from "./scene";
+import {
+  ScoreShow,
+  TableFx,
+  planTally,
+  prefersReducedMotion,
+  tallyMarkup,
+} from "./score-animation";
+import type { SeatBadge } from "./score-animation";
 import {
   avatar,
   brand,
@@ -134,6 +142,20 @@ const sameAsk = (a: CardAsk, b: CardAsk): boolean =>
  * App state (UI-only; the server view is the single source of truth for the game)
  * ---------------------------------------------------------------------------------------------- */
 
+/** What this page last rendered, so effects only play for changes witnessed live. */
+type Seen =
+  | { kind: "none" }
+  | { kind: "lobby" }
+  | { kind: "game"; round: number; phase: Phase };
+
+/** How much of a turn's public reveal has already been narrated. */
+interface RevealMark {
+  round: number;
+  turn: number;
+  plays: number;
+  events: number;
+}
+
 interface UiState {
   name: string;
   joinCode: string;
@@ -161,7 +183,9 @@ interface UiState {
   entryError: string | null;
   lastEnded: ConnectionState["ended"];
   lastVoiceMessage: string | null;
-  revealKey: string | null;
+  /** Null until the first game view, so a reload or reconnect never replays old reveals. */
+  revealMark: RevealMark | null;
+  seen: Seen;
   focusAfterReveal: boolean;
 }
 
@@ -192,7 +216,8 @@ const ui: UiState = {
   entryError: null,
   lastEnded: null,
   lastVoiceMessage: null,
-  revealKey: null,
+  revealMark: null,
+  seen: { kind: "none" },
   focusAfterReveal: false,
 };
 
@@ -214,6 +239,13 @@ const uiEl = requireEl("ui");
 const toastEl = requireEl("toast");
 const announcerEl = requireEl("announcer");
 const loadingEl = requireEl("loading");
+const fx = new TableFx(requireEl("overlay"));
+const scoreShow = new ScoreShow({
+  settle: () => render(),
+  celebrate: (plan) => fx.celebrate(plan.menu),
+});
+/** Effects that need the freshly rendered DOM (seat positions). Flushed at the end of render. */
+const afterRender: (() => void)[] = [];
 
 const connection = new RoomConnection();
 const voice = new VoiceChat(connection, { container: appRoot });
@@ -286,14 +318,6 @@ function nameOf(room: RoomView, id: string): string {
     room.game?.players.find((p) => p.id === id)?.name ??
     room.players.find((p) => p.id === id)?.name ??
     "Someone"
-  );
-}
-
-function seatIndex(room: RoomView, id: string): number {
-  const players = room.game?.players ?? room.players;
-  return Math.max(
-    0,
-    players.findIndex((p) => p.id === id),
   );
 }
 
@@ -375,8 +399,16 @@ function choiceKeyOf(game: GameView): string {
   return `${game.round}:${game.turn}:${choice.kind}:${ids.join(",")}`;
 }
 
-/** Resets per-turn selections whenever the situation they referred to changed. */
-function reconcileGameState(room: RoomView, game: GameView): void {
+/**
+ * Resets per-turn selections whenever the situation they referred to changed. `fresh` is false while
+ * the link is down or a seat is being reclaimed: views may be missed then, so effects stay off until
+ * the first view after the gap, which is treated like a first view (settled, nothing replayed).
+ */
+function reconcileGameState(
+  room: RoomView,
+  game: GameView,
+  fresh: boolean,
+): void {
   const trayKey =
     game.phase === "draft" ? `${game.round}:${game.turn}` : ui.trayKey;
   if (trayKey !== ui.trayKey) {
@@ -408,6 +440,9 @@ function reconcileGameState(room: RoomView, game: GameView): void {
     ui.useWasabi = true;
   }
 
+  const seen: Seen = fresh ? ui.seen : { kind: "none" };
+  const watchedPlay =
+    seen.kind === "game" && (seen.phase === "draft" || seen.phase === "actions");
   const scoreKey =
     game.phase === "round-end" || game.phase === "finished"
       ? `${game.phase}:${game.round}`
@@ -415,23 +450,95 @@ function reconcileGameState(room: RoomView, game: GameView): void {
   if (scoreKey !== ui.scoreKey) {
     ui.scoreKey = scoreKey;
     ui.scoresOpen = scoreKey !== "";
+    fx.clear();
   }
+  scoreShow.track(
+    scoreKey,
+    planTally(game),
+    watchedPlay && !prefersReducedMotion(),
+  );
 
+  const newRound =
+    game.phase === "draft" &&
+    (seen.kind === "lobby" ||
+      (seen.kind === "game" && seen.round !== game.round));
+  if (newRound)
+    afterRender.push(() =>
+      fx.roundBanner(game.round, game.totalRounds || TOTAL_ROUNDS_FALLBACK),
+    );
+  ui.seen = fresh
+    ? { kind: "game", round: game.round, phase: game.phase }
+    : { kind: "none" };
+
+  if (fresh) narrateReveal(room, game);
+  else ui.revealMark = null;
+}
+
+const sameMark = (a: RevealMark, b: RevealMark): boolean =>
+  a.round === b.round &&
+  a.turn === b.turn &&
+  a.plays === b.plays &&
+  a.events === b.events;
+
+function markOf(reveal: Reveal | null): RevealMark {
+  return reveal
+    ? {
+        round: reveal.round,
+        turn: reveal.turn,
+        plays: reveal.plays.length,
+        events: reveal.events.length,
+      }
+    : { round: 0, turn: 0, plays: 0, events: 0 };
+}
+
+/** Narrates only the part of the public reveal this page has not shown yet. */
+function narrateReveal(room: RoomView, game: GameView): void {
   const reveal = game.lastReveal;
-  const revealKey = reveal
-    ? `${reveal.round}:${reveal.turn}:${reveal.events.length}:${reveal.plays.length}`
-    : "";
-  if (revealKey !== ui.revealKey) {
-    const hadView = ui.revealKey !== null;
-    ui.revealKey = revealKey;
-    if (hadView && reveal && reveal.events.length > 0) {
-      const text = reveal.events
-        .map((event) => eventText(room, event))
-        .join(". ");
-      toast(text);
-      announce(text);
-    }
+  const mark = markOf(reveal);
+  const prev = ui.revealMark;
+  ui.revealMark = mark;
+  if (prev === null || sameMark(prev, mark) || !reveal) return;
+  const sameTurn = prev.round === mark.round && prev.turn === mark.turn;
+  const plays = reveal.plays.slice(sameTurn ? prev.plays : 0);
+  const events = reveal.events.slice(sameTurn ? prev.events : 0);
+  if (events.length > 0) {
+    const text = events.map((event) => eventText(room, event)).join(". ");
+    toast(text);
+    announce(text);
   }
+  if (game.phase !== "draft" && game.phase !== "actions") return;
+  const points = new Map<string, number>();
+  for (const event of events)
+    if (event.kind === "uramaki")
+      points.set(event.playerId, (points.get(event.playerId) ?? 0) + event.points);
+  const players = game.players.filter(
+    (p) => plays.some((play) => play.playerId === p.id) || points.has(p.id),
+  );
+  if (players.length === 0) return;
+  afterRender.push(() => {
+    const badges = players.flatMap((p): SeatBadge[] => {
+      const seat = uiEl.querySelector(
+        `.seatbar [data-key="${CSS.escape(p.id)}"]`,
+      );
+      const anchor = seat?.querySelector(".avatar");
+      if (!seat || !anchor) return [];
+      return [
+        {
+          anchor,
+          score: seat.querySelector(".score"),
+          dishes: plays
+            .filter((play) => play.playerId === p.id)
+            .map((play) =>
+              play.card.flipped
+                ? { type: "flipped" }
+                : { type: play.card.as.type, variant: play.card.as.variant },
+            ),
+          points: points.get(p.id) ?? 0,
+        },
+      ];
+    });
+    fx.seatBadges(badges);
+  });
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -873,45 +980,26 @@ function choiceDialog(
   }
 }
 
-function scoreItems(items: readonly ScoreItem[]): string {
-  return items.length === 0
-    ? "<ul><li><span>Nothing scored</span><span>0</span></li></ul>"
-    : `<ul>${items.map((i) => `<li><span>${escape(i.label)}</span><span>${i.points > 0 ? "+" : ""}${i.points}</span></li>`).join("")}</ul>`;
-}
-
 function scoreDialog(room: RoomView, game: GameView): string {
-  const finished = game.phase === "finished";
+  const plan = scoreShow.plan;
+  if (!plan) return "";
   const isHost = room.hostId === room.selfId;
-  const round: RoundScore | undefined =
-    game.roundScores.find((r) => r.round === game.round) ??
-    game.roundScores[game.roundScores.length - 1];
-  const ranked = [...game.players].sort((a, b) => b.score - a.score);
-  const rows = ranked
-    .map((p) => {
-      const rs = round?.players.find((s) => s.playerId === p.id);
-      const dessert = finished
-        ? game.dessertScores?.find((s) => s.playerId === p.id)
-        : undefined;
-      const items = [...(rs?.items ?? []), ...(dessert?.items ?? [])];
-      const winner = game.winners.includes(p.id);
-      const gain = (rs?.total ?? 0) + (dessert?.total ?? 0);
-      return `<details class="score-detail"><summary class="score-row">${avatar(p.name, seatIndex(room, p.id))}<span class="name">${winner ? icon("crown").replace("<svg", '<svg class="crown"') : ""}${escape(p.name)}${p.id === room.selfId ? " (you)" : ""}</span><span class="gain">${gain >= 0 ? "+" : ""}${gain}</span><strong>${p.score}</strong></summary>${scoreItems(items)}</details>`;
-    })
-    .join("");
-  const winners = game.winners.map((id) => nameOf(room, id)).join(" & ");
-  const action = finished
+  const tally = tallyMarkup(plan, {
+    elapsed: scoreShow.elapsed(),
+    selfId: room.selfId,
+  });
+  const host = escape(nameOf(room, room.hostId));
+  const action = plan.final
     ? isHost
-      ? `<button class="primary coral" type="button" data-action="back-lobby">${icon("arrow")} Back to the lobby</button>`
-      : `<p class="vote-line" role="status">Waiting for ${escape(nameOf(room, room.hostId))} to reset the table.</p>`
+      ? `<button class="primary coral" type="button" data-action="back-lobby" data-autofocus>${icon("arrow")} Back to the lobby</button>`
+      : `<p class="vote-line" role="status">Waiting for ${host} to reset the table.</p>`
     : isHost
-      ? `<button class="primary coral" type="button" data-action="next-round" data-autofocus>${icon("arrow")} Next round</button>`
-      : `<p class="vote-line" role="status">Waiting for ${escape(nameOf(room, room.hostId))} to start round ${game.round + 1}.</p>`;
-  const title = finished
-    ? winners
-      ? `${winners} won!`
-      : "Final scores"
-    : `Round ${game.round} scores`;
-  return `<div class="modal-shade"><section class="score-card" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="scores" data-panel><div class="eyebrow">${icon(finished ? "crown" : "star")} ${finished ? "GAME OVER" : `ROUND ${game.round} OF ${game.totalRounds}`}</div><h2 id="dlg-title" tabindex="-1">${escape(title)}</h2>${rows}${action}<button class="small-button" type="button" data-action="close-scores">Look at the table</button></section></div>`;
+      ? `<button class="primary coral" type="button" data-action="next-round" data-autofocus${ui.busy ? " disabled" : ""}>${icon("arrow")} Next round</button>`
+      : `<p class="vote-line" role="status">Waiting for ${host} to start round ${game.round + 1}.</p>`;
+  const skip = tally.settled
+    ? ""
+    : `<button class="small-button" type="button" data-action="skip-tally">Skip to totals</button>`;
+  return `<div class="modal-shade"><section class="score-card tally-card${tally.settled ? " settled" : ""}" style="${tally.style}" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="scores" data-panel>${tally.head}${tally.board}<div class="tally-actions">${action}</div><div class="tally-links">${skip}<button class="small-button" type="button" data-action="close-scores">Look at the table</button></div></section></div>`;
 }
 
 function customDialog(room: RoomView): string {
@@ -1062,12 +1150,16 @@ function render(): void {
   const game = room?.game ?? null;
   const voiceState = voice.state;
 
-  if (room && game) reconcileGameState(room, game);
+  const fresh = state.link === "online" && !state.resuming;
+  if (room && game) reconcileGameState(room, game, fresh);
   else {
     ui.inspectedPlayer = null;
     ui.trayKey = "";
     ui.scoreKey = "";
-    ui.revealKey = null;
+    ui.revealMark = null;
+    ui.seen = room && fresh ? { kind: "lobby" } : { kind: "none" };
+    scoreShow.track("", null, false);
+    fx.clear();
   }
 
   const dialog = activeDialog(room);
@@ -1093,6 +1185,8 @@ function render(): void {
   const dlg = dialogHtml(dialog, room);
   uiEl.className = `${screenClass}${ui.busy ? " connecting" : ""}`;
   uiEl.innerHTML = `${screen}${banner}${dlg}`;
+  if (dialog !== null && wasOpen === dialog)
+    uiEl.querySelector(".modal-shade")?.classList.add("steady");
   const paper = uiEl.querySelector<HTMLElement>(".paper-menu");
   if (paper) {
     if (ui.menuClosing) paper.classList.add("leaving");
@@ -1133,6 +1227,8 @@ function render(): void {
 
   syncScene(room, game, dialog !== null);
   syncHeldMenu();
+  scoreShow.attach(uiEl);
+  for (const effect of afterRender.splice(0)) effect();
   loadingEl.classList.add("done");
   window.setTimeout(() => loadingEl.remove(), 700);
 }
@@ -1221,7 +1317,7 @@ function closeMenu(): void {
       ui.menuClosing = false;
       render();
     },
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 350,
+    prefersReducedMotion() ? 0 : 350,
   );
 }
 
@@ -1314,7 +1410,7 @@ function resetLocalGameState(): void {
       false;
   ui.selected = ui.chopsticks = ui.spoon = ui.copyId = null;
   ui.choiceKey = ui.trayKey = ui.scoreKey = "";
-  ui.revealKey = null;
+  ui.revealMark = null;
   ui.choiceSel = [];
   ui.askSel = null;
 }
@@ -1605,6 +1701,10 @@ const handlers = {
     ui.scoresOpen = false;
     render();
   },
+  "skip-tally": () => {
+    scoreShow.skip();
+    render();
+  },
   "next-round": () => void run(() => connection.next()),
   "back-lobby": () => void run(() => connection.next()),
 } satisfies Record<string, Handler>;
@@ -1750,6 +1850,8 @@ window.addEventListener("pageshow", (event) => {
 window.addEventListener("pagehide", () => {
   voice.dispose();
   scene?.dispose();
+  scoreShow.dispose();
+  fx.dispose();
 });
 
 void (async () => {

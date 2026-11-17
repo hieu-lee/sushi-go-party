@@ -1,0 +1,1434 @@
+{
+ "runA": {
+  "description": "2 players, Dinner for Two, fresh room; host holds each tally 9 s; guest leaves tallies open. Uramaki mid-round points, Menu choice, fruit dessert steps.",
+  "guest": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 73
+     },
+     {
+      "name": "Nori",
+      "score": 50
+     }
+    ],
+    "rounds": [
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "reveal-tray": 10,
+     "select-special": 1,
+     "play": 10,
+     "select-card": 9
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 3|final",
+     "title": "Maki wins!",
+     "live": true,
+     "settleMs": 7688,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 73,
+       "gain": 35,
+       "tokens": 6,
+       "tokenSum": 35,
+       "seatScore": 73
+      },
+      {
+       "name": "Nori",
+       "score": 50,
+       "gain": 15,
+       "tokens": 7,
+       "tokenSum": 15,
+       "seatScore": 50
+      }
+     ]
+    }
+   ],
+   "banners": [],
+   "badges": 18,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 0,
+   "problems": []
+  },
+  "host": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 73
+     },
+     {
+      "name": "Nori",
+      "score": 50
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [
+     "Menu! Order one dish"
+    ],
+    "actions": {
+     "reveal-tray": 30,
+     "select-special": 4,
+     "play": 30,
+     "choose": 2,
+     "confirm-choice": 2,
+     "select-card": 26,
+     "next-round": 2
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": true,
+     "settleMs": 5075,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 23,
+       "gain": 23,
+       "tokens": 5,
+       "tokenSum": 23,
+       "seatScore": 23
+      },
+      {
+       "name": "Nori",
+       "score": 14,
+       "gain": 14,
+       "tokens": 4,
+       "tokenSum": 14,
+       "seatScore": 14
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": true,
+     "settleMs": 5112,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 38,
+       "gain": 15,
+       "tokens": 5,
+       "tokenSum": 15,
+       "seatScore": 38
+      },
+      {
+       "name": "Nori",
+       "score": 35,
+       "gain": 21,
+       "tokens": 4,
+       "tokenSum": 21,
+       "seatScore": 35
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "You win!",
+     "live": true,
+     "settleMs": 7856,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 73,
+       "gain": 35,
+       "tokens": 6,
+       "tokenSum": 35,
+       "seatScore": 73
+      },
+      {
+       "name": "Nori",
+       "score": 50,
+       "gain": 15,
+       "tokens": 7,
+       "tokenSum": 15,
+       "seatScore": 50
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round1",
+     "at": 50
+    },
+    {
+     "text": "Round2",
+     "at": 11211
+    },
+    {
+     "text": "Final round3",
+     "at": 21413
+    }
+   ],
+   "badges": 56,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 0,
+   "problems": []
+  }
+ },
+ "runB": {
+  "description": "Rematch in the same room; host continues immediately, so the guest's live round tallies are cancelled mid-animation (leftLive ms).",
+  "guest": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 71
+     },
+     {
+      "name": "Nori",
+      "score": 52
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [
+     "Menu! Order one dish"
+    ],
+    "actions": {
+     "reveal-tray": 30,
+     "select-card": 26,
+     "play": 30,
+     "select-special": 4,
+     "choose": 2,
+     "confirm-choice": 2
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": true,
+     "settleMs": null,
+     "left": 92.5,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 23,
+       "gain": 23,
+       "tokens": 4,
+       "tokenSum": 23,
+       "seatScore": 23
+      },
+      {
+       "name": "Nori",
+       "score": 19,
+       "gain": 19,
+       "tokens": 4,
+       "tokenSum": 19,
+       "seatScore": 19
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": true,
+     "settleMs": null,
+     "left": 25.5,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 46,
+       "gain": 23,
+       "tokens": 5,
+       "tokenSum": 23,
+       "seatScore": 46
+      },
+      {
+       "name": "Nori",
+       "score": 38,
+       "gain": 19,
+       "tokens": 5,
+       "tokenSum": 19,
+       "seatScore": 38
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "Maki wins!",
+     "live": true,
+     "settleMs": 7735,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 71,
+       "gain": 25,
+       "tokens": 8,
+       "tokenSum": 25,
+       "seatScore": 71
+      },
+      {
+       "name": "Nori",
+       "score": 52,
+       "gain": 14,
+       "tokens": 7,
+       "tokenSum": 14,
+       "seatScore": 52
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round2",
+     "at": 896
+    },
+    {
+     "text": "Final round3",
+     "at": 1355
+    }
+   ],
+   "badges": 56,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 0,
+   "problems": []
+  }
+ },
+ "runC": {
+  "description": "Fresh room after a server restart; host holds 45 s; guest page reloaded during the round 1 tally (reconnect into round-end: first sight settled, no animations, no effects).",
+  "guest": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 69
+     },
+     {
+      "name": "Nori",
+      "score": 63
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "reveal-tray": 20,
+     "select-card": 20,
+     "play": 20
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": false,
+     "settleMs": null,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 23,
+       "gain": 23,
+       "tokens": 6,
+       "tokenSum": 23,
+       "seatScore": 23
+      },
+      {
+       "name": "Nori",
+       "score": 18,
+       "gain": 18,
+       "tokens": 5,
+       "tokenSum": 18,
+       "seatScore": 18
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": true,
+     "settleMs": 5713,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 49,
+       "gain": 26,
+       "tokens": 4,
+       "tokenSum": 26,
+       "seatScore": 49
+      },
+      {
+       "name": "Nori",
+       "score": 39,
+       "gain": 21,
+       "tokens": 6,
+       "tokenSum": 21,
+       "seatScore": 39
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "Maki wins!",
+     "live": true,
+     "settleMs": 6925,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 69,
+       "gain": 20,
+       "tokens": 6,
+       "tokenSum": 20,
+       "seatScore": 69
+      },
+      {
+       "name": "Nori",
+       "score": 63,
+       "gain": 24,
+       "tokens": 4,
+       "tokenSum": 24,
+       "seatScore": 63
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round2",
+     "at": 20796
+    },
+    {
+     "text": "Final round3",
+     "at": 66910
+    }
+   ],
+   "badges": 36,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 0,
+   "problems": []
+  },
+  "host": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 69
+     },
+     {
+      "name": "Nori",
+      "score": 63
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "reveal-tray": 30,
+     "select-card": 30,
+     "play": 30,
+     "next-round": 2
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": true,
+     "settleMs": 5904,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 23,
+       "gain": 23,
+       "tokens": 6,
+       "tokenSum": 23,
+       "seatScore": 23
+      },
+      {
+       "name": "Nori",
+       "score": 18,
+       "gain": 18,
+       "tokens": 5,
+       "tokenSum": 18,
+       "seatScore": 18
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": true,
+     "settleMs": 5838,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 49,
+       "gain": 26,
+       "tokens": 4,
+       "tokenSum": 26,
+       "seatScore": 49
+      },
+      {
+       "name": "Nori",
+       "score": 39,
+       "gain": 21,
+       "tokens": 6,
+       "tokenSum": 21,
+       "seatScore": 39
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "You win!",
+     "live": true,
+     "settleMs": 6911,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 69,
+       "gain": 20,
+       "tokens": 6,
+       "tokenSum": 20,
+       "seatScore": 69
+      },
+      {
+       "name": "Nori",
+       "score": 63,
+       "gain": 24,
+       "tokens": 4,
+       "tokenSum": 24,
+       "seatScore": 63
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round1",
+     "at": 34
+    },
+    {
+     "text": "Round2",
+     "at": 46126
+    },
+    {
+     "text": "Final round3",
+     "at": 92237
+    }
+   ],
+   "badges": 54,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 42,
+   "problems": []
+  }
+ },
+ "runD": {
+  "description": "Both seats with emulated prefers-reduced-motion (matchMedia override plus the stylesheet rule). All tallies settled at first sight, no confetti, banner and badges opacity-only. Ended in a two-way tie for the win.",
+  "reduced-guest": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 54
+     },
+     {
+      "name": "Nori",
+      "score": 54
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "reveal-tray": 30,
+     "select-card": 30,
+     "play": 30
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": false,
+     "settleMs": null,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 20,
+       "gain": 20,
+       "tokens": 5,
+       "tokenSum": 20,
+       "seatScore": 20
+      },
+      {
+       "name": "Maki",
+       "score": 16,
+       "gain": 16,
+       "tokens": 5,
+       "tokenSum": 16,
+       "seatScore": 16
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": false,
+     "settleMs": null,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 37,
+       "gain": 17,
+       "tokens": 4,
+       "tokenSum": 17,
+       "seatScore": 37
+      },
+      {
+       "name": "Maki",
+       "score": 32,
+       "gain": 16,
+       "tokens": 6,
+       "tokenSum": 16,
+       "seatScore": 32
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "Maki & You win!",
+     "live": false,
+     "settleMs": null,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 54,
+       "gain": 22,
+       "tokens": 6,
+       "tokenSum": 22,
+       "seatScore": 54
+      },
+      {
+       "name": "Nori",
+       "score": 54,
+       "gain": 17,
+       "tokens": 6,
+       "tokenSum": 17,
+       "seatScore": 54
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round1",
+     "at": 6878
+    },
+    {
+     "text": "Round2",
+     "at": 11133
+    },
+    {
+     "text": "Final round3",
+     "at": 14986
+    }
+   ],
+   "badges": 54,
+   "confetti": 0,
+   "maxLayer": 19,
+   "layerNow": 0,
+   "problems": []
+  },
+  "reduced-host": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 54
+     },
+     {
+      "name": "Nori",
+      "score": 54
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "reveal-tray": 30,
+     "select-card": 30,
+     "play": 30,
+     "next-round": 2
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": false,
+     "settleMs": null,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 20,
+       "gain": 20,
+       "tokens": 5,
+       "tokenSum": 20,
+       "seatScore": 20
+      },
+      {
+       "name": "Maki",
+       "score": 16,
+       "gain": 16,
+       "tokens": 5,
+       "tokenSum": 16,
+       "seatScore": 16
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": false,
+     "settleMs": null,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 37,
+       "gain": 17,
+       "tokens": 4,
+       "tokenSum": 17,
+       "seatScore": 37
+      },
+      {
+       "name": "Maki",
+       "score": 32,
+       "gain": 16,
+       "tokens": 6,
+       "tokenSum": 16,
+       "seatScore": 32
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "You & Nori win!",
+     "live": false,
+     "settleMs": null,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 54,
+       "gain": 22,
+       "tokens": 6,
+       "tokenSum": 22,
+       "seatScore": 54
+      },
+      {
+       "name": "Nori",
+       "score": 54,
+       "gain": 17,
+       "tokens": 6,
+       "tokenSum": 17,
+       "seatScore": 54
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round1",
+     "at": 37
+    },
+    {
+     "text": "Round2",
+     "at": 4290
+    },
+    {
+     "text": "Final round3",
+     "at": 8142
+    }
+   ],
+   "badges": 54,
+   "confetti": 0,
+   "maxLayer": 19,
+   "layerNow": 0,
+   "problems": [],
+   "fxKinds": {
+    "fx-banner:opacity": 3,
+    "fx-badge:opacity": 54
+   }
+  }
+ },
+ "runE": {
+  "description": "Final regression match after the last code change; round 2 ended in a tie on points.",
+  "guest": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Nori",
+      "score": 66
+     },
+     {
+      "name": "Maki",
+      "score": 46
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "reveal-tray": 30,
+     "select-card": 30,
+     "play": 30
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": true,
+     "settleMs": 5870,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 15,
+       "gain": 15,
+       "tokens": 5,
+       "tokenSum": 15,
+       "seatScore": 15
+      },
+      {
+       "name": "Nori",
+       "score": 13,
+       "gain": 13,
+       "tokens": 6,
+       "tokenSum": 13,
+       "seatScore": 13
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": true,
+     "settleMs": 5134,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 31,
+       "gain": 16,
+       "tokens": 5,
+       "tokenSum": 16,
+       "seatScore": 31
+      },
+      {
+       "name": "Nori",
+       "score": 31,
+       "gain": 18,
+       "tokens": 4,
+       "tokenSum": 18,
+       "seatScore": 31
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "Nori wins!",
+     "live": true,
+     "settleMs": 6864,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 66,
+       "gain": 35,
+       "tokens": 6,
+       "tokenSum": 35,
+       "seatScore": 66
+      },
+      {
+       "name": "Maki",
+       "score": 46,
+       "gain": 15,
+       "tokens": 5,
+       "tokenSum": 15,
+       "seatScore": 46
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round2",
+     "at": 9279
+    },
+    {
+     "text": "Final round3",
+     "at": 17162
+    }
+   ],
+   "badges": 54,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 0,
+   "problems": []
+  },
+  "host": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Nori",
+      "score": 66
+     },
+     {
+      "name": "Maki",
+      "score": 46
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "reveal-tray": 30,
+     "select-card": 30,
+     "play": 30,
+     "next-round": 2
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": true,
+     "settleMs": 5805,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 15,
+       "gain": 15,
+       "tokens": 5,
+       "tokenSum": 15,
+       "seatScore": 15
+      },
+      {
+       "name": "Nori",
+       "score": 13,
+       "gain": 13,
+       "tokens": 6,
+       "tokenSum": 13,
+       "seatScore": 13
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": true,
+     "settleMs": 5006,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 31,
+       "gain": 16,
+       "tokens": 5,
+       "tokenSum": 16,
+       "seatScore": 31
+      },
+      {
+       "name": "Nori",
+       "score": 31,
+       "gain": 18,
+       "tokens": 4,
+       "tokenSum": 18,
+       "seatScore": 31
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "You win!",
+     "live": true,
+     "settleMs": 6978,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 66,
+       "gain": 35,
+       "tokens": 6,
+       "tokenSum": 35,
+       "seatScore": 66
+      },
+      {
+       "name": "Maki",
+       "score": 46,
+       "gain": 15,
+       "tokens": 5,
+       "tokenSum": 15,
+       "seatScore": 46
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round2",
+     "at": 7942
+    },
+    {
+     "text": "Final round3",
+     "at": 15824
+    }
+   ],
+   "badges": 54,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 0,
+   "problems": []
+  }
+ },
+ "reconnectRoundEnd": {
+  "description": "runC guest reload during the host-held round 1 tally",
+  "firstSight": "settled",
+  "skipButton": false,
+  "cardAnimations": 0,
+  "fxLayerChildren": 0,
+  "fxLayerChildrenAfter3s": 0,
+  "rows": [
+   "Maki:23/23",
+   "Nori:18/18"
+  ]
+ },
+ "runF": {
+  "description": "Socket reconnect gap: guest picked the last card of round 1, went offline (network emulation), host ended the round, guest came back. The guest's round 1 tally appeared settled (no skip, no effects) while the host's was live; later rounds animated on both. Host seat used a 390x844 viewport.",
+  "host-mobile": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 42
+     },
+     {
+      "name": "Nori",
+      "score": 41
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "next-round": 2,
+     "reveal-tray": 20,
+     "select-card": 20,
+     "play": 20
+    }
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": true,
+     "settleMs": 5928,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 18,
+       "gain": 18,
+       "tokens": 5,
+       "tokenSum": 18,
+       "seatScore": 18
+      },
+      {
+       "name": "Maki",
+       "score": 17,
+       "gain": 17,
+       "tokens": 6,
+       "tokenSum": 17,
+       "seatScore": 17
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": true,
+     "settleMs": 5844,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 29,
+       "gain": 11,
+       "tokens": 5,
+       "tokenSum": 11,
+       "seatScore": 29
+      },
+      {
+       "name": "Maki",
+       "score": 25,
+       "gain": 8,
+       "tokens": 4,
+       "tokenSum": 8,
+       "seatScore": 25
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "Maki wins!",
+     "live": true,
+     "settleMs": 6957,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 42,
+       "gain": 17,
+       "tokens": 5,
+       "tokenSum": 17,
+       "seatScore": 42
+      },
+      {
+       "name": "Nori",
+       "score": 41,
+       "gain": 12,
+       "tokens": 5,
+       "tokenSum": 12,
+       "seatScore": 41
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round1",
+     "at": 57
+    },
+    {
+     "text": "Round2",
+     "at": 64943
+    },
+    {
+     "text": "Final round3",
+     "at": 73799
+    }
+   ],
+   "badges": 54,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 0,
+   "problems": [],
+   "viewport": [
+    390,
+    844
+   ]
+  },
+  "guest-reconnect": {
+   "res": {
+    "ok": true,
+    "phase": "finished",
+    "scores": [
+     {
+      "name": "Maki",
+      "score": 42
+     },
+     {
+      "name": "Nori",
+      "score": 41
+     }
+    ],
+    "rounds": [
+     1,
+     2,
+     3
+    ],
+    "choices": [],
+    "actions": {
+     "reveal-tray": 20,
+     "select-card": 20,
+     "play": 20
+    }
+   },
+   "firstTallyAfterReconnect": {
+    "settled": true,
+    "skip": false,
+    "banner": true,
+    "anims": 1,
+    "fx": 0
+   },
+   "tallies": [
+    {
+     "key": "Round 1|round",
+     "title": "Round 1",
+     "live": false,
+     "settleMs": null,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 18,
+       "gain": 18,
+       "tokens": 5,
+       "tokenSum": 18,
+       "seatScore": 18
+      },
+      {
+       "name": "Maki",
+       "score": 17,
+       "gain": 17,
+       "tokens": 6,
+       "tokenSum": 17,
+       "seatScore": 17
+      }
+     ]
+    },
+    {
+     "key": "Round 2|round",
+     "title": "Round 2",
+     "live": true,
+     "settleMs": 5717,
+     "left": null,
+     "rows": [
+      {
+       "name": "Nori",
+       "score": 29,
+       "gain": 11,
+       "tokens": 5,
+       "tokenSum": 11,
+       "seatScore": 29
+      },
+      {
+       "name": "Maki",
+       "score": 25,
+       "gain": 8,
+       "tokens": 4,
+       "tokenSum": 8,
+       "seatScore": 25
+      }
+     ]
+    },
+    {
+     "key": "Round 3|final",
+     "title": "You win!",
+     "live": true,
+     "settleMs": 6809,
+     "left": null,
+     "rows": [
+      {
+       "name": "Maki",
+       "score": 42,
+       "gain": 17,
+       "tokens": 5,
+       "tokenSum": 17,
+       "seatScore": 42
+      },
+      {
+       "name": "Nori",
+       "score": 41,
+       "gain": 12,
+       "tokens": 5,
+       "tokenSum": 12,
+       "seatScore": 41
+      }
+     ]
+    }
+   ],
+   "banners": [
+    {
+     "text": "Round1",
+     "at": 3314
+    },
+    {
+     "text": "Round2",
+     "at": 68198
+    },
+    {
+     "text": "Final round3",
+     "at": 77040
+    }
+   ],
+   "badges": 54,
+   "confetti": 42,
+   "maxLayer": 42,
+   "layerNow": 0,
+   "problems": []
+  }
+ },
+ "layout": {
+  "description": "checkTallyLayout() from scripts/verify-scoring-browser.js: synthetic settled tallies for 2-8 seats with up to 12 tokens and a long name, rendered with the real module and stylesheet.",
+  "desktop": {
+   "viewport": [
+    1440,
+    900
+   ],
+   "results": [
+    {
+     "seats": 2,
+     "final": false,
+     "height": 380,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    },
+    {
+     "seats": 3,
+     "final": true,
+     "height": 450,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    },
+    {
+     "seats": 5,
+     "final": true,
+     "height": 590,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    },
+    {
+     "seats": 6,
+     "final": false,
+     "height": 612,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    },
+    {
+     "seats": 8,
+     "final": true,
+     "height": 736,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    }
+   ]
+  },
+  "mobile": {
+   "viewport": [
+    390,
+    844
+   ],
+   "results": [
+    {
+     "seats": 2,
+     "final": false,
+     "height": 346,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    },
+    {
+     "seats": 3,
+     "final": true,
+     "height": 423,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    },
+    {
+     "seats": 5,
+     "final": true,
+     "height": 555,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    },
+    {
+     "seats": 6,
+     "final": false,
+     "height": 562,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    },
+    {
+     "seats": 8,
+     "final": true,
+     "height": 689,
+     "scrolls": false,
+     "horizontalOverflow": false,
+     "problems": []
+    }
+   ]
+  }
+ }
+}

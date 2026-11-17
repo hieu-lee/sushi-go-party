@@ -1,6 +1,8 @@
 // Task-owned browser identities only. Start in each seated page, then await
 // window.sushiUiProof.finished. All actions go through the rendered controls.
-export default function verifyGameUi({ bonuses = true, preferSpecials = true } = {}) {
+// `scoreHoldMs` keeps each round's tally on screen before the host continues (0: continue at once,
+// which also exercises advancing mid-animation). `closeScores: false` leaves a guest's tally open.
+export default function verifyGameUi({ bonuses = true, preferSpecials = true, scoreHoldMs = 0, closeScores = true } = {}) {
   window.sushiUiProof?.cancel();
   const root = document.getElementById("ui");
   if (!root) throw new Error("Open the running game first.");
@@ -9,6 +11,9 @@ export default function verifyGameUi({ bonuses = true, preferSpecials = true } =
   const choicesSeen = new Set();
   let queued = false;
   let stopped = false;
+  let holdUntil = 0;
+  let holdKey = "";
+  let holdTimer;
   let resolveResult;
   const finished = new Promise((resolve) => {
     resolveResult = resolve;
@@ -18,6 +23,7 @@ export default function verifyGameUi({ bonuses = true, preferSpecials = true } =
     stopped = true;
     observer.disconnect();
     clearTimeout(deadline);
+    clearTimeout(holdTimer);
     resolveResult({ ...result, rounds: [...rounds], choices: [...choicesSeen], actions });
   };
   const click = (selector) => {
@@ -35,8 +41,8 @@ export default function verifyGameUi({ bonuses = true, preferSpecials = true } =
     const round = status.match(/Round (\d) of/);
     if (round) rounds.add(Number(round[1]));
     if (/\bFinal\b/.test(status)) {
-      const scores = [...root.querySelectorAll(".score-detail summary")].map(
-        (el) => ({ name: el.querySelector('.name').textContent.replace(' (you)', '').trim(), score: Number(el.querySelector('strong').textContent) }),
+      const scores = [...root.querySelectorAll("[data-tally-row]")].map(
+        (el) => ({ name: el.dataset.name, score: Number(el.querySelector('.tally-total').dataset.score) }),
       );
       return end({ ok: true, phase: "finished", scores });
     }
@@ -48,8 +54,21 @@ export default function verifyGameUi({ bonuses = true, preferSpecials = true } =
       click('[data-action="choose-ask"]:not([disabled])');
       return;
     }
+    if (scoreHoldMs > 0 && root.querySelector('[data-action="next-round"]:not([disabled])')) {
+      const key = status;
+      if (key !== holdKey) {
+        holdKey = key;
+        holdUntil = performance.now() + scoreHoldMs;
+      }
+      const wait = holdUntil - performance.now();
+      if (wait > 0) {
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(schedule, wait + 10);
+        return;
+      }
+    }
     if (click('[data-action="next-round"]:not([disabled])')) return;
-    if (click('[data-action="close-scores"]')) return;
+    if (closeScores && click('[data-action="close-scores"]')) return;
     if (click('[data-action="start"]:not([disabled])')) return;
     if (click('[data-action="reveal-tray"]')) return;
     if (bonuses && root.querySelector('[data-action="play"]:not([disabled])') && !root.querySelector('[data-action="toggle-chopsticks"][aria-pressed="true"], [data-action="toggle-spoon"][aria-pressed="true"]')) {
@@ -75,10 +94,10 @@ export default function verifyGameUi({ bonuses = true, preferSpecials = true } =
     () =>
       end({
         ok: false,
-        error: "UI did not finish within 90 seconds",
+        error: "UI did not finish in time",
         text: root.innerText.slice(-500),
       }),
-    90000,
+    90000 + scoreHoldMs * 3,
   );
   window.sushiUiProof = {
     finished,

@@ -1,0 +1,669 @@
+/* Score tally, round banner, seat badges and celebration. Timing comes from score-animation.ts:
+   `--t0` is minus the show's elapsed time, so re-rendered markup resumes mid-animation. */
+
+.tally-card {
+  --row-h: 70px;
+  --gold: #d0a445;
+  width: min(560px, 94vw);
+  padding: 28px 30px 20px;
+}
+.tally-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.tally-dots b {
+  width: 8px;
+  height: 8px;
+}
+.score-card h2.tally-title {
+  display: grid;
+  margin: 10px 0 0;
+  line-height: 1.05;
+}
+.tally-title > span {
+  grid-area: 1 / 1;
+}
+.tally-title:focus {
+  outline: none;
+}
+
+/* Spotlight: the dish being scored right now. */
+.tally-spot {
+  position: relative;
+  flex-shrink: 0;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #fffdf6 0 45%, #f1e5c9 100%);
+  box-shadow:
+    inset 0 0 0 1.5px #173d3526,
+    inset 0 -7px 12px #c4ab7a30,
+    0 8px 20px #173d3516;
+}
+.tally-spot > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.spot-dish {
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 45%,
+    color-mix(in srgb, var(--dish-color) 30%, #fffaf0) 0 52%,
+    transparent 53%
+  );
+}
+.spot-dish img {
+  width: 130%;
+  height: 130%;
+  object-fit: contain;
+  mix-blend-mode: multiply;
+}
+.spot-end svg {
+  width: 34px;
+  height: 34px;
+  color: var(--coral);
+  stroke-width: 1.5;
+}
+.tally-card:not(.settled) .spot-dish {
+  animation: spot-dish var(--step) cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+  animation-delay: calc(var(--t0) + var(--at));
+}
+.tally-card:not(.settled) .spot-end {
+  animation: spot-end 0.6s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+  animation-delay: calc(var(--t0) + var(--reorder-at));
+}
+
+/* Standings. */
+.tally-rows {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.tally-rows.crowded {
+  --row-h: 62px;
+  --token: 30px;
+}
+.tally-rows.crowded .tally-row {
+  row-gap: 3px;
+}
+.tally-row {
+  position: relative;
+  z-index: var(--z, 2);
+  isolation: isolate;
+  height: var(--row-h);
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "who name score"
+    "who tokens score";
+  align-content: center;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 5px;
+  padding: 0 8px 0 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--cream);
+}
+.tally-fill {
+  position: absolute;
+  inset: 5px auto 5px 0;
+  width: calc(var(--fill) * 100%);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--seat-color) 15%, transparent);
+  z-index: -1;
+}
+.tally-fill::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--seat-color);
+  opacity: 0.75;
+}
+.tally-row.winner::before {
+  content: "";
+  position: absolute;
+  inset: 3px -4px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #f6dc9a 0%, #fbeccb 45%, #fff9eb00 100%);
+  box-shadow: inset 0 0 0 1.5px #d0a44566;
+  z-index: -2;
+}
+.tally-who {
+  grid-area: who;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+}
+.tally-who .avatar {
+  width: 36px;
+  height: 36px;
+  font-size: 12px;
+}
+.tally-crown {
+  position: absolute;
+  left: 50%;
+  top: -14px;
+  transform: translateX(-50%) rotate(-10deg);
+  filter: drop-shadow(0 2px 2px #173d3533);
+}
+.tally-crown svg {
+  width: 24px;
+  height: 24px;
+  fill: #f2c75c;
+  stroke: #96691c;
+  stroke-width: 1.4;
+}
+.tally-name {
+  grid-area: name;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tally-name small {
+  flex-shrink: 0;
+  padding: 1px 6px 2px;
+  border-radius: 8px;
+  background: var(--green);
+  color: var(--cream);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+/* Tokens never wrap: they shrink together to fit the track, and gaps tighten for long rows. */
+.tally-tokens {
+  grid-area: tokens;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--token, 34px);
+  min-width: 0;
+}
+.tally-tokens.dense {
+  gap: 6px;
+}
+.tally-tokens.denser {
+  gap: 3px;
+}
+.tally-tokens:is(.dense, .denser) .tally-token b {
+  right: -5px;
+  min-width: 16px;
+  height: 13px;
+  font-size: 9px;
+}
+.tally-token {
+  position: relative;
+  flex: 0 1 var(--token, 34px);
+  min-width: 0;
+  aspect-ratio: 1;
+}
+.tally-plate {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--dish-color) 24%, #fffaf0);
+  box-shadow: inset 0 0 0 1px #173d3518;
+}
+.tally-token.dessert .tally-plate {
+  box-shadow: inset 0 0 0 1.5px var(--gold);
+}
+.tally-plate img {
+  width: 128%;
+  height: 128%;
+  object-fit: contain;
+  mix-blend-mode: multiply;
+}
+.tally-token b {
+  position: absolute;
+  right: -7px;
+  bottom: -4px;
+  min-width: 20px;
+  height: 15px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--green);
+  color: var(--cream);
+  box-shadow: 0 0 0 2px var(--cream);
+  font: 600 10px/1 Outfit, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.tally-token.neg b {
+  background: #a54433;
+}
+.tally-token.zero b {
+  background: #ddd6bf;
+  color: var(--green);
+}
+.tally-sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 22px;
+  margin: 0 2px;
+  background: var(--gold);
+  opacity: 0.6;
+}
+.tally-empty svg {
+  width: 22px;
+  height: 22px;
+  color: #7d8773;
+}
+.tally-score {
+  grid-area: score;
+  display: grid;
+  justify-items: end;
+  min-width: 52px;
+  line-height: 1;
+}
+.tally-total {
+  display: inline-block;
+  font: 500 28px/1 Outfit, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.5px;
+}
+/* Gain colors keep at least 4.5:1 contrast on ivory and on every seat wash. */
+.tally-gain {
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #2f6b4c;
+}
+.tally-gain.neg {
+  color: #a54433;
+}
+.tally-gain.zero {
+  color: #5f6b58;
+}
+
+/* Live timeline. Settled cards (reload, reconnect, reduced motion, skip) render final state only. */
+.tally-card:not(.settled) .tally-row {
+  animation:
+    tally-row-in 0.42s ease-out both,
+    tally-row-move 0.72s cubic-bezier(0.65, 0, 0.25, 1) both;
+  animation-delay:
+    calc(var(--t0) + 90ms + var(--from) * 55ms),
+    calc(var(--t0) + var(--reorder-at));
+}
+.tally-card:not(.settled) .tally-row.rise {
+  animation-name: tally-row-in, tally-row-rise;
+}
+.tally-card:not(.settled) .tally-row.winner::before {
+  animation: tally-glow 1s ease-out both;
+  animation-delay: calc(var(--t0) + var(--celebrate-at));
+}
+.tally-card:not(.settled) .tally-token,
+.tally-card:not(.settled) .tally-sep {
+  animation: tally-token 0.56s cubic-bezier(0.2, 1.45, 0.35, 1) both;
+  animation-delay: calc(var(--t0) + var(--at));
+}
+.tally-card:not(.settled) .tally-token b {
+  animation: tally-badge 0.4s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+  animation-delay: calc(var(--t0) + var(--at) + 240ms);
+}
+.tally-card:not(.settled) .tally-empty {
+  animation: tally-row-in 0.4s ease-out both;
+  animation-delay: calc(var(--t0) + 500ms);
+}
+.tally-card:not(.settled) .tally-gain {
+  animation: tally-rise 0.45s ease-out both;
+  animation-delay: calc(var(--t0) + var(--reorder-at));
+}
+.tally-card:not(.settled) .tally-crown {
+  animation: tally-crown 0.85s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+  animation-delay: calc(var(--t0) + var(--celebrate-at));
+}
+.tally-card:not(.settled) .title-wait {
+  animation: tally-title-out 0.3s ease-in both;
+  animation-delay: calc(var(--t0) + var(--celebrate-at));
+}
+.tally-card:not(.settled) .title-won {
+  animation: tally-title-in 0.6s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+  animation-delay: calc(var(--t0) + var(--celebrate-at) + 120ms);
+}
+
+@keyframes spot-dish {
+  0% {
+    opacity: 0;
+    transform: scale(0.4) rotate(-14deg);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.08) rotate(2deg);
+  }
+  30% {
+    transform: scale(1) rotate(0);
+  }
+  84% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.82) translateY(6px);
+  }
+}
+@keyframes spot-end {
+  from {
+    opacity: 0;
+    transform: scale(0.3) rotate(-30deg);
+  }
+}
+@keyframes tally-row-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes tally-row-move {
+  from {
+    transform: translateY(calc(var(--shift) * var(--row-h)));
+  }
+  to {
+    transform: none;
+  }
+}
+/* Rising rows lift while they pass others; `scale` animates apart from the shared slide. */
+@keyframes tally-row-rise {
+  from {
+    transform: translateY(calc(var(--shift) * var(--row-h)));
+    scale: 1;
+    box-shadow: 0 0 0 #173d3500;
+  }
+  50% {
+    scale: 1.03;
+    box-shadow: 0 12px 26px #173d3526;
+  }
+  to {
+    transform: none;
+    scale: 1;
+    box-shadow: 0 0 0 #173d3500;
+  }
+}
+@keyframes tally-token {
+  0% {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.3);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(1px) scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tally-badge {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+}
+@keyframes tally-rise {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@keyframes tally-glow {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.6);
+    transform-origin: left;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    transform-origin: left;
+  }
+}
+@keyframes tally-crown {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -42px) rotate(-50deg) scale(0.5);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, 2px) rotate(-6deg) scale(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) rotate(-10deg);
+  }
+}
+@keyframes tally-title-out {
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes tally-title-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
+.tally-actions .primary {
+  margin-top: 18px;
+}
+.tally-actions .vote-line {
+  margin-top: 16px;
+  color: #5f6b58;
+}
+.tally-links {
+  display: flex;
+  justify-content: center;
+  gap: 22px;
+  margin-top: 8px;
+}
+.tally-links .small-button {
+  color: #5f6b58;
+}
+
+/* Dialog entrances play once: re-rendering an already open dialog marks its shade `steady`. */
+.score-card,
+.choice-card {
+  animation: card-rise 0.42s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+.modal-shade.steady,
+.modal-shade.steady > .score-card,
+.modal-shade.steady > .choice-card {
+  animation: none;
+}
+@keyframes card-rise {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.97);
+  }
+}
+
+/* Ambient effects layer. */
+.fx-layer {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.fx-banner {
+  position: absolute;
+  left: 50%;
+  top: 21%;
+  width: 156px;
+  height: 156px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  border-radius: 50%;
+  color: var(--green);
+  background: radial-gradient(circle at 50% 34%, #fffdf6 0 40%, #f4e8cc 100%);
+  box-shadow:
+    0 0 0 6px #fff9ebd9,
+    0 0 0 7.5px var(--green),
+    0 26px 60px #10251c44;
+  transform: translateX(-50%);
+}
+.fx-banner > span:first-child {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: #5f6b58;
+}
+.fx-banner strong {
+  font: 500 66px/0.92 Outfit, sans-serif;
+  letter-spacing: -2px;
+}
+.fx-banner .round-dots {
+  margin-top: 6px;
+  justify-content: center;
+}
+.fx-badge {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--dish-color) 26%, #fffaf0);
+  box-shadow:
+    0 0 0 2px var(--cream),
+    0 5px 12px #173d3533;
+}
+.fx-badge img {
+  width: 125%;
+  height: 125%;
+  object-fit: contain;
+  mix-blend-mode: multiply;
+}
+/* The resting transform is the chip's final position; opacity-only (reduced motion) keeps it there. */
+.fx-points {
+  position: absolute;
+  transform: translate(-50%, -22px);
+  padding: 3px 9px;
+  border-radius: 11px;
+  background: #b04428;
+  color: var(--cream);
+  font: 600 13px/1.2 Outfit, sans-serif;
+  box-shadow: 0 5px 14px #173d3533;
+  white-space: nowrap;
+}
+.fx-points.neg {
+  background: #a54433;
+}
+.fx-confetti {
+  position: absolute;
+  top: 0;
+  will-change: transform;
+}
+.fx-confetti.dish {
+  width: 74px;
+  height: 66px;
+  margin-left: -37px;
+}
+.fx-confetti.dish img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.fx-confetti.petal {
+  width: 10px;
+  height: 15px;
+  margin-left: -5px;
+  border-radius: 2px 9px;
+  background: var(--petal);
+}
+
+@media (max-width: 700px) {
+  .tally-card {
+    --row-h: 66px;
+    --token: 30px;
+    padding: 22px 18px 16px;
+  }
+  .tally-rows.crowded {
+    --row-h: 58px;
+    --token: 26px;
+  }
+  .tally-rows.crowded .tally-total {
+    font-size: 22px;
+  }
+  .score-card h2.tally-title {
+    font-size: 26px;
+  }
+  .tally-spot {
+    width: 62px;
+    height: 62px;
+  }
+  /* Narrow rows give the tokens the full width under the name and total. */
+  .tally-row {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "who name score"
+      "who tokens tokens";
+    column-gap: 9px;
+    row-gap: 4px;
+    padding: 0 4px 0 2px;
+  }
+  .tally-score {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .tally-gain {
+    margin-top: 0;
+  }
+  .tally-who,
+  .tally-who .avatar {
+    width: 32px;
+    height: 32px;
+  }
+  .tally-tokens {
+    gap: 8px;
+  }
+  .tally-tokens.dense {
+    gap: 4px;
+  }
+  .tally-tokens.denser {
+    gap: 2px;
+  }
+  .tally-total {
+    font-size: 24px;
+  }
+  .fx-banner {
+    width: 128px;
+    height: 128px;
+    top: 24%;
+  }
+  .fx-banner strong {
+    font-size: 54px;
+  }
+  .fx-badge {
+    width: 28px;
+    height: 28px;
+  }
+}
