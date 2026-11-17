@@ -1,0 +1,205 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Menu geometry checks</title>
+</head>
+<body>
+<pre id="out">running</pre>
+<script type="module">
+// Dev-only geometry checks on the real merged menu meshes at both detail levels.
+// Usage on the Vite dev server: /evidence/polish/menu/check.html ; the result is in window.__check (and printed).
+// The cover constants below mirror COVER, FRAME and SHEET in src/client/food-assets/menu.ts; the first check
+// confirms them against the built art mesh, so a drift between the two fails loudly.
+import * as THREE from '/node_modules/three/build/three.module.js';
+import { createFood, releaseFood, disposeFoodResources } from '/src/client/food.ts';
+
+const COVER = { width: 0.32, height: 0.6, thick: 0.022, border: 0.026, gap: 0.006, open: 0.68, spine: 0.017 };
+const PAGE_W = COVER.width - 2 * COVER.border;
+const PAGE_H = COVER.height - 2 * COVER.border;
+const TUCK = 0.006;
+const LIFT = 0.0008;
+
+const round = (v, d = 4) => +v.toFixed(d);
+
+function meshes(food) {
+  food.updateMatrixWorld(true);
+  const out = {};
+  food.traverse((o) => { if (o.isMesh) out[o.material.name] = o; });
+  return out;
+}
+
+/** Page frame in the food's space: origin, along-page axis (left to right as seen from the front), up, normal. */
+// The recipe centres the open menu on z = 0; the spine's back is its rearmost point, so the shift is recovered
+// from the bounds.
+const spineShift = (food) => new THREE.Box3().setFromObject(food).min.z + COVER.spine;
+
+function pageFrame(food, side) {
+  const shift = spineShift(food);
+  const angle = -side * COVER.open;
+  const along = new THREE.Vector3(Math.cos(angle), 0, -Math.sin(angle));
+  const normal = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+  const cx = side * (COVER.gap + COVER.width / 2);
+  const center = along.clone().multiplyScalar(cx).add(normal.clone().multiplyScalar(COVER.thick / 2 + LIFT));
+  center.y = COVER.height / 2;
+  center.z += shift;
+  return { center, along, normal, up: new THREE.Vector3(0, 1, 0) };
+}
+
+function firstHit(raycaster, targets, origin, dir) {
+  raycaster.set(origin, dir);
+  const hits = raycaster.intersectObjects(targets, false);
+  return hits[0] ? hits[0].object.material.name : 'none';
+}
+
+function checkDetail(detail) {
+  const food = createFood('menu', undefined, { detail });
+  const m = meshes(food);
+  const lacquer = m['menu-lacquer'], art = m['menu-art'];
+  const result = { detail, materials: Object.keys(m).sort() };
+  const box = new THREE.Box3().setFromObject(food);
+  result.bounds = { min: box.min.toArray().map((v) => round(v)), max: box.max.toArray().map((v) => round(v)) };
+  result.centred = Math.abs(box.min.x + box.max.x) < 1e-6 && Math.abs(box.min.z + box.max.z) < 1e-6 && Math.abs(box.min.y) < 1e-9;
+  result.insidePickProxy = box.max.x <= 0.525 && box.min.x >= -0.525 && box.max.y <= 0.62 && box.max.z <= 0.5 && box.min.z >= -0.5;
+
+  // Normals: finite and unit length on every vertex of both meshes.
+  let badNormals = 0;
+  for (const mesh of [lacquer, art]) {
+    const n = mesh.geometry.getAttribute('normal');
+    for (let i = 0; i < n.count; i++) {
+      const l = Math.hypot(n.getX(i), n.getY(i), n.getZ(i));
+      if (!Number.isFinite(l) || Math.abs(l - 1) > 1e-3) badNormals++;
+    }
+  }
+  result.badNormals = badNormals;
+
+  // Both covers stand on y = 0: the lowest lacquer vertex on each side of the spine.
+  const pos = lacquer.geometry.getAttribute('position');
+  const lowest = { left: Infinity, right: Infinity };
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i);
+    if (x < -0.05) lowest.left = Math.min(lowest.left, y);
+    if (x > 0.05) lowest.right = Math.min(lowest.right, y);
+  }
+  result.coverLowestY = { left: round(lowest.left, 6), right: round(lowest.right, 6) };
+
+  const raycaster = new THREE.Raycaster();
+  const targets = [lacquer, art];
+  const pages = {};
+  for (const [name, side] of [['left', -1], ['right', 1]]) {
+    const f = pageFrame(food, side);
+    const at = (u, v, lift) => f.center.clone().addScaledVector(f.along, u).addScaledVector(f.up, v).addScaledVector(f.normal, lift);
+    // The art mesh's extent along the page must equal the sheet (window plus tuck): confirms the mirrored constants.
+    const ap = art.geometry.getAttribute('position');
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (let i = 0; i < ap.count; i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(ap, i).sub(f.center);
+      if (Math.abs(p.dot(f.normal)) > 0.01) continue;
+      const u = p.dot(f.along), v = p.dot(f.up);
+      if (Math.abs(u) > 0.2) continue;
+      minU = Math.min(minU, u); maxU = Math.max(maxU, u); minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+    }
+    const sheetOk = Math.abs(maxU - (PAGE_W / 2 + TUCK)) < 1e-4 && Math.abs(minU + PAGE_W / 2 + TUCK) < 1e-4 && Math.abs(maxV - (PAGE_H / 2 + TUCK)) < 1e-4;
+    // Rays straight down onto the page from in front of it. The tucked sheet edge must be hidden by the frame
+    // all round; points just inside the window must show the page art. Corners are skipped for the inner ring
+    // because the frame's concave corner lobes cover them by design.
+    let edgeHidden = 0, edgeTotal = 0, innerVisible = 0, innerTotal = 0;
+    const dir = f.normal.clone().negate();
+    for (let k = 0; k <= 40; k++) {
+      const t = k / 40 - 0.5;
+      const ring = [
+        [t * 2 * (PAGE_W / 2 + TUCK * 0.5), PAGE_H / 2 + TUCK * 0.5], [t * 2 * (PAGE_W / 2 + TUCK * 0.5), -(PAGE_H / 2 + TUCK * 0.5)],
+        [PAGE_W / 2 + TUCK * 0.5, t * 2 * (PAGE_H / 2 + TUCK * 0.5)], [-(PAGE_W / 2 + TUCK * 0.5), t * 2 * (PAGE_H / 2 + TUCK * 0.5)],
+      ];
+      for (const [u, v] of ring) {
+        edgeTotal++;
+        if (firstHit(raycaster, targets, at(u, v, 0.05), dir) === 'menu-lacquer') edgeHidden++;
+      }
+      if (Math.abs(t) < 0.42) {
+        const inner = [[t * PAGE_W, PAGE_H / 2 - 0.004], [t * PAGE_W, -(PAGE_H / 2 - 0.004)], [PAGE_W / 2 - 0.004, t * PAGE_H], [-(PAGE_W / 2 - 0.004), t * PAGE_H]];
+        for (const [u, v] of inner) {
+          innerTotal++;
+          if (firstHit(raycaster, targets, at(u, v, 0.05), dir) === 'menu-art') innerVisible++;
+        }
+      }
+    }
+    // The art sits in front of the lacquer cover face everywhere inside the window (no z-fighting): measure its
+    // height above the cover face at the window centre.
+    raycaster.set(at(0, 0, 0.05), dir);
+    const hits = raycaster.intersectObjects(targets, false);
+    const artHit = hits.find((h) => h.object === art), coverHit = hits.find((h) => h.object === lacquer);
+    pages[name] = {
+      sheetMatchesConstants: sheetOk,
+      sheetEdgeHiddenByFrame: `${edgeHidden}/${edgeTotal}`,
+      windowEdgeShowsArt: `${innerVisible}/${innerTotal}`,
+      artAboveCoverFace: artHit && coverHit ? round(coverHit.distance - artHit.distance, 5) : null,
+    };
+  }
+  result.pages = pages;
+
+  // Spine joint: horizontal rays across the hinge at many heights, from in front and from behind. Each must hit
+  // lacquer (no see-through gap between the covers and the spine).
+  let jointClosed = 0, jointTotal = 0;
+  const shift = spineShift(food);
+  for (let k = 1; k < 30; k++) {
+    const y = (k / 30) * COVER.height;
+    for (const dz of [1, -1]) {
+      jointTotal++;
+      raycaster.set(new THREE.Vector3(0, y, shift + dz), new THREE.Vector3(0, 0, -dz));
+      const hits = raycaster.intersectObjects([lacquer], false);
+      if (hits.length > 0) jointClosed++;
+    }
+  }
+  result.spineJointClosed = `${jointClosed}/${jointTotal}`;
+
+  // Triangles and draw calls.
+  let tris = 0;
+  for (const mesh of [lacquer, art]) tris += mesh.geometry.index ? mesh.geometry.index.count / 3 : mesh.geometry.getAttribute('position').count / 3;
+  result.triangles = tris;
+  result.drawCalls = Object.keys(m).length;
+  releaseFood(food);
+  return result;
+}
+
+const sameGeometry = (a, b) => {
+  const ma = meshes(a), mb = meshes(b);
+  return Object.keys(ma).every((k) => ma[k].geometry === mb[k]?.geometry || ma[k].geometry.getAttribute('position').array.every((v, i) => v === mb[k].geometry.getAttribute('position').array[i]));
+};
+
+const report = { high: checkDetail('high'), low: checkDetail('low') };
+// Every variant value builds the same model (the card has no variants).
+const base = { high: createFood('menu', undefined, { detail: 'high' }), low: createFood('menu', undefined, { detail: 'low' }) };
+report.variants = {};
+for (const variant of [0, 1, 2, 7, 9]) {
+  for (const detail of ['high', 'low']) {
+    const food = createFood('menu', variant, { detail });
+    report.variants[`${detail}:${variant}`] = sameGeometry(base[detail], food);
+    releaseFood(food);
+  }
+}
+// Clones share geometry and materials with each other.
+const a = createFood('menu'), b = createFood('menu');
+const ma = meshes(a), mb = meshes(b);
+report.clonesShareResources = Object.keys(ma).every((k) => ma[k].geometry === mb[k].geometry && ma[k].material === mb[k].material);
+// Texture: one canvas for both pages, its size and key.
+report.texture = (() => { const map = ma['menu-art'].material.map; return { size: [map.image.width, map.image.height], sharedWithEmissive: ma['menu-art'].material.emissiveMap === map }; })();
+releaseFood(a); releaseFood(b); releaseFood(base.high); releaseFood(base.low);
+// Cold build times after a full resource dispose.
+report.buildMs = [];
+for (let i = 0; i < 5; i++) {
+  disposeFoodResources();
+  let t = performance.now();
+  const h = createFood('menu', undefined, { detail: 'high' });
+  const high = performance.now() - t;
+  t = performance.now();
+  const l = createFood('menu', undefined, { detail: 'low' });
+  const low = performance.now() - t;
+  releaseFood(h); releaseFood(l);
+  report.buildMs.push({ highWithTexture: round(high, 1), lowAfter: round(low, 1) });
+}
+disposeFoodResources();
+window.__check = report;
+document.getElementById('out').textContent = JSON.stringify(report, null, 2);
+</script>
+</body>
+</html>
