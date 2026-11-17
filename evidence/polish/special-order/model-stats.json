@@ -1,0 +1,134 @@
+{
+ "source": "harness.html window.__harness.stats (before, from the HEAD recipe) and check.json (after)",
+ "before": {
+  "high": {
+   "drawCalls": 12,
+   "triangles": 7384,
+   "materials": [
+    "cloche",
+    "face-blush",
+    "face-ink",
+    "face-shine",
+    "glaze-coral",
+    "glaze-ivory",
+    "rainbow-0",
+    "rainbow-1",
+    "rainbow-2",
+    "rainbow-3",
+    "rainbow-4",
+    "rainbow-5"
+   ],
+   "bounds": {
+    "min": [
+     -0.462,
+     0,
+     -0.44
+    ],
+    "max": [
+     0.462,
+     0.522,
+     0.44
+    ]
+   }
+  },
+  "low": {
+   "drawCalls": 12,
+   "triangles": 7384,
+   "materials": [
+    "cloche",
+    "face-blush",
+    "face-ink",
+    "face-shine",
+    "glaze-coral",
+    "glaze-ivory",
+    "rainbow-0",
+    "rainbow-1",
+    "rainbow-2",
+    "rainbow-3",
+    "rainbow-4",
+    "rainbow-5"
+   ],
+   "bounds": {
+    "min": [
+     -0.462,
+     0,
+     -0.44
+    ],
+    "max": [
+     0.462,
+     0.522,
+     0.44
+    ]
+   }
+  }
+ },
+ "after": {
+  "high": {
+   "drawCalls": 5,
+   "triangles": 16652,
+   "materials": [
+    "special-order-cloche",
+    "special-order-face",
+    "special-order-rainbow",
+    "special-order-saucer",
+    "special-order-wood"
+   ],
+   "bounds": {
+    "min": [
+     -0.441,
+     0,
+     -0.466
+    ],
+    "max": [
+     0.441,
+     0.537,
+     0.441
+    ]
+   }
+  },
+  "low": {
+   "drawCalls": 4,
+   "triangles": 4704,
+   "materials": [
+    "special-order-cloche",
+    "special-order-rainbow",
+    "special-order-saucer",
+    "special-order-wood"
+   ],
+   "bounds": {
+    "min": [
+     -0.441,
+     0,
+     -0.466
+    ],
+    "max": [
+     0.441,
+     0.537,
+     0.441
+    ]
+   }
+  }
+ },
+ "textures": {
+  "tex:special-order-cloche": [
+   1024,
+   512
+  ],
+  "tex:special-order-rainbow": [
+   8,
+   1
+  ]
+ },
+ "coldBuildMs": {
+  "high": [
+   12.6,
+   11.1,
+   10
+  ],
+  "low": [
+   4.3,
+   4.6,
+   4.3
+  ]
+ }
+}

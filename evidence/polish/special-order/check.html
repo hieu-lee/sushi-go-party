@@ -1,0 +1,164 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Special order geometry checks</title>
+</head>
+<body>
+<script type="module">
+// Dev-only geometry checks on the real merged meshes of createFood('special-order') at both detail levels.
+// Usage on the Vite dev server: /evidence/polish/special-order/check.html (window.__check holds the result, source of check.json).
+// A few recipe facts are mirrored here to split the merged meshes: the saucer floor height, the inlay tessellation
+// (rings, vertices round each ring) and the number of raised features. If those change in the recipe, change them here.
+import * as THREE from '/node_modules/three/build/three.module.js';
+import { createFood, releaseFood, disposeFoodResources } from '/src/client/food.ts';
+
+const SAUCER_FLOOR = 0.022;
+const INLAY = { rings: 5, around: 28, features: 3 };
+const VARIANTS = [undefined, 0, 1, 2, 7];
+
+const ray = new THREE.Raycaster();
+// Rays are nudged a few micrometres sideways so they never run exactly along a shared triangle edge, where both
+// triangles can reject the hit.
+const NUDGE = new THREE.Vector3(3e-6, 2e-6, 7e-6);
+const hit = (mesh, origin, dir) => {
+  ray.set(origin.clone().add(NUDGE), dir);
+  ray.near = 0;
+  ray.far = 10;
+  return ray.intersectObject(mesh, false)[0] ?? null;
+};
+const byMaterial = (food, name) => {
+  let found = null;
+  food.traverse((o) => { if (o.isMesh && o.material.name === name) found = o; });
+  return found;
+};
+const positions = (mesh) => {
+  const p = mesh.geometry.getAttribute('position');
+  return Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i));
+};
+const round = (v, d = 4) => +v.toFixed(d);
+const range = (values) => values.length ? [round(Math.min(...values)), round(Math.max(...values))] : null;
+
+/** How far a point lies inside a surface, along a horizontal ray toward the axis (positive = inside). */
+const depthInside = (mesh, v) => {
+  const dir = new THREE.Vector3(v.x, 0, v.z).normalize();
+  const origin = v.clone().addScaledVector(dir, 1);
+  const h = hit(mesh, origin, dir.clone().negate());
+  return h ? origin.distanceTo(v) - h.distance : null;
+};
+/** Height of the first front-facing surface above or below a point, along a vertical ray. */
+const surfaceY = (mesh, v, fromAbove) => {
+  const origin = new THREE.Vector3(v.x, fromAbove ? 2 : -2, v.z);
+  const h = hit(mesh, origin, new THREE.Vector3(0, fromAbove ? -1 : 1, 0));
+  return h ? h.point.y : null;
+};
+
+function checkDetail(detail) {
+  const food = createFood('special-order', undefined, { detail });
+  food.updateMatrixWorld(true);
+  const dome = byMaterial(food, 'special-order-cloche');
+  const saucer = byMaterial(food, 'special-order-saucer');
+  const wood = byMaterial(food, 'special-order-wood');
+  const arch = byMaterial(food, 'special-order-rainbow');
+  const face = byMaterial(food, 'special-order-face');
+  const out = { detail };
+
+  // Inlays: every outline vertex inside the faceted cloche, every middle standing out of it.
+  if (face) {
+    const verts = positions(face);
+    const block = 1 + INLAY.rings * INLAY.around;
+    const edges = [], middles = [];
+    for (let f = 0; f < INLAY.features; f++) {
+      middles.push(depthInside(dome, verts[f * block]));
+      for (let j = 0; j < INLAY.around; j++) edges.push(depthInside(dome, verts[f * block + 1 + (INLAY.rings - 1) * INLAY.around + j]));
+    }
+    out.inlays = {
+      vertices: verts.length, expected: INLAY.features * block,
+      edgeDepthInsideCloche: range(edges), middleHeightOutsideCloche: range(middles.map((d) => -d)),
+      ok: verts.length === INLAY.features * block && edges.every((d) => d !== null && d > 0) && middles.every((d) => d !== null && d < 0),
+    };
+  } else out.inlays = { painted: true, ok: detail === 'low' };
+
+  // Rainbow: clear of the cloche everywhere above the floor; feet buried in the saucer between its top and underside.
+  const archVerts = positions(arch);
+  const gaps = [], footTop = [], footBottom = [];
+  for (const v of archVerts) {
+    if (v.y >= SAUCER_FLOOR - 1e-4) {
+      const d = depthInside(dome, v);
+      if (d !== null) gaps.push(-d);
+    } else {
+      const top = surfaceY(saucer, v, true), bottom = surfaceY(saucer, v, false);
+      footTop.push(top === null ? -1 : top - v.y);
+      footBottom.push(bottom === null ? -1 : v.y - bottom);
+    }
+  }
+  out.rainbow = {
+    vertices: archVerts.length,
+    clearanceFromCloche: range(gaps),
+    feet: footTop.length, footDepthBelowSaucerTop: range(footTop), footHeightAboveSaucerUnderside: range(footBottom),
+    ok: gaps.every((g) => g > 0.005) && footTop.length > 0 && footTop.every((d) => d > 0) && footBottom.every((d) => d > 0),
+  };
+
+  // Cloche lip: its bottom ring sits below the saucer floor.
+  const lipBottom = positions(dome).filter((v) => v.y < SAUCER_FLOOR - 0.0005).map((v) => (surfaceY(saucer, v, true) ?? -1) - v.y);
+  out.clocheBase = { vertices: lipBottom.length, depthBelowSaucerTop: range(lipBottom), ok: lipBottom.length > 0 && lipBottom.every((d) => d > 0) };
+
+  // Collar: its lowest ring sinks into the crown at every angle, so it meets the cloche without a gap.
+  const collarRing = positions(wood).filter((v) => Math.hypot(v.x, v.z) > 0.098);
+  const minY = new Map();
+  for (const v of collarRing) {
+    const key = Math.round(Math.atan2(v.x, v.z) * 1000);
+    if (!minY.has(key) || minY.get(key).y > v.y) minY.set(key, v);
+  }
+  const collarSink = [...minY.values()].map((v) => (surfaceY(dome, v, true) ?? -1) - v.y);
+  out.collar = { angles: collarSink.length, lowestRingDepthBelowCrown: range(collarSink), ok: collarSink.length > 0 && collarSink.every((d) => d > 0) };
+
+  // Bounds, size and draw calls.
+  const box = new THREE.Box3().setFromObject(food);
+  let triangles = 0, meshes = 0, nan = false;
+  food.traverse((o) => {
+    if (!o.isMesh) return;
+    meshes++;
+    triangles += o.geometry.index.count / 3;
+    if (o.geometry.getAttribute('position').array.some(Number.isNaN)) nan = true;
+  });
+  out.bounds = { min: box.min.toArray().map((v) => round(v)), max: box.max.toArray().map((v) => round(v)) };
+  out.drawCalls = meshes;
+  out.triangles = triangles;
+  out.noNaN = !nan;
+
+  // Variants: every variant value builds identical geometry; clones share geometry and materials.
+  const signature = (f) => {
+    const parts = [];
+    f.traverse((o) => { if (o.isMesh) parts.push(`${o.material.name}:${o.geometry.getAttribute('position').array.reduce((a, b, i) => a + b * ((i % 7) + 1), 0).toFixed(5)}`); });
+    return parts.sort().join('|');
+  };
+  const base = signature(food);
+  const variantFoods = VARIANTS.map((v) => createFood('special-order', v, { detail }));
+  out.variantsIdentical = variantFoods.every((f) => signature(f) === base);
+  const a = createFood('special-order', undefined, { detail }), b = createFood('special-order', undefined, { detail });
+  const meshesOf = (f) => { const list = []; f.traverse((o) => { if (o.isMesh) list.push(o); }); return list; };
+  out.clonesShareResources = meshesOf(a).every((m, i) => m.geometry === meshesOf(b)[i].geometry && m.material === meshesOf(b)[i].material);
+  for (const f of [food, a, b, ...variantFoods]) releaseFood(f);
+  out.ok = out.inlays.ok && out.rainbow.ok && out.clocheBase.ok && out.collar.ok && out.noNaN && out.variantsIdentical && out.clonesShareResources;
+  return out;
+}
+
+const result = { high: checkDetail('high'), low: checkDetail('low') };
+const timings = { high: [], low: [] };
+for (let run = 0; run < 3; run++) {
+  for (const detail of ['high', 'low']) {
+    disposeFoodResources();
+    const t0 = performance.now();
+    releaseFood(createFood('special-order', undefined, { detail }));
+    timings[detail].push(round(performance.now() - t0, 1));
+  }
+}
+disposeFoodResources();
+result.coldBuildMs = timings;
+result.ok = result.high.ok && result.low.ok;
+window.__check = result;
+document.body.textContent = JSON.stringify(result);
+</script>
+</body>
+</html>
