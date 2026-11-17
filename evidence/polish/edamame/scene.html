@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Edamame in the restaurant scene</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: #eee5d0; }</style>
+</head>
+<body>
+<script type="module">
+// Dev-only harness: the real SushiScene at table scale with edamame in the own hand, the own plate and opponent plates.
+// Usage on the Vite dev server: /evidence/polish/edamame/scene.html (add ?seats=6 for six seats).
+// window.__scene.done turns true; `settled` reports whether the scene went idle within 20 s.
+import { SushiScene } from '/src/client/scene.ts';
+
+const seats = Number(new URLSearchParams(location.search).get('seats') ?? '3');
+const container = document.createElement('div');
+container.style.cssText = 'position:fixed;inset:0';
+document.body.appendChild(container);
+const originalMedia = window.matchMedia;
+window.matchMedia = (query) => query === '(prefers-reduced-motion: reduce)'
+  ? { matches: true, addEventListener() {}, removeEventListener() {} }
+  : originalMedia.call(window, query);
+const scene = new SushiScene(container, () => {});
+window.matchMedia = originalMedia;
+
+const settled = async () => {
+  const deadline = performance.now() + 20000;
+  while (scene.running && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+};
+const played = (prefix, types) => types.map((type, i) => ({ id: `${prefix}${i}`, type: type[0], variant: type[1] }));
+const opponents = Array.from({ length: seats - 1 }, (_, i) => ({
+  id: `op${i}`, name: `Opponent ${i + 1}`, played: played(`o${i}-`, [['edamame'], ['edamame'], ['tempura'], ['uramaki', 4]].slice(0, 2 + (i % 3))),
+}));
+scene.setCovered(false);
+scene.setEnabled(true);
+scene.setPlates([{ id: 'me', name: 'Me', played: played('m', [['edamame'], ['edamame'], ['nigiri', 2]]) }, ...opponents], 'me');
+scene.setHand(played('h', [['edamame'], ['maki-roll', 3], ['nigiri', 2], ['edamame'], ['tempura'], ['pudding']]));
+await settled();
+window.__scene = { done: true, settled: !scene.running };
+window.addEventListener('pagehide', () => scene.dispose(), { once: true });
+</script>
+</body>
+</html>
