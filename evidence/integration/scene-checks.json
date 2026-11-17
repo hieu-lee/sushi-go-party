@@ -1,0 +1,364 @@
+{
+  "state": "done",
+  "result": {
+    "ok": true,
+    "results": [
+      {
+        "name": "nigiri lands on wasabi",
+        "ok": true
+      },
+      {
+        "name": "the wasabi's face shows under its nigiri",
+        "ok": true,
+        "faceMeshes": 1,
+        "seen": 209,
+        "hidden": 2
+      },
+      {
+        "name": "reduced-motion dome opens and the scene idles promptly",
+        "ok": true,
+        "open": 1,
+        "ms": 32
+      },
+      {
+        "name": "chopsticks hold the selected pinch dish",
+        "ok": true,
+        "lifted": 0.196,
+        "throughAt": []
+      },
+      {
+        "name": "chopsticks hold the selected rim dish",
+        "ok": true,
+        "lifted": 0.2,
+        "throughAt": []
+      },
+      {
+        "name": "rim grip straddles a round rim taken at an angle",
+        "ok": true,
+        "radii": [
+          0.252,
+          0.382
+        ],
+        "rim": 0.438
+      },
+      {
+        "name": "sticks close on the dish they hold, not through it or its neighbours (tray and plate)",
+        "ok": true,
+        "clashes": []
+      },
+      {
+        "name": "held sticks reach in low, not from above (every family)",
+        "ok": true,
+        "steepest": {
+          "held": "nigiri:3",
+          "tray": "c",
+          "deg": 23.2
+        },
+        "steep": []
+      },
+      {
+        "name": "a recipe is measured once whatever its dish scale",
+        "ok": true,
+        "slices": 18
+      },
+      {
+        "name": "portrait keeps the platter's right end on screen",
+        "ok": true,
+        "rightPx": 383.6
+      },
+      {
+        "name": "resting sticks clear the plate (desktop and portrait, 1 and 11 dishes)",
+        "ok": true,
+        "restClashes": []
+      },
+      {
+        "name": "deselect sets the dish back down and rests the sticks",
+        "ok": true
+      },
+      {
+        "name": "seat resources stay bounded across matches",
+        "ok": true,
+        "geometries": [
+          388,
+          388,
+          388
+        ],
+        "firstDrawnPerPass": [
+          "PlaneGeometry,BoxGeometry",
+          "PlaneGeometry,BoxGeometry",
+          "PlaneGeometry,BoxGeometry"
+        ]
+      },
+      {
+        "name": "flipped and special-order faces",
+        "ok": true
+      },
+      {
+        "name": "players without desserts show their plates",
+        "ok": true,
+        "error": null
+      },
+      {
+        "name": "rapid views coalesce: the queue drains quickly and shows the latest hand",
+        "ok": true,
+        "drainedAfterLastViewMs": 5122,
+        "swapsWhileOpen": []
+      },
+      {
+        "name": "leave 2-seat transfer then reuse card id",
+        "ok": true
+      },
+      {
+        "name": "leave 6-seat transfer then reuse card id",
+        "ok": true
+      },
+      {
+        "name": "round end carries desserts from the plate to the kept board",
+        "ok": true
+      },
+      {
+        "name": "kept desserts persist across rounds and new ones join",
+        "ok": true
+      },
+      {
+        "name": "rematch or leave clears kept desserts",
+        "ok": true
+      },
+      {
+        "name": "a dessert played on the last turn is carried to the kept desserts",
+        "ok": true,
+        "carried": true,
+        "dissolved": false,
+        "twins": 0
+      },
+      {
+        "name": "a new seat order keeps the hand on the tray",
+        "ok": true,
+        "tray": "q1,q2"
+      },
+      {
+        "name": "a soup carried to the plate lands with a ripple",
+        "ok": true,
+        "ripples": 2
+      },
+      {
+        "name": "a held pick is carried straight to the plate at the reveal",
+        "ok": true,
+        "lowestLift": 0.2
+      },
+      {
+        "name": "the sticks stay on the grip while lifting and lowering (pinch)",
+        "ok": true,
+        "samples": 9,
+        "worstTipOffset": 0
+      },
+      {
+        "name": "the sticks stay on the grip while lifting and lowering (rim)",
+        "ok": true,
+        "samples": 9,
+        "worstTipOffset": 0
+      },
+      {
+        "name": "a dish picked again while it is set down goes back up",
+        "ok": true,
+        "up": 0.2,
+        "lift": 0.2
+      },
+      {
+        "name": "the sticks hold the dish throughout the carry",
+        "ok": true,
+        "samples": 19,
+        "worstTipOffset": 0
+      },
+      {
+        "name": "a transfer whose card vanished is abandoned in place",
+        "ok": true,
+        "carriedEver": 0
+      },
+      {
+        "name": "a clashing miso dissolves in the sticks (hands pass)",
+        "ok": true,
+        "lowestLift": 0.227,
+        "dissolved": true
+      },
+      {
+        "name": "a clashing miso dissolves in the sticks (round end)",
+        "ok": true,
+        "lowestLift": 0.224,
+        "dissolved": true
+      },
+      {
+        "name": "sticks leave the tray cleanly after a clashing pick dissolves at a pass",
+        "ok": true,
+        "touches": [
+          {
+            "pick": 0,
+            "frames": 37,
+            "touching": 0
+          },
+          {
+            "pick": 4,
+            "frames": 37,
+            "touching": 0
+          },
+          {
+            "pick": 9,
+            "frames": 32,
+            "touching": 0
+          }
+        ]
+      },
+      {
+        "name": "steam rises when the cloche lifts, never through a closed dome",
+        "ok": true,
+        "underClosed": 0,
+        "openingWisps": 2,
+        "afterClosing": 0
+      },
+      {
+        "name": "hovered plate pivots on its foot ring and settles back on leave",
+        "ok": true,
+        "gap": 0,
+        "tiltAfterLeave": 0.03
+      },
+      {
+        "name": "a hovered dish lies flat when picked and the sticks stay on its grip",
+        "ok": true,
+        "samples": 4,
+        "worstTipOffset": 0,
+        "tiltAtGrip": 0
+      },
+      {
+        "name": "the open menu blocks picks and hover on the table",
+        "ok": true,
+        "hoveredWhileOpen": null,
+        "pickedWhileOpen": null,
+        "pickedAfter": "s1"
+      },
+      {
+        "name": "utensil returns from the plate into the tray",
+        "ok": true
+      },
+      {
+        "name": "a utensil answered mid-transfer still flies back from the plate",
+        "ok": true,
+        "flew": true
+      },
+      {
+        "name": "a utensil passed back in the next hand leaves the plate",
+        "ok": true,
+        "returning": 0
+      },
+      {
+        "name": "the sticks hop over the tea cup and soy dish on the way to the tray and back",
+        "ok": true,
+        "samples": 29,
+        "through": 0
+      },
+      {
+        "name": "camera parallax alone does not redraw shadows",
+        "ok": true,
+        "frames": 26,
+        "shadowFrames": 0
+      },
+      {
+        "name": "ambient sway runs while frames keep up and stops when they slow down",
+        "ok": true,
+        "keptUp": true,
+        "stopped": true,
+        "frameAvg": 0.071
+      },
+      {
+        "name": "held sticks re-aiming with the camera redraw their shadow",
+        "ok": true,
+        "turnedDeg": 0.43,
+        "shadowFrames": 78
+      },
+      {
+        "name": "a dish still in the sticks that was not the pick is not dissolved",
+        "ok": true,
+        "dissolved": false
+      },
+      {
+        "name": "after a set-down inside a long frame the sticks open from the landed dish",
+        "ok": true,
+        "samples": 1,
+        "worstOffset": 0.0043
+      },
+      {
+        "name": "a beat ending with the frame leaves the sticks where it ended",
+        "ok": true,
+        "offset": 0
+      },
+      {
+        "name": "a rematch with the same seats drops the previous game at once",
+        "ok": true,
+        "dessert": {
+          "carried": 0,
+          "kept": 0,
+          "plate": 0,
+          "opponentDish": "eel:",
+          "opponentKept": "fruit:5",
+          "tray": true
+        },
+        "no desserts": {
+          "carried": 0,
+          "kept": 0,
+          "plate": 0,
+          "opponentDish": "eel:",
+          "opponentKept": "fruit:5",
+          "tray": true
+        }
+      },
+      {
+        "name": "a click on the passed tray picks nothing",
+        "ok": true,
+        "pickedStale": null,
+        "dissolved": false
+      },
+      {
+        "name": "nothing in a full tray reaches through the closed cloche",
+        "ok": true,
+        "through": [],
+        "dealtThrough": []
+      },
+      {
+        "name": "a utensil flying back into a tray that is about to close lands before the cloche comes down",
+        "ok": true,
+        "frames": 14,
+        "cloche": 1,
+        "target": 1,
+        "afterReturn": []
+      },
+      {
+        "name": "a utensil going back into the leaving tray at a pass flies under a lifted cloche and lands on the floor",
+        "ok": true,
+        "frames": 12,
+        "cloche": 1,
+        "target": 1,
+        "landedGap": 0.0002
+      },
+      {
+        "name": "a dish picked as the tray is revealed is raised only under a lifted cloche",
+        "ok": true,
+        "heldAtReveal": true,
+        "waitedCovered": true,
+        "heldAfterUncover": true,
+        "lifted": 13,
+        "cloche": 1
+      },
+      {
+        "name": "a transfer answered as the cloche starts closing lifts it first",
+        "ok": true,
+        "planned": 0.998,
+        "samples": 46,
+        "hits": 0
+      },
+      {
+        "name": "turning reduced motion on stops effects in progress",
+        "ok": true,
+        "effectsLeft": 0
+      }
+    ]
+  }
+}

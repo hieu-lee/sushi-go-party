@@ -1,0 +1,96 @@
+{
+  "head": "d52b04d",
+  "build": {
+    "passed": true,
+    "javascriptBytes": 1081050,
+    "gzipKilobytes": 334.35,
+    "warning": "Vite large chunk warning"
+  },
+  "voice": {
+    "seats": 3,
+    "directedLinks": 6,
+    "inboundAudioPackets": [
+      5,
+      5,
+      5,
+      3,
+      4,
+      3
+    ],
+    "mute": "passed",
+    "leave": "passed",
+    "rejoin": "passed",
+    "microphone": "generated test tone",
+    "limits": "Local Chromium WebRTC; no physical microphone or cross-NAT TURN proof"
+  },
+  "productionTunnel": {
+    "launcher": "pnpm play:online --no-build after pnpm build",
+    "health": 200,
+    "html": 200,
+    "javascript": 200,
+    "css": 200,
+    "fonts": [
+      "/fonts/outfit.ttf",
+      "/fonts/dm-sans.ttf"
+    ],
+    "fontStatus": 200,
+    "icon": "/icons/nigiri-2.png",
+    "iconStatus": 200,
+    "csp": "same-origin scripts and fonts",
+    "room": {
+      "created": true,
+      "joined": true,
+      "customMenu": true,
+      "started": true,
+      "firstPickHidden": true,
+      "bothPicksAccepted": true
+    },
+    "startup": "Link initially needed DNS propagation; subsequent HTTPS health and socket checks passed",
+    "cleanup": "Test launcher and its server/tunnel stopped"
+  },
+  "ceramicGeometry": {
+    "plateaus": 9,
+    "closedConnectedMeshes": 5,
+    "failures": 0
+  },
+  "scene": {
+    "state": "passed",
+    "checks": 55,
+    "failed": 0,
+    "proof": "scene-checks.json",
+    "http404": "Only /healthz favicon.ico; no app runtime error"
+  },
+  "game": {
+    "proof": "game.json",
+    "peers": "peers.json",
+    "seats": 8,
+    "viewport": [
+      390,
+      844
+    ],
+    "preset": "master-menu",
+    "rounds": [
+      1,
+      2,
+      3
+    ],
+    "browserChoices": [
+      "spoon"
+    ],
+    "peerChoices": [
+      "give",
+      "spoon",
+      "takeout"
+    ],
+    "runtimeErrors": 0,
+    "scoringMismatches": 0,
+    "pageOverflow": false,
+    "menuHands": "absent"
+  },
+  "roomTests": {
+    "command": "pnpm exec tsx --test src/server/rooms.test.ts",
+    "tests": 35,
+    "passed": 35,
+    "failed": 0
+  }
+}

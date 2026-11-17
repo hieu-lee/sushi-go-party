@@ -1,0 +1,395 @@
+{
+  "match": {
+    "state": "done",
+    "result": {
+      "ok": true,
+      "phase": "finished",
+      "scores": [
+        {
+          "name": "Peer5",
+          "score": 28
+        },
+        {
+          "name": "Peer1",
+          "score": 27
+        },
+        {
+          "name": "Peer2",
+          "score": 27
+        },
+        {
+          "name": "Peer7",
+          "score": 26
+        },
+        {
+          "name": "Peer3",
+          "score": 25
+        },
+        {
+          "name": "Peer4",
+          "score": 10
+        },
+        {
+          "name": "Combined Host",
+          "score": 8
+        },
+        {
+          "name": "Peer6",
+          "score": 8
+        }
+      ],
+      "rounds": [
+        1,
+        2,
+        3
+      ],
+      "kinds": {
+        "spoon": 3
+      },
+      "spoon": [
+        {
+          "ask": "Ask for Any Nigiri",
+          "exact": false,
+          "offered": 21
+        },
+        {
+          "ask": "Ask for Circle Onigiri",
+          "exact": true,
+          "offered": 21
+        },
+        {
+          "ask": "Ask for Any Spoon",
+          "exact": false,
+          "offered": 21
+        }
+      ],
+      "violations": []
+    }
+  },
+  "scoring": {
+    "tallies": [
+      {
+        "key": "Round 1|round",
+        "title": "Round 1",
+        "at": 48567.699999809265,
+        "live": true,
+        "settledSeen": false,
+        "settleMs": null,
+        "leftLive": 70.60000038146973,
+        "rows": [
+          {
+            "name": "Peer5",
+            "score": 11,
+            "gain": 11,
+            "tokens": 4,
+            "tokenSum": 11,
+            "seatScore": 11
+          },
+          {
+            "name": "Peer1",
+            "score": 10,
+            "gain": 10,
+            "tokens": 3,
+            "tokenSum": 10,
+            "seatScore": 10
+          },
+          {
+            "name": "Peer6",
+            "score": 9,
+            "gain": 9,
+            "tokens": 3,
+            "tokenSum": 9,
+            "seatScore": 9
+          },
+          {
+            "name": "Peer2",
+            "score": 7,
+            "gain": 7,
+            "tokens": 3,
+            "tokenSum": 7,
+            "seatScore": 7
+          },
+          {
+            "name": "Peer4",
+            "score": 6,
+            "gain": 6,
+            "tokens": 4,
+            "tokenSum": 6,
+            "seatScore": 6
+          },
+          {
+            "name": "Combined Host",
+            "score": 4,
+            "gain": 4,
+            "tokens": 4,
+            "tokenSum": 4,
+            "seatScore": 4
+          },
+          {
+            "name": "Peer3",
+            "score": 4,
+            "gain": 4,
+            "tokens": 3,
+            "tokenSum": 4,
+            "seatScore": 4
+          },
+          {
+            "name": "Peer7",
+            "score": 4,
+            "gain": 4,
+            "tokens": 4,
+            "tokenSum": 4,
+            "seatScore": 4
+          }
+        ]
+      },
+      {
+        "key": "Round 2|round",
+        "title": "Round 2",
+        "at": 53908.300000190735,
+        "live": true,
+        "settledSeen": false,
+        "settleMs": null,
+        "leftLive": 82,
+        "rows": [
+          {
+            "name": "Peer5",
+            "score": 22,
+            "gain": 11,
+            "tokens": 4,
+            "tokenSum": 11,
+            "seatScore": 22
+          },
+          {
+            "name": "Peer2",
+            "score": 15,
+            "gain": 8,
+            "tokens": 5,
+            "tokenSum": 8,
+            "seatScore": 15
+          },
+          {
+            "name": "Peer7",
+            "score": 15,
+            "gain": 11,
+            "tokens": 4,
+            "tokenSum": 11,
+            "seatScore": 15
+          },
+          {
+            "name": "Peer3",
+            "score": 14,
+            "gain": 10,
+            "tokens": 3,
+            "tokenSum": 10,
+            "seatScore": 14
+          },
+          {
+            "name": "Combined Host",
+            "score": 12,
+            "gain": 8,
+            "tokens": 5,
+            "tokenSum": 8,
+            "seatScore": 12
+          },
+          {
+            "name": "Peer1",
+            "score": 12,
+            "gain": 2,
+            "tokens": 4,
+            "tokenSum": 2,
+            "seatScore": 12
+          },
+          {
+            "name": "Peer6",
+            "score": 11,
+            "gain": 2,
+            "tokens": 5,
+            "tokenSum": 2,
+            "seatScore": 11
+          },
+          {
+            "name": "Peer4",
+            "score": 5,
+            "gain": -1,
+            "tokens": 4,
+            "tokenSum": -1,
+            "seatScore": 5
+          }
+        ]
+      },
+      {
+        "key": "Round 3|final",
+        "title": "Peer5 wins!",
+        "at": 59310.39999961853,
+        "live": true,
+        "settledSeen": true,
+        "settleMs": 7780,
+        "leftLive": null,
+        "rows": [
+          {
+            "name": "Peer5",
+            "score": 28,
+            "gain": 6,
+            "tokens": 4,
+            "tokenSum": 6,
+            "seatScore": 28
+          },
+          {
+            "name": "Peer1",
+            "score": 27,
+            "gain": 15,
+            "tokens": 6,
+            "tokenSum": 15,
+            "seatScore": 27
+          },
+          {
+            "name": "Peer2",
+            "score": 27,
+            "gain": 12,
+            "tokens": 6,
+            "tokenSum": 12,
+            "seatScore": 27
+          },
+          {
+            "name": "Peer7",
+            "score": 26,
+            "gain": 11,
+            "tokens": 7,
+            "tokenSum": 11,
+            "seatScore": 26
+          },
+          {
+            "name": "Peer3",
+            "score": 25,
+            "gain": 11,
+            "tokens": 7,
+            "tokenSum": 11,
+            "seatScore": 25
+          },
+          {
+            "name": "Peer4",
+            "score": 10,
+            "gain": 5,
+            "tokens": 6,
+            "tokenSum": 5,
+            "seatScore": 10
+          },
+          {
+            "name": "Combined Host",
+            "score": 8,
+            "gain": -4,
+            "tokens": 7,
+            "tokenSum": -4,
+            "seatScore": 8
+          },
+          {
+            "name": "Peer6",
+            "score": 8,
+            "gain": -3,
+            "tokens": 6,
+            "tokenSum": -3,
+            "seatScore": 8
+          }
+        ]
+      }
+    ],
+    "banners": [
+      {
+        "text": "Round1",
+        "at": 56
+      },
+      {
+        "text": "Round2",
+        "at": 31168
+      },
+      {
+        "text": "Final round3",
+        "at": 36520
+      }
+    ],
+    "badges": 163,
+    "confetti": 42,
+    "maxLayer": 42,
+    "layerNow": 0,
+    "problems": []
+  },
+  "calls": {
+    "sightings": [
+      "Combined Host spoon#4",
+      "Combined Host spoon#6",
+      "Peer1 spoon#5",
+      "Peer1 spoon#6",
+      "Peer2 spoon#4",
+      "Peer2 spoon#5",
+      "Peer2 takeout#10",
+      "Peer3 spoon#4",
+      "Peer3 spoon#6",
+      "Peer3 takeout#11",
+      "Peer4 spoon#5",
+      "Peer4 spoon#6",
+      "Peer5 spoon#4",
+      "Peer5 spoon#6",
+      "Peer6 spoon#5",
+      "Peer6 spoon#6",
+      "Peer7 spoon#4",
+      "Peer7 spoon#5"
+    ],
+    "requests": [
+      "Any Nigiri"
+    ],
+    "asks": 2,
+    "askDock": 2,
+    "violations": []
+  },
+  "errors": [],
+  "viewport": [
+    390,
+    844
+  ],
+  "overflow": false,
+  "settled": true,
+  "totals": [
+    {
+      "name": "Peer5",
+      "text": "28",
+      "score": "28"
+    },
+    {
+      "name": "Peer1",
+      "text": "27",
+      "score": "27"
+    },
+    {
+      "name": "Peer2",
+      "text": "27",
+      "score": "27"
+    },
+    {
+      "name": "Peer7",
+      "text": "26",
+      "score": "26"
+    },
+    {
+      "name": "Peer3",
+      "text": "25",
+      "score": "25"
+    },
+    {
+      "name": "Peer4",
+      "text": "10",
+      "score": "10"
+    },
+    {
+      "name": "Combined Host",
+      "text": "8",
+      "score": "8"
+    },
+    {
+      "name": "Peer6",
+      "text": "8",
+      "score": "8"
+    }
+  ],
+  "httpFailures": []
+}
