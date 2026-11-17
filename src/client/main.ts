@@ -1172,6 +1172,11 @@ function captureFocus(): FocusSnapshot | null {
   return { fid, selection };
 }
 
+function revealSeatFocus(event: FocusEvent): void {
+  if (event.target instanceof HTMLElement && event.target.matches(".seatbar .seat"))
+    event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 function findByFid(root: ParentNode, fid: string): HTMLElement | null {
   const found =
     root.querySelector(`[data-fid="${CSS.escape(fid)}"]`) ??
@@ -1221,6 +1226,7 @@ function render(): void {
   const dialog = activeDialog(room);
   if (dialog) ui.moreOpen = false;
   const focus = captureFocus();
+  const seatScroll = uiEl.querySelector(".seatbar")?.scrollLeft ?? 0;
   const wasOpen = lastDialog;
 
   let screen: string;
@@ -1242,6 +1248,8 @@ function render(): void {
   const dlg = dialogHtml(dialog, room);
   uiEl.className = `${screenClass}${ui.busy ? " connecting" : ""}`;
   uiEl.innerHTML = `${screen}${banner}${dlg}`;
+  const seatRail = uiEl.querySelector(".seatbar");
+  if (seatRail) seatRail.scrollLeft = seatScroll;
   if (dialog !== null && wasOpen === dialog)
     uiEl.querySelector(".modal-shade")?.classList.add("steady");
   const paper = uiEl.querySelector<HTMLElement>(".paper-menu");
@@ -1280,6 +1288,9 @@ function render(): void {
     const first = uiEl.querySelector(".a11y-hand button");
     if (first instanceof HTMLElement) first.focus({ preventScroll: true });
   }
+  // Restored focus during a peer update must not undo an intentional pan away from that seat.
+  if (wasOpen === dialog && seatRail?.contains(document.activeElement))
+    seatRail.scrollLeft = seatScroll;
   lastDialog = dialog;
 
   syncScene(room, game, dialog !== null);
@@ -1784,6 +1795,8 @@ uiEl.addEventListener("click", (event) => {
   const name = target.dataset.action;
   if (isAction(name)) void handlers[name](target);
 });
+
+uiEl.addEventListener("focusin", revealSeatFocus);
 
 uiEl.addEventListener("submit", (event) => {
   event.preventDefault();

@@ -163,7 +163,7 @@ instantly inside the `act` that completed it. After the last card of a round `ph
 
 ## Validation
 
-`pnpm test:rules` (`tsx --test src/game/*.test.ts`): 113 tests, 0 failures after parent review corrections. `pnpm check` (tsc) clean for `src/game`.
+`pnpm test:rules` (`tsx --test src/game/*.test.ts`): 122 tests, 0 failures after parent review corrections and public bonus-call coverage. `pnpm check` (tsc) clean for `src/game`.
 
 * `setup.test.ts` menus (8 presets exact, all player-count limits), dealing per table size, hidden info, payload validation.
 * `scoring.test.ts` every dish scoring with the rulebook's own examples as literal expected values.

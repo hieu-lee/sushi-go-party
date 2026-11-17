@@ -60,7 +60,28 @@ under way (`GameState.active`, taken off the queue when it starts) followed by t
 
 ## Limits
 
-* Eight seats do not fit a 390px seat bar even without badges (baseline layout); the 8th seat is clipped, and so is its badge.
-  Not changed here.
+* Crowded seat bars pan horizontally; all eight seats need not be visible at the same time. The focused seat and its badges are reachable.
 * Live games use random decks; the live run proves the flow reached (give pauses occurred), the engine tests cover every ordering.
 * The verifier's dock sample renders the shipped renderers; the live observer reads the real page.
+
+## Parent integration: reachable seats on narrow screens
+
+The original branch left the eighth seat clipped at 390px. Its right edge was at 442px, and focusing it could not pan the row. The seat bar
+now scrolls when needed, reserves room for the hanging call badges and keeps its button positions when those badges appear. Keyboard focus
+reveals the whole seat; the row's pan position survives DOM replacement on incoming views, including when focus is outside the row.
+The focus ring is inset so the scrollport does not crop it. Inline padding and scroll padding keep focused endpoint badges clear of the
+rounded corners; an earlier follow-up snapshot still cropped two endpoint badges despite passing rectangular bounds. Scoring pop-ups remain
+in their separate effects layer.
+
+The render verifier no longer exempts clipped seats: it focuses each one and checks the seat and badges against the visible scrollport,
+hit-tests painted badge interiors for rounded clipping, and checks badge overlap and the waiting dock after fonts settle. Fixtures use selected dish families and printed utensil numbers (three Chopsticks and three Spoons,
+or three Chopsticks plus three Takeout Boxes), rather than inventing extra physical utensils. These are targeted layout fixtures; the
+full conserved-card rule scenarios remain in the engine tests.
+
+The old layout failed five reachability assertions at 390px, and the rounded-corner negative control failed two additional checks. The repaired
+layout passes at 320, 390, 800 and 1440px. A separate live check,
+`scripts/verify-seat-rail-browser.js`, starts an eight-seat game through the real host UI with seven socket peers. It verifies both focus
+and pan position across a peer's pick/unpick, without panning the page. It also keeps the user's manual pan when the still-focused seat is
+offscreen: routine focus restoration cannot pull the row back, but a genuine focus change still reveals its target. That additional live case
+failed before the render-order correction and passes after it. Results are in `seat-rail-checks.json`, with the `rail-*-390.png`
+screenshots beside it. The new checks cover layout and update behavior, not animation smoothness.
