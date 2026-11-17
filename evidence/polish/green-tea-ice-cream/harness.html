@@ -1,0 +1,205 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Green tea ice cream render harness</title>
+<style>
+  body { margin: 0; background: #eee5d0; font: 12px/1.3 system-ui, sans-serif; color: #3b3227; }
+  .label { position: absolute; color: #3b3227; font-weight: 600; background: #eee5d0cc; padding: 1px 4px; }
+  #stage { position: relative; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script type="module">
+// Dev-only harness: renders createFood('green-tea-ice-cream') with the scene's light rig (hemisphere, key, rim, fill,
+// room environment, ACES). Usage on the Vite dev server:
+// /evidence/polish/green-tea-ice-cream/harness.html?mode=views|macros|card|custom&detail=high|low&variant=N
+// shadows=0 turns the key light's shadow off, wire=1 overlays triangle edges. window.__harness holds build time and stats.
+import * as THREE from '/node_modules/three/build/three.module.js';
+import { RoomEnvironment } from '/node_modules/three/examples/jsm/environments/RoomEnvironment.js';
+import { createFood, releaseFood, disposeFoodResources } from '/src/client/food.ts';
+
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') ?? 'views';
+const detail = params.get('detail') ?? 'high';
+const variantParam = params.get('variant');
+const variant = variantParam === null ? undefined : Number(variantParam);
+const type = params.get('type') ?? 'green-tea-ice-cream';
+const stage = document.getElementById('stage');
+
+// [label, view direction, distance in model diagonals, focus point as a fraction of the bounding box]
+const VIEWS = {
+  views: { cols: 5, cell: [320, 300], list: [
+    ['front', [0, 0.12, 1], 1.9],
+    ['card angle', [0, 0.64, 1], 1.9],
+    ['oblique', [0.9, 0.7, 1.2], 1.9],
+    ['side +x', [1, 0.12, 0], 1.9],
+    ['side -x', [-1, 0.12, 0], 1.9],
+    ['back', [-0.1, 0.3, -1], 1.9],
+    ['back oblique', [-0.9, 0.7, -1], 1.9],
+    ['top', [0, 1, 0.02], 1.5],
+    ['table camera', [0, 0.42, 1], 1.9],
+    ['underside', [0.3, -0.8, 0.6], 1.9],
+  ] },
+  macros: { cols: 4, cell: [360, 320], list: [
+    ['big scoop face', [-0.15, 0.55, 1], 0.55, [0.4, 0.72, 0.45]],
+    ['small scoop face', [0.15, 0.4, 1], 0.5, [0.66, 0.62, 0.65]],
+    ['sakura', [-0.2, 0.9, 1], 0.38, [0.35, 0.92, 0.42]],
+    ['spoon and petal', [0.5, 0.5, 1], 0.45, [0.7, 0.82, 0.55]],
+    ['spout (back left)', [-0.5, 0.45, -1], 0.55, [0.35, 0.65, 0.15]],
+    ['scoops meet', [0.2, 0.75, 1], 0.42, [0.55, 0.72, 0.55]],
+    ['rim and inner wall', [0.9, 0.9, 0.3], 0.5, [0.85, 0.55, 0.5]],
+    ['foot and base', [0.4, 0.05, 1], 0.6, [0.5, 0.12, 0.6]],
+  ] },
+};
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#f6efe1');
+const pmrem = new THREE.PMREMGenerator(renderer);
+const env = pmrem.fromScene(new RoomEnvironment(), 0.04);
+scene.environment = env.texture;
+scene.environmentIntensity = 0.42;
+scene.add(new THREE.HemisphereLight('#fff3dc', '#8f6b4a', 1.05));
+const key = new THREE.DirectionalLight('#ffe6c2', 2.3);
+key.position.set(-7, 12, 9);
+key.castShadow = params.get('shadows') !== '0';
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -1, right: 1, top: 1.4, bottom: -1, near: 1, far: 40 });
+key.shadow.bias = -0.0004;
+key.shadow.normalBias = 0.02;
+scene.add(key);
+const rim = new THREE.DirectionalLight('#d4ecff', 0.7);
+rim.position.set(5, 7, -12);
+scene.add(rim);
+const fill = new THREE.DirectionalLight('#ffd7b0', 0.45);
+fill.position.set(8, 3, 8);
+scene.add(fill);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(6, 6).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#d9c7a6', roughness: 0.9 }));
+ground.receiveShadow = true;
+ground.position.y = -0.0005;
+scene.add(ground);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 100);
+
+const label = (text, x, y) => {
+  const el = document.createElement('div');
+  el.className = 'label';
+  el.textContent = text;
+  el.style.left = `${x + 4}px`;
+  el.style.top = `${y + 4}px`;
+  stage.appendChild(el);
+};
+
+const stats = (food) => {
+  const box = new THREE.Box3().setFromObject(food);
+  let meshes = 0, triangles = 0;
+  const materials = new Set();
+  food.traverse((o) => {
+    if (!o.isMesh) return;
+    meshes++;
+    materials.add(o.material.name);
+    const tris = (o.geometry.index ? o.geometry.index.count : o.geometry.getAttribute('position').count) / 3;
+    triangles += o.isInstancedMesh ? tris * o.count : tris;
+  });
+  return { meshes, triangles: Math.round(triangles), materials: [...materials].sort(), min: box.min.toArray().map((v) => +v.toFixed(3)), max: box.max.toArray().map((v) => +v.toFixed(3)) };
+};
+
+const aim = (food, dir, distance, focus = [0.5, 0.5, 0.5], aspect = 1) => {
+  const box = new THREE.Box3().setFromObject(food);
+  const size = box.getSize(new THREE.Vector3());
+  const center = new THREE.Vector3(...focus).multiply(size).add(box.min);
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+  camera.position.copy(center).add(new THREE.Vector3(...dir).normalize().multiplyScalar(size.length() * distance));
+  camera.up.set(0, 1, 0);
+  if (Math.abs(new THREE.Vector3(...dir).normalize().y) > 0.98) camera.up.set(0, 0, -1);
+  camera.lookAt(center);
+};
+
+const result = { type, detail, variant, mode };
+const t0 = performance.now();
+const food = createFood(type, variant, { detail });
+result.buildMs = +(performance.now() - t0).toFixed(1);
+scene.add(food);
+result.stats = stats(food);
+if (params.get('wire') === '1') {
+  food.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh) return;
+    const lines = new THREE.LineSegments(new THREE.WireframeGeometry(o.geometry), new THREE.LineBasicMaterial({ color: '#102030', transparent: true, opacity: 0.35 }));
+    o.add(lines);
+  });
+}
+
+if (mode === 'card') {
+  // Card view beside the official art (the bowl cropped from the 900 dpi card render at 700 by 580). An orthographic
+  // camera is registered on the bowl's rim. In the crop the rim's ends sit at (49, 210) and (639, 270), so the card draws
+  // the bowl rolled about 5.8 degrees clockwise, centred near (344, 248), 295 pixels per rim radius. The rim's back edge
+  // (about y 100) and front lip (about y 420) give a view about 33 degrees above the table. rimR is the model's outer
+  // rim radius and rimY the rim's height.
+  const [w, h] = [700, 580];
+  const rimR = Number(params.get('rimR') ?? 0.4), rimY = Number(params.get('rimY') ?? 0.36);
+  const k = Number(params.get('k') ?? 295) / rimR;
+  const center = [Number(params.get('cx') ?? 344), Number(params.get('cy') ?? 248)];
+  const elevation = THREE.MathUtils.degToRad(Number(params.get('elev') ?? 33));
+  const roll = THREE.MathUtils.degToRad(Number(params.get('roll') ?? 5.8));
+  const ortho = new THREE.OrthographicCamera(-center[0] / k, (w - center[0]) / k, center[1] / k, -(h - center[1]) / k, 0.01, 20);
+  const target = new THREE.Vector3(0, rimY, 0);
+  ortho.position.copy(target).add(new THREE.Vector3(0, Math.sin(elevation), Math.cos(elevation)).multiplyScalar(5));
+  ortho.lookAt(target);
+  ortho.rotateZ(roll);
+  renderer.setSize(w * 2, h);
+  stage.appendChild(renderer.domElement);
+  renderer.setScissorTest(true);
+  renderer.setViewport(w, 0, w, h);
+  renderer.setScissor(w, 0, w, h);
+  // The card's teal backdrop (none of the fit masks pick it up).
+  scene.background = new THREE.Color(params.get('bg') ?? '#4cc4bb');
+  ground.material.color.set(params.get('bg') ?? '#4cc4bb');
+  renderer.render(scene, ortho);
+  renderer.setViewport(0, 0, w, h);
+  renderer.setScissor(0, 0, w, h);
+  renderer.setClearColor('#ffffff');
+  renderer.clear();
+  const img = document.createElement('img');
+  img.src = '/evidence/polish/green-tea-ice-cream/official-card-dish.png';
+  img.style.cssText = `position:absolute;left:0;top:0;width:${w}px;height:${h}px`;
+  stage.appendChild(img);
+  await img.decode();
+  label('official card art', 0, 0);
+  label(`model · ${detail}`, w, 0);
+} else {
+  // mode=custom renders one view: dir=x,y,z, dist (model diagonals) and focus=fx,fy,fz (bounding-box fractions).
+  const list = (name) => (params.get(name) ?? '').split(',').map(Number);
+  const spec = mode === 'custom'
+    ? { cols: 1, cell: [720, 600], list: [['custom', list('dir'), Number(params.get('dist') ?? 1), list('focus')]] }
+    : VIEWS[mode];
+  const [cw, ch] = spec.cell;
+  const rows = Math.ceil(spec.list.length / spec.cols);
+  const width = cw * spec.cols, height = ch * rows;
+  renderer.setSize(width, height);
+  renderer.setScissorTest(true);
+  stage.appendChild(renderer.domElement);
+  spec.list.forEach(([name, dir, distance, focus], i) => {
+    const x = (i % spec.cols) * cw, yTop = Math.floor(i / spec.cols) * ch;
+    aim(food, dir, distance, focus, cw / ch);
+    ground.visible = dir[1] >= 0;
+    const y = height - yTop - ch;
+    renderer.setViewport(x, y, cw, ch);
+    renderer.setScissor(x, y, cw, ch);
+    renderer.render(scene, camera);
+    label(`${detail} · ${name}`, x, yTop);
+  });
+}
+releaseFood(food);
+window.__harness = { ...result, done: true };
+window.addEventListener('pagehide', () => { renderer.dispose(); env.dispose(); pmrem.dispose(); disposeFoodResources(); }, { once: true });
+</script>
+</body>
+</html>
