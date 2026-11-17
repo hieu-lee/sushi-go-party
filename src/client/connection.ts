@@ -67,6 +67,8 @@ type TableSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 const SESSION_PREFIX = 'sushi:session:';
 const LAST_ROOM_KEY = 'sushi:last-room';
 const RESUME_ATTEMPTS = 5;
+/** Longest a new connection waits for an abandoned engine to finish closing. */
+const DRAIN_LIMIT_MS = 60_000;
 
 function defaultStorage(): KeyValueStorage {
   try {
@@ -90,9 +92,19 @@ export class RoomConnection {
   /** The seat this tab owns; drives automatic reclaiming after a reconnect. */
   private session: { code: string; token: string; name: string } | null = null;
   private everConnected = false;
+  /** True while the server holds this seat bound to the current socket (false after a drop, until the reclaim lands). */
+  private seated = false;
+  private releasing: Promise<void> | null = null;
+  /** Counts the seats this client was told it lost, so an answer that arrives after such news is not mistaken for a live seat. */
+  private ends = 0;
+  /** Counts the connections this client has abandoned or lost, so a request can tell whether its connection is still the current one. */
+  private epoch = 0;
+  private draining: Promise<void> | null = null;
   private disposed = false;
   /** Aborts the connection wait of every create/join/resume started before the last `leave()` or `dispose()`. */
   private pending = new AbortController();
+  /** Automatic reclaims in progress (a reconnect can start one while a buffered earlier one is still being answered). */
+  private readonly reclaims = new Set<AbortController>();
 
   constructor(options: ConnectionOptions = {}) {
     this.storage = options.storage ?? defaultStorage();
@@ -104,9 +116,13 @@ export class RoomConnection {
       const reconnect = this.everConnected;
       this.everConnected = true;
       this.patch({ link: 'online' });
-      if (reconnect && this.session) void this.reclaim(this.session);
+      if (reconnect && this.session && !this.releasing) void this.reclaim(this.session);
     });
-    this.socket.on('disconnect', () => this.patch({ link: 'offline' }));
+    this.socket.on('disconnect', () => {
+      this.epoch += 1;
+      this.seated = false;
+      this.patch({ link: 'offline' });
+    });
     this.socket.io.on('reconnect_attempt', () => this.patch({ link: 'connecting' }));
     this.socket.on('room:view', (view) => {
       if (this.session?.code === view.code) this.patch({ view });
@@ -143,8 +159,9 @@ export class RoomConnection {
     const { signal } = this.pending;
     await this.releaseSeat();
     await this.ready(signal);
+    const ends = this.ends;
     const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:create', { name }), signal);
-    return this.adopt(res, name);
+    return this.adopt(res, name, ends);
   }
 
   /** Joins a table by code. A stored token for the code is reused, so a reload reclaims the same seat. */
@@ -154,8 +171,9 @@ export class RoomConnection {
     await this.releaseSeat();
     await this.ready(signal);
     const token = this.readSession(normalized)?.token;
+    const ends = this.ends;
     const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: normalized, name, token }), signal);
-    return this.adopt(res, name);
+    return this.adopt(res, name, ends);
   }
 
   /** Reclaims the seat stored for `code` (after a reload). Resolves null when there is nothing to reclaim. */
@@ -166,12 +184,13 @@ export class RoomConnection {
     const { signal } = this.pending;
     await this.releaseSeat();
     await this.ready(signal);
+    const ends = this.ends;
     try {
       const res = await this.send(
         () => this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: normalized, name: stored.name, token: stored.token }),
         signal,
       );
-      return this.adopt(res, stored.name);
+      return this.adopt(res, stored.name, ends);
     } catch (error) {
       if (error instanceof RequestError && (error.code === 'not-found' || error.code === 'forbidden' || error.code === 'invalid')) {
         this.storage.removeItem(SESSION_PREFIX + normalized);
@@ -211,18 +230,79 @@ export class RoomConnection {
     return this.release();
   }
 
-  private async release(): Promise<void> {
+  /** One leave at a time: a second caller waits for the first instead of sending its own, which the server would answer as an unseated no-op. */
+  private release(): Promise<void> {
+    this.abortReclaims();
+    this.releasing ??= this.doRelease().finally(() => {
+      this.releasing = null;
+    });
+    return this.releasing;
+  }
+
+  /**
+   * Disconnects and drops whatever Socket.IO had buffered, so a cancelled request cannot replay on the next connection.
+   * Engine.IO still drains writes it already started (a polling POST in flight), so the next connection waits for the
+   * old engine to close first (`ready()`): a cancelled request that lands late must not seat, or replace, the new one.
+   */
+  private abortReclaims(): void {
+    this.reclaims.forEach((cancel) => cancel.abort());
+    this.reclaims.clear();
+  }
+
+  private hangUp(): void {
+    this.epoch += 1;
+    const engine = this.socket.io.engine;
+    this.socket.disconnect();
+    this.socket.sendBuffer.length = 0;
+    if (engine && engine.readyState !== 'closed') this.draining = new Promise<void>((resolve) => engine.once('close', () => resolve()));
+  }
+
+  /**
+   * Resolves once the engine abandoned by the last `hangUp()` has closed, the request is cancelled, or DRAIN_LIMIT_MS
+   * passed (a transport that never closes must not wedge the client for good).
+   */
+  private async drained(signal: AbortSignal): Promise<void> {
+    const draining = this.draining;
+    if (!draining) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abort = (): void => {};
+    await Promise.race([
+      draining,
+      new Promise<void>((resolve) => (timer = setTimeout(resolve, DRAIN_LIMIT_MS))),
+      new Promise<void>((resolve) => {
+        abort = resolve;
+        signal.addEventListener('abort', abort, { once: true });
+      }),
+    ]);
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+    if (this.draining === draining) this.draining = null;
+  }
+
+  private async doRelease(): Promise<void> {
     const code = this.session?.code;
-    let seatKept = false;
-    try {
-      const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:leave', {}));
-      if (!res.ok) throw new RequestError(res.error, res.code);
-      seatKept = res.seatKept;
-    } catch (error) {
-      if (error instanceof RequestError && error.code !== 'timeout' && error.code !== 'offline') throw error;
-      this.socket.disconnect();
-      seatKept = true;
+    let seatKept = true;
+    // A leave can only be trusted from a socket the server has seated. Otherwise it is an unseated no-op that answers
+    // `seatKept: false` for a seat the server may still hold: the socket is down (Socket.IO would buffer the leave and
+    // flush it ahead of the automatic reclaim), the reclaim is still being retried, or the heartbeat deadline passed
+    // while the socket still reports `connected` (the leave is buffered then too, which the changed socket id gives
+    // away). Unknown outcome: keep the token and stop reconnecting.
+    if (this.seated && this.socket.connected) {
+      const sentOn = this.socket.id;
+      try {
+        const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:leave', {}));
+        if (!res.ok) throw new RequestError(res.error, res.code);
+        seatKept = res.seatKept || this.socket.id !== sentOn;
+        if (this.socket.id !== sentOn) this.hangUp();
+      } catch (error) {
+        if (error instanceof RequestError && error.code !== 'timeout' && error.code !== 'offline') throw error;
+        this.hangUp();
+      }
+    } else {
+      this.hangUp();
     }
+    this.seated = false;
+    this.abortReclaims();
     if (code && !seatKept) this.storage.removeItem(SESSION_PREFIX + code);
     this.session = null;
     if (!seatKept) this.storage.removeItem(LAST_ROOM_KEY);
@@ -255,6 +335,8 @@ export class RoomConnection {
   private async ready(signal: AbortSignal): Promise<void> {
     if (this.disposed || signal.aborted) throw new RequestError('You are offline.', 'offline');
     if (this.socket.connected) return;
+    await this.drained(signal);
+    if (this.disposed || signal.aborted) throw new RequestError('You are offline.', 'offline');
     const manager = this.socket.io;
     let admission: ReturnType<typeof setTimeout> | undefined;
     let cleanup = (): void => {};
@@ -292,7 +374,7 @@ export class RoomConnection {
     try {
       await settled;
     } catch (error) {
-      if (!this.session) this.socket.disconnect();
+      if (!this.session) this.hangUp();
       throw error;
     }
   }
@@ -304,6 +386,7 @@ export class RoomConnection {
   }
 
   private cancelPending(): void {
+    this.abortReclaims();
     this.pending.abort();
     this.pending = new AbortController();
   }
@@ -311,11 +394,16 @@ export class RoomConnection {
   /** `cancelled` is the signal of a create/join/resume: a leave or dispose after it started must stop the emit. */
   private async send<T extends object>(emit: () => Promise<Ack<T>>, cancelled?: AbortSignal): Promise<Ack<T>> {
     if (this.disposed || cancelled?.aborted) throw new RequestError('You are offline.', 'offline');
+    const epoch = this.epoch;
     try {
       return await emit();
     } catch {
       const connected = this.socket.connected;
-      if (!this.session) this.socket.disconnect();
+      // The late timeout of a request that was cancelled, or sent on a connection since abandoned or lost, says
+      // nothing about the connection attempt that replaced it. A live seat-establishing request (create, join,
+      // resume: it carries a cancellation signal) is the exception: the server may have seated the socket it
+      // finally reached, so the unknown outcome must always reset the connection.
+      if (!this.session && !cancelled?.aborted && (cancelled !== undefined || this.epoch === epoch)) this.hangUp();
       throw new RequestError(connected ? 'The server did not answer in time.' : 'You are offline.', connected ? 'timeout' : 'offline');
     }
   }
@@ -324,8 +412,11 @@ export class RoomConnection {
     if (!res.ok) throw new RequestError(res.error, res.code);
   }
 
-  private adopt(res: Ack<Joined>, name: string): RoomView {
+  /** `endsBefore`: the `ends` count when the request went out; if a seat was lost since, this answer is stale news. */
+  private adopt(res: Ack<Joined>, name: string, endsBefore = this.ends): RoomView {
     if (!res.ok) throw new RequestError(res.error, res.code);
+    if (this.ends !== endsBefore) throw new RequestError('This seat was taken over by another tab.', 'conflict');
+    this.seated = true;
     this.session = { code: res.code, token: res.token, name };
     this.storage.setItem(SESSION_PREFIX + res.code, JSON.stringify({ token: res.token, name } satisfies StoredSession));
     this.storage.setItem(LAST_ROOM_KEY, res.code);
@@ -354,34 +445,58 @@ export class RoomConnection {
   }
 
   private endSession(reason: 'replaced' | 'closed' | 'lost'): void {
+    this.ends += 1;
     if (this.session) {
       this.storage.removeItem(SESSION_PREFIX + this.session.code);
       if (this.storage.getItem(LAST_ROOM_KEY) === this.session.code) this.storage.removeItem(LAST_ROOM_KEY);
     }
     this.session = null;
+    this.seated = false;
     this.patch({ view: null, resuming: false, ended: reason });
   }
 
   /** After a socket reconnect: reclaim the same seat with the stored token. */
   private async reclaim(session: { code: string; token: string; name: string }): Promise<void> {
+    const cancel = new AbortController();
+    const { signal } = cancel;
+    this.reclaims.add(cancel);
     this.patch({ resuming: true });
-    for (let attempt = 1; attempt <= RESUME_ATTEMPTS; attempt += 1) {
-      if (this.session !== session || this.disposed) return;
-      try {
-        const res = await this.send(() =>
-          this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: session.code, name: session.name, token: session.token }),
-        );
-        if (this.session !== session) return;
-        if (res.ok) {
-          this.patch({ view: res.view, iceServers: res.iceServers, resuming: false });
-          return;
+    let unanswered = false;
+    try {
+      for (let attempt = 1; attempt <= RESUME_ATTEMPTS; attempt += 1) {
+        if (this.session !== session || this.disposed || signal.aborted) return;
+        try {
+          const res = await this.send(
+            () => this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: session.code, name: session.name, token: session.token }),
+            signal,
+          );
+          if (this.session !== session || signal.aborted) return;
+          if (res.ok) {
+            this.adopt(res, session.name);
+            return;
+          }
+          if (res.code !== 'rate-limited') {
+            // The answer may come from a seat the server gave this socket after the request we gave up on: drop the connection.
+            this.endSession('lost');
+            return this.hangUp();
+          }
+        } catch (error) {
+          if (signal.aborted) return;
+          if (!(error instanceof RequestError) || !this.socket.connected) return;
+          unanswered = true;
         }
-        if (res.code !== 'rate-limited') return this.endSession('lost');
-      } catch (error) {
-        if (!(error instanceof RequestError) || !this.socket.connected) return this.patch({ resuming: false });
+        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
       }
-      await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+      // Some attempts got no answer, so the server may have seated this socket in a seat whose token we never received:
+      // start over on a fresh connection, which reclaims again.
+      if (unanswered && this.session === session && !signal.aborted) {
+        this.hangUp();
+        await this.drained(signal);
+        if (this.session === session && !signal.aborted && !this.disposed) this.socket.connect();
+      }
+    } finally {
+      this.reclaims.delete(cancel);
+      if (!signal.aborted && this.reclaims.size === 0) this.patch({ resuming: false });
     }
-    this.patch({ resuming: false });
   }
 }
