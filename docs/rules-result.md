@@ -73,6 +73,7 @@ Card ids are stable for the whole game (`c1`, `c2`, ...).
   players: {id,name,played: PlayedCard[],desserts: Card[],score,handCount,ready}[],
   choice: ChoiceView | null,          // private pending decision for THIS player
   waitingFor: string | null,          // player the 'actions' phase waits on
+  calls: {kind: 'chopsticks'|'spoon'|'menu'|'takeout', playerId, order, ask?}[],  // public bonus calls, resolve order, [0] under way
   myPick: string | null,              // own committed card id (retractable)
   bonuses: {chopsticks: string[], spoon: string[]},  // played bonus cards usable now (draft only)
   deckCount, lastReveal: Reveal | null,
@@ -86,6 +87,13 @@ deck contents, uncommitted picks or other players' menu draws are ever in a view
 record of the latest turn (updated live while `actions` is paused): `plays[]` (`playerId, via: 'pick'|'chopsticks'|'spoon'|'menu', card`)
 in play order and `events[]` (`chopsticks`, `spoon {ask, from|null}`, `menu {cardId|null}`, `takeout {flipped}`,
 `special-order {copied|null}`, `miso-discard`, `uramaki {place, points}`).
+
+`calls` (p6: utensils are called out as everyone reveals; p13: the spoon request is announced before the holder chooses) is the
+public bonus-action line of the turn being resolved, in the order the actions will run: who, which action, its printed
+number (a copied utensil carries the copied card's number). It is empty while drafting, so which player will call a utensil
+stays as hidden as the pick until the last pick commits. The first entry is under way; a spoon entry gains `ask` once the
+user has announced it and keeps it while the holder picks a variant. No card ids, give options, menu draws or the outcome of
+the gift are ever part of it (the outcome arrives as the `spoon` event).
 
 ## Action payloads (UI contract)
 

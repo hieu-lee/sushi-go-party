@@ -30,11 +30,9 @@ Layout guards that the new lobby content needs (not rule gaps): the lobby panel 
 (smaller code, 30px avatars, no vacant seats) so Start stays visible with 8 seats at 1440x580. The custom dialog keeps a
 9rem minimum dish list so it never collapses on short landscape phones (568x256).
 
-Cross-lane contract note (no engine change required): during the actions phase other seats only know `waitingFor`.
-In the physical game utensils are called out at the reveal (p6), so the queued public order of bonus actions
-(who, which card, printed number) is public. `GameView` has no public queue field; the UI narrates each action when it
-resolves from `lastReveal.events`. Adding a public `pending` list would let the UI say "Alex is using Spoon" earlier.
-Not blocking.
+Cross-lane contract note (closed): in the physical game utensils are called out at the reveal (p6) and the spoon request is
+announced before the holder chooses (p13). The engine used to publish only `waitingFor`; the gap is fixed by `GameView.calls`
+(see `docs/polish/public-bonus-announcements.md`).
 
 ## Verified without changes
 

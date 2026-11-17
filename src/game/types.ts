@@ -105,7 +105,7 @@ export interface PlayerState {
 
 export type BonusAction =
   | { kind: 'chopsticks'; playerId: string; cardId: string; order: number }
-  | { kind: 'spoon'; playerId: string; cardId: string; order: number }
+  | { kind: 'spoon'; playerId: string; cardId: string; order: number; /** Announced by the spoon user once the call is under way. */ ask?: CardAsk }
   | { kind: 'menu'; playerId: string; cardId: string; order: number }
   | { kind: 'takeout'; playerId: string; cardId: string; order: number };
 
@@ -131,6 +131,8 @@ export interface GameState {
   /** mulberry32 state; every shuffle advances it. */
   rng: number;
   queue: BonusAction[];
+  /** The bonus action under way (already taken off the queue), until the next one starts or the turn ends. */
+  active: BonusAction | null;
   pending: PendingChoice | null;
   /** Uramaki places (8/5/2) already awarded this round. */
   uramakiPlaces: number;
@@ -162,6 +164,15 @@ export type ChoiceView =
   | { kind: 'takeout'; options: PlayedCard[] }
   | { kind: 'give'; ask: CardAsk; to: string; options: Card[] };
 
+/** A bonus action called out in this turn's reveal (p6): who, which, and the printed number that sets its place. */
+export interface BonusCall {
+  kind: BonusAction['kind'];
+  playerId: string;
+  order: number;
+  /** Spoon only, once the user has announced the card (p13). */
+  ask?: CardAsk;
+}
+
 export interface GameView {
   phase: Phase;
   round: number;
@@ -174,6 +185,8 @@ export interface GameView {
   choice: ChoiceView | null;
   /** Player the actions phase is waiting on. */
   waitingFor: string | null;
+  /** Bonus actions called out this turn, in the order they resolve; the first is under way. Empty while drafting. */
+  calls: BonusCall[];
   /** Your committed (still retractable) draft pick card id, if any. */
   myPick: string | null;
   /** Played bonus cards you may use this turn (played on an earlier turn, face-up), lowest priority first. */

@@ -2,7 +2,7 @@
 // Extra table seats for the rendered-UI rules verifier (verify-advanced-rules-ui.js).
 // Each peer is a real socket client that only uses its own RoomView, like a browser seat.
 // It joins a table, then plays every turn preferring bonus cards and answers every pending choice.
-//   node scripts/verify-advanced-rules-ui-peers.mjs --url=http://127.0.0.1:5391 --code=ABCDE --peers=2 [--ask=exact|general|mixed|nigiri] [--hold=TURN:MS]
+//   node scripts/verify-advanced-rules-ui-peers.mjs --url=http://127.0.0.1:5391 --code=ABCDE --peers=2 [--ask=exact|general|mixed|nigiri|type:<dish key>] [--hold=TURN:MS]
 // Prints one JSON line when the game finishes (or on timeout): the choice kinds each peer answered,
 // every spoon ask it made and what the table did, and any invariant violation it noticed.
 import { io } from 'socket.io-client';
@@ -20,9 +20,29 @@ if (!code) throw new Error('--code is required');
 const BONUS = ['special-order', 'chopsticks', 'spoon', 'menu', 'takeout-box'];
 const report = { peers: [], violations: [] };
 
+// Public bonus calls (p6 utensils, p13 spoon ask): every view must carry them for every seat, never while drafting,
+// and never anything but the ask. `calls` collects "who kind#order[:ask]" strings for the browser seat to be compared to.
+function observeCalls(state, view) {
+  const game = view.game;
+  if (!game) return;
+  const label = (id) => game.players.find((p) => p.id === id)?.name ?? id;
+  for (const call of game.calls) {
+    const ask = call.ask ? `:${call.ask.type}${call.ask.variant ?? ''}` : '';
+    state.calls.add(`${label(call.playerId)} ${call.kind}#${call.order}${ask}`);
+    if (Object.keys(call).some((k) => !['kind', 'playerId', 'order', 'ask'].includes(k))) report.violations.push({ peer: state.name, error: 'call has a private field' });
+  }
+  if (game.phase !== 'actions' && game.calls.length > 0) report.violations.push({ peer: state.name, error: `calls listed in ${game.phase}` });
+  if (game.phase === 'actions' && game.calls.length === 0) report.violations.push({ peer: state.name, error: 'actions phase without any call' });
+  const [head] = game.calls;
+  const waiting = game.waitingFor;
+  if (head?.kind === 'spoon' && waiting !== head.playerId && !head.ask) {
+    report.violations.push({ peer: state.name, error: 'someone else is choosing for a spoon but no ask is public' });
+  }
+}
+
 function peer(name) {
   const socket = io(url, { transports: ['websocket'] });
-  const state = { name, view: null, kinds: new Set(), asks: [], busy: false, seat: 0, answered: 0 };
+  const state = { name, view: null, kinds: new Set(), asks: [], busy: false, seat: 0, answered: 0, calls: new Set() };
   report.peers.push(state);
   const request = (event, payload) =>
     new Promise((resolve) => socket.timeout(8000).emit(event, payload, (err, res) => resolve(err ? { ok: false, error: String(err) } : res)));
@@ -81,13 +101,14 @@ function peer(name) {
       const useExact = askMode === 'exact' || (askMode === 'mixed' && state.asks.length % 2 === 1);
       const pool = useExact && exact.length ? exact : general;
       // 'nigiri': always ask for nigiri in general, so any holder of two variants has to choose (the give choice).
-      const ask = askMode === 'nigiri' ? { type: 'nigiri' } : pool[(state.asks.length * 3) % pool.length];
+      const ask = askMode === 'nigiri' ? { type: 'nigiri' } : askMode.startsWith('type:') ? { type: askMode.slice(5) } : pool[(state.asks.length * 3) % pool.length];
       state.asks.push(ask);
       await act({ type: 'spoon', ask });
     }
   };
   socket.on('room:view', (view) => {
     state.view = view;
+    observeCalls(state, view);
     void step();
   });
   return { socket, state, request };
@@ -116,7 +137,7 @@ const outcome = await done;
 console.log(
   JSON.stringify({
     outcome,
-    peers: report.peers.map((p) => ({ name: p.name, kinds: [...p.kinds], asks: p.asks, answered: p.answered })),
+    peers: report.peers.map((p) => ({ name: p.name, kinds: [...p.kinds], asks: p.asks, answered: p.answered, calls: [...p.calls].sort() })),
     violations: report.violations,
   }),
 );

@@ -76,7 +76,9 @@ export default function verifyAdvancedRulesUi({ askMode = "mixed", closeScores =
       const useExact = askMode === "exact" || (askMode === "mixed" && spoon.length % 2 === 1);
       const pool = useExact && exact.length ? exact : general;
       const nigiri = general.find((b) => /Any Nigiri/.test(b.getAttribute("aria-label") ?? ""));
-      const button = askMode === "nigiri" && nigiri ? nigiri : pool[(spoon.length * 3) % pool.length];
+      // "any:Maki Roll" always asks for that type in general, so any holder of two variants has to choose.
+      const named = askMode.startsWith("any:") && general.find((b) => (b.getAttribute("aria-label") ?? "") === `Ask for Any ${askMode.slice(4)}`);
+      const button = named || (askMode === "nigiri" && nigiri ? nigiri : pool[(spoon.length * 3) % pool.length]);
       spoon.push({ ask: button.getAttribute("aria-label"), exact: pool === exact, offered: buttons.length });
       button.click();
       return;

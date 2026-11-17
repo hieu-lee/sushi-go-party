@@ -14,6 +14,7 @@ import {
 import { scoreDesserts, scoreRound } from './scoring';
 import type {
   BonusAction,
+  BonusCall,
   Card,
   CardAsk,
   ChoiceView,
@@ -120,6 +121,7 @@ function startRound(state: GameState, round: number) {
   state.turn = 1;
   state.phase = 'draft';
   state.queue = [];
+  state.active = null;
   state.pending = null;
   state.uramakiPlaces = 0;
   state.reveal = null;
@@ -149,6 +151,7 @@ export function createGame(players: { id: string; name: string }[], menu: Menu, 
     dessertPile: cards.filter((c) => isDessert(c.type)),
     rng: (options.seed ?? randomSeed()) >>> 0,
     queue: [],
+    active: null,
     pending: null,
     uramakiPlaces: 0,
     reveal: null,
@@ -362,6 +365,7 @@ function answerPending(state: GameState, p: PlayerState, action: Action) {
     next = playCard(state, p, second, 'chopsticks');
   } else if (pending.kind === 'spoon' && action.type === 'spoon') {
     checkAsk(state, action.ask);
+    if (state.active?.kind === 'spoon') state.active.ask = action.ask;
     state.pending = null;
     next = resolveSpoon(state, p, pending.cardId, action.ask);
   } else if (pending.kind === 'menu' && action.type === 'menu') {
@@ -401,7 +405,8 @@ function answerPending(state: GameState, p: PlayerState, action: Action) {
 /** Runs queued bonus actions in printed-number order until one needs a decision or the turn ends. */
 function advance(state: GameState) {
   while (state.pending === null) {
-    const next = state.queue.shift();
+    const next = state.queue.shift() ?? null;
+    state.active = next;
     if (!next) return finishTurn(state);
     state.pending = execute(state, next);
     if (state.pending === null) checkUramaki(state);
@@ -559,6 +564,13 @@ export function nextRound(game: GameState): GameState {
   return state;
 }
 
+const publicCall = (a: BonusAction): BonusCall => ({
+  kind: a.kind,
+  playerId: a.playerId,
+  order: a.order,
+  ...(a.kind === 'spoon' && a.ask ? { ask: a.ask } : {}),
+});
+
 function choiceView(state: GameState, p: PlayerState): ChoiceView | null {
   const pending = state.pending;
   if (!pending || pending.playerId !== p.id) return null;
@@ -605,6 +617,7 @@ export function getView(game: GameState, playerId: string): GameView {
     })),
     choice: choiceView(game, me),
     waitingFor,
+    calls: [...(game.active ? [game.active] : []), ...game.queue].map(publicCall),
     myPick: me.pick?.cardId ?? null,
     bonuses: drafting
       ? { chopsticks: usableBonus(game, me, 'chopsticks').map((c) => c.id), spoon: usableBonus(game, me, 'spoon').map((c) => c.id) }

@@ -353,6 +353,43 @@ input::placeholder {
 .seat.offline {
   opacity: 0.45;
 }
+.seat-calls {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 1px;
+  pointer-events: none;
+}
+.seat-call {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 17px;
+  padding: 0 3px 0 2px;
+  border-radius: 9px;
+  background: var(--cream);
+  border: 1px solid var(--green);
+  color: var(--green);
+  font-size: 10px;
+  line-height: 1;
+}
+.seat-call svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2;
+}
+.seat-call.active {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: var(--cream);
+}
+.game-dock.quiet svg {
+  width: 18px;
+  height: 18px;
+  vertical-align: -4px;
+}
 .seat.ready .avatar {
   box-shadow:
     0 0 0 2px var(--green),
@@ -1384,7 +1421,7 @@ svg {
   padding: 7px;
   border-radius: 12px;
 }
-.game-dock:has(> :only-child) {
+.game-dock:has(> button:only-child) {
   padding: 0;
   border: 0;
   background: none;

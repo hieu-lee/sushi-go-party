@@ -11,6 +11,7 @@ import {
 import type { DishCategory, DishKey, Menu, PresetMenu } from "../game/catalog";
 import type { PickAction } from "../game/actions";
 import type {
+  BonusCall,
   CardAsk,
   ChoiceView,
   GameView,
@@ -154,6 +155,8 @@ interface RevealMark {
   turn: number;
   plays: number;
   events: number;
+  /** `callText` of every public bonus call already announced this turn. */
+  calls: string[];
 }
 
 interface UiState {
@@ -325,6 +328,16 @@ function playerCountForMenu(room: RoomView): number {
   return Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, room.players.length));
 }
 
+const CALL_ICON = { chopsticks: "chopsticks", spoon: "bowl", menu: "menu", takeout: "plate" } as const;
+const CALL_DISH = { chopsticks: "chopsticks", spoon: "spoon", menu: "menu", takeout: "takeout-box" } as const;
+
+/** One public bonus call (p6, p13): the printed number and, once announced, the spoon's ask. Never the gift. */
+const callAction = (call: BonusCall): string => {
+  const dish = `${DISHES[CALL_DISH[call.kind]].name} ${call.order}`;
+  return call.ask === undefined ? `calls ${dish}` : `asks for ${askLabel(call.ask)} with ${dish}`;
+};
+const callText = (room: RoomView, call: BonusCall): string => `${nameOf(room, call.playerId)} ${callAction(call)}`;
+
 function eventText(room: RoomView, event: RevealEvent): string {
   const who = (id: string) => nameOf(room, id);
   switch (event.kind) {
@@ -477,34 +490,38 @@ const sameMark = (a: RevealMark, b: RevealMark): boolean =>
   a.round === b.round &&
   a.turn === b.turn &&
   a.plays === b.plays &&
-  a.events === b.events;
+  a.events === b.events &&
+  a.calls.join("|") === b.calls.join("|");
 
-function markOf(reveal: Reveal | null): RevealMark {
+function markOf(room: RoomView, game: GameView): RevealMark {
+  const reveal = game.lastReveal;
+  const calls = game.calls.map((call) => callText(room, call));
   return reveal
     ? {
         round: reveal.round,
         turn: reveal.turn,
         plays: reveal.plays.length,
         events: reveal.events.length,
+        calls,
       }
-    : { round: 0, turn: 0, plays: 0, events: 0 };
+    : { round: 0, turn: 0, plays: 0, events: 0, calls };
 }
 
 /** Narrates only the part of the public reveal this page has not shown yet. */
 function narrateReveal(room: RoomView, game: GameView): void {
   const reveal = game.lastReveal;
-  const mark = markOf(reveal);
+  const mark = markOf(room, game);
   const prev = ui.revealMark;
   ui.revealMark = mark;
   if (prev === null || sameMark(prev, mark) || !reveal) return;
   const sameTurn = prev.round === mark.round && prev.turn === mark.turn;
   const plays = reveal.plays.slice(sameTurn ? prev.plays : 0);
   const events = reveal.events.slice(sameTurn ? prev.events : 0);
-  if (events.length > 0) {
-    const text = events.map((event) => eventText(room, event)).join(". ");
-    toast(text);
-    announce(text);
-  }
+  const called = mark.calls.filter((text) => !sameTurn || !prev.calls.includes(text));
+  const eventLines = events.map((event) => eventText(room, event));
+  if (eventLines.length > 0) toast(eventLines.join(". "));
+  if (called.length + eventLines.length > 0)
+    announce([...called, ...eventLines].join(". "));
   if (game.phase !== "draft" && game.phase !== "actions") return;
   const points = new Map<string, number>();
   for (const event of events)
@@ -672,7 +689,15 @@ function seatbar(room: RoomView, game: GameView): string {
       const online =
         room.players.find((r) => r.id === p.id)?.connected !== false;
       const me = p.id === room.selfId;
-      return `<div role="listitem"><button type="button" data-action="inspect-plate" data-key="${escape(p.id)}" class="seat${p.ready ? " ready" : ""}${online ? "" : " offline"}${me ? " me" : ""}" aria-label="Inspect ${escape(p.name)}${me ? " (you)" : ""}, ${p.score} points${p.ready ? ", ready" : ""}${online ? "" : ", offline"}">${avatar(p.name, i)}<span class="name">${escape(p.name)}</span><span class="score">${p.score}</span><span class="dessert-count" title="${p.desserts.length} desserts kept">${dishImage(game.menu.dessert)}<b>${p.desserts.length}</b></span></button></div>`;
+      const calls = game.calls.filter((c) => c.playerId === p.id);
+      const callLabel = calls.map((c) => `, ${callAction(c)}`).join("");
+      const badges = calls
+        .map(
+          (c) =>
+            `<span class="seat-call${c === game.calls[0] ? " active" : ""}" title="${escape(callText(room, c))}">${icon(CALL_ICON[c.kind])}<b>${c.order}</b></span>`,
+        )
+        .join("");
+      return `<div role="listitem"><button type="button" data-action="inspect-plate" data-key="${escape(p.id)}" class="seat${p.ready ? " ready" : ""}${online ? "" : " offline"}${me ? " me" : ""}" aria-label="Inspect ${escape(p.name)}${me ? " (you)" : ""}, ${p.score} points${p.ready ? ", ready" : ""}${online ? "" : ", offline"}${escape(callLabel)}">${avatar(p.name, i)}${badges ? `<span class="seat-calls" aria-hidden="true">${badges}</span>` : ""}<span class="name">${escape(p.name)}</span><span class="score">${p.score}</span><span class="dessert-count" title="${p.desserts.length} desserts kept">${dishImage(game.menu.dessert)}<b>${p.desserts.length}</b></span></button></div>`;
     })
     .join("");
   return `<nav class="seatbar" role="list" aria-label="Players">${seats}</nav>`;
@@ -810,9 +835,13 @@ function dockWaiting(room: RoomView, game: GameView): string {
     return `<div class="game-dock" role="group" aria-label="${label}">${button({ action: "open-scores", label: `Show ${label}`, cls: "secondary", body: `${icon("crown")} Scores` })}${next}</div>`;
   }
   const waiting = game.waitingFor;
-  return waiting && waiting !== room.selfId
-    ? `<div class="game-dock quiet" role="status">${escape(nameOf(room, waiting))} is choosing…</div>`
-    : "";
+  if (!waiting || waiting === room.selfId) return "";
+  const [call] = game.calls;
+  const asked =
+    call?.kind === "spoon" && call.ask !== undefined && call.playerId !== waiting
+      ? `${icon("bowl")} ${escape(nameOf(room, call.playerId))} asks for ${escape(askLabel(call.ask))}. `
+      : "";
+  return `<div class="game-dock quiet" role="status">${asked}${escape(nameOf(room, waiting))} is choosing…</div>`;
 }
 
 function gameScreen(
