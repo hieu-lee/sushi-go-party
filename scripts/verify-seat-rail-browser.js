@@ -40,17 +40,16 @@ export default async function verifySeatRailUpdates() {
     const peer = peers[0], view = peer.state.view;
     const picked = view.game.hand[0];
     const focusedKey = lastSeat().dataset.key;
-    const beforePick = rail();
     await peer.act({ type: 'pick', cardIds: [picked.id] });
-    await until(() => rail() !== beforePick && rail().querySelector('.seat[data-key="' + view.selfId + '"]').classList.contains('ready'), 'peer pick render');
+    await until(() => rail().querySelector('.seat[data-key="' + view.selfId + '"]').classList.contains('ready'), 'peer pick render');
     results.focusedSeatAfterPick = document.activeElement?.dataset.key === focusedKey && visible() && rail().scrollLeft > 0;
     check(results.focusedSeatAfterPick, 'a peer pick must retain the focused eighth seat');
 
     // Also preserve a touch/pan position when focus belongs to a control outside the rail.
     root.querySelector('[data-action="open-menu"]').focus();
-    const offset = rail().scrollLeft, beforeUnpick = rail();
+    const offset = rail().scrollLeft;
     await peer.act({ type: 'unpick' });
-    await until(() => rail() !== beforeUnpick && !rail().querySelector('.seat[data-key="' + view.selfId + '"]').classList.contains('ready'), 'peer unpick render');
+    await until(() => !rail().querySelector('.seat[data-key="' + view.selfId + '"]').classList.contains('ready'), 'peer unpick render');
     results.offsetAfterUnpick = Math.abs(rail().scrollLeft - offset) < 1 && visible();
     results.pageDidNotPan = scrollX === 0 && scrollY === 0;
     check(results.offsetAfterUnpick, 'a peer update must retain the panned rail when focus is outside it');
@@ -58,9 +57,8 @@ export default async function verifySeatRailUpdates() {
 
     lastSeat().focus();
     rail().scrollLeft = 0;
-    const beforeRepick = rail();
     await peer.act({ type: 'pick', cardIds: [picked.id] });
-    await until(() => rail() !== beforeRepick && rail().querySelector('.seat[data-key="' + view.selfId + '"]').classList.contains('ready'), 'peer repick render');
+    await until(() => rail().querySelector('.seat[data-key="' + view.selfId + '"]').classList.contains('ready'), 'peer repick render');
     results.manualPanWithSeatFocused = rail().scrollLeft === 0 && document.activeElement?.dataset.key === focusedKey;
     check(results.manualPanWithSeatFocused, 'routine focus restoration must not undo a manual pan away from the focused seat');
     const seats = [...rail().querySelectorAll('.seat')];
@@ -69,6 +67,18 @@ export default async function verifySeatRailUpdates() {
     await frame();
     results.focusCanReturnToLastSeat = visible() && rail().scrollLeft > 0;
     check(results.focusCanReturnToLastSeat, 'new focus navigation must still reveal the eighth seat');
+
+    // Routine updates keep the rail node and swap seats. A full rebuild replaces it, and the pan must survive that
+    // too: a node render() did not put in #ui makes it fall back to rebuilding everything.
+    root.querySelector('[data-action="open-menu"]').focus();
+    const panned = rail().scrollLeft, beforeRebuild = rail();
+    root.append(document.createComment('untracked'));
+    await peer.act({ type: 'unpick' });
+    await until(() => rail() !== beforeRebuild && !rail().querySelector('.seat[data-key="' + view.selfId + '"]').classList.contains('ready'), 'rebuilt rail render');
+    results.offsetAfterRailRebuild = panned > 0 && Math.abs(rail().scrollLeft - panned) < 1 && visible();
+    results.focusAfterRailRebuild = document.activeElement?.dataset.action === 'open-menu';
+    check(results.offsetAfterRailRebuild, 'a rebuilt rail must keep the pan offset');
+    check(results.focusAfterRailRebuild, 'a full rebuild must keep focus on its control');
     return { ok: true, viewport: innerWidth, seats: 8, ...results };
   } finally {
     for (const peer of peers) {

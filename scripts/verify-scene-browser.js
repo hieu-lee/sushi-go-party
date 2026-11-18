@@ -63,7 +63,8 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       await new Promise(resolve => setTimeout(resolve, 30));
     }
   };
-  const settled = () => wait(() => !scene.running, 'scene idle');
+  // A new scene runs no frame until its first shader compile is done (`compiling`): it has not come to rest yet then.
+  const settled = () => wait(() => !scene.running && !scene.compiling, 'scene idle');
   // Normal motion may keep ambient frames running on a fast GPU: wait for the choreography itself to come to rest.
   // Let at least one frame run first: a state change made outside setPlates/setHand (setCovered, setSelected) is only
   // reflected in `moving` once a frame has seen it.
@@ -1006,6 +1007,43 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       const viewTurned = scene.camera.getWorldDirection(new THREE.Vector3()).angleTo(dir0);
       swipe(scene.renderer.domElement, -200, -120);
       results.push({ name: 'held sticks keep their aim while the view turns', ok: turned < 1e-4 && viewTurned > 0.3, turnedDeg: +((turned * 180) / Math.PI).toFixed(4), viewTurnedDeg: +((viewTurned * 180) / Math.PI).toFixed(1) });
+      scene.setSelected(null);
+      container.style.cssText = 'position:fixed;inset:0';
+      scene.resize();
+      await quiet();
+    }
+
+    // A held grip is reused while nothing it depends on moves (heldGrip): once the table is at rest again after a new
+    // framing and a turned view, the reused grip is the one a fresh computation gives.
+    {
+      await calm([], [{ id: 'g1', type: 'tofu' }, { id: 'g2', type: 'eel' }, { id: 'g3', type: 'miso-soup' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      scene.setSelected('g2');
+      await quiet();
+      container.style.cssText = 'position:fixed;left:0;top:0;width:900px;height:700px';
+      scene.resize();
+      await quiet();
+      swipe(scene.renderer.domElement, 160, 60);
+      await quiet();
+      const grip = scene.gripPose;
+      let calls = 0, windows = 0;
+      scene.gripPose = function (...a) { calls++; return grip.apply(this, a); };
+      try {
+        // The seated camera eases in by ever smaller steps: the grip is computed again until they are too small to see.
+        do {
+          calls = 0;
+          windows++;
+          for (let i = 0; i < 20; i++) { scene.requestFrame(); await new Promise((r) => requestAnimationFrame(r)); }
+        } while (calls > 0 && windows < 60);
+      } finally {
+        scene.gripPose = grip;
+      }
+      const fresh = grip.call(scene, scene.trayDishes.get('g2'), false, 0, { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 });
+      const g = scene.stickGoal;
+      const off = Math.max(fresh.tip.distanceTo(g.tip), fresh.axis.distanceTo(g.axis), fresh.back.distanceTo(g.back), Math.abs(fresh.gap - g.gap), Math.abs(fresh.handGap - g.handGap));
+      results.push({ name: 'a held grip reused at rest is the grip computed afresh (after a resize and a turned view)', ok: calls === 0 && off < 1e-6, reusedAfterFrames: windows * 20, offset: off });
+      swipe(scene.renderer.domElement, -160, -60);
       scene.setSelected(null);
       container.style.cssText = 'position:fixed;inset:0';
       scene.resize();

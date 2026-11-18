@@ -76,11 +76,78 @@ function template(type: string, variant: number | undefined, options: FoodOption
     const builder = new Builder(detail, hashString(cacheKey), bare);
     (key ? RECIPES[key] : fallback)(builder, v);
     made = compact(builder.root);
+    shareGeometry(made);
     made.name = cacheKey;
     made.userData.foodKey = key ?? 'fallback';
     templates.set(cacheKey, made);
   }
   return made;
+}
+
+/**
+ * Template meshes by geometry signature (see signatureOf). Recipes that differ only in what is left out (a seat buddy
+ * drawn without its plate) or in a garnish (variants on one body) build byte-identical merged meshes: those keep one
+ * geometry between them, so its arrays and GPU buffers exist once. Nothing changes a template's geometry once built.
+ */
+const sharedGeometry = new Map<string, THREE.BufferGeometry[]>();
+
+function shareGeometry(model: THREE.Group): void {
+  for (const mesh of model.children) {
+    if (!(mesh instanceof THREE.Mesh) || mesh instanceof THREE.InstancedMesh) continue;
+    const geometry: THREE.BufferGeometry = mesh.geometry;
+    const signature = signatureOf(geometry);
+    if (signature === null) continue;
+    const list = sharedGeometry.get(signature) ?? [];
+    const hit = list.find((other) => sameGeometry(geometry, other));
+    if (hit) {
+      mesh.geometry = hit;
+      geometry.dispose();
+    } else {
+      list.push(geometry);
+      sharedGeometry.set(signature, list);
+    }
+  }
+}
+
+/** An array's bytes, four at a time where they align (an odd-length 16-bit index does not). */
+const wordsOf = (a: THREE.TypedArray): Uint32Array | Uint8Array =>
+  a.byteOffset % 4 === 0 && a.byteLength % 4 === 0 ? new Uint32Array(a.buffer, a.byteOffset, a.byteLength / 4) : new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+
+/** Attribute layout and an FNV-1a hash of every array's bytes; null for a geometry that is not shared. */
+function signatureOf(g: THREE.BufferGeometry): string | null {
+  if (g.groups.length > 0 || Object.keys(g.morphAttributes).length > 0) return null;
+  const parts: string[] = [];
+  const add = (name: string, a: THREE.BufferAttribute): void => {
+    const words = wordsOf(a.array);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < words.length; i++) h = Math.imul(h ^ (words[i] ?? 0), 0x01000193);
+    parts.push(`${name}/${a.itemSize}/${a.normalized ? 1 : 0}/${a.array.constructor.name}/${a.array.length}/${h >>> 0}`);
+  };
+  for (const name of Object.keys(g.attributes).sort()) {
+    const a = g.getAttribute(name);
+    if (!(a instanceof THREE.BufferAttribute)) return null;
+    add(name, a);
+  }
+  if (g.index) add('index', g.index);
+  return parts.join('|');
+}
+
+/** Same layout and the same bytes in every array (the signatures matched; a hash collision must not share). */
+function sameGeometry(a: THREE.BufferGeometry, b: THREE.BufferGeometry): boolean {
+  const sameArray = (x: THREE.BufferAttribute | null, y: THREE.BufferAttribute | null): boolean => {
+    if (!x || !y) return x === y;
+    const p = wordsOf(x.array), q = wordsOf(y.array);
+    if (p.length !== q.length || x.array.constructor !== y.array.constructor || x.itemSize !== y.itemSize || x.normalized !== y.normalized) return false;
+    for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return false;
+    return true;
+  };
+  const names = Object.keys(a.attributes);
+  if (names.length !== Object.keys(b.attributes).length) return false;
+  for (const name of names) {
+    const x = a.getAttribute(name), y = b.getAttribute(name);
+    if (!(x instanceof THREE.BufferAttribute) || !(y instanceof THREE.BufferAttribute) || !sameArray(x, y)) return false;
+  }
+  return sameArray(a.index, b.index);
 }
 
 /**
@@ -294,6 +361,7 @@ export function disposeFoodResources(): void {
     });
   }
   templates.clear();
+  sharedGeometry.clear();
   bounds.clear();
   outlines.clear();
   disposeCoreResources();

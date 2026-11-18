@@ -37,6 +37,7 @@ export const SHARED_STEP = 0.05;
  */
 export function sharedLook(look: Look, onTray: boolean): Look {
   if (onTray) return { yaw: 0, pitch: 0 };
-  const round = (v: number): number => Math.round(v / SHARED_STEP) * SHARED_STEP;
+  // Dividing the step count (rather than multiplying by the step) gives the shortest decimal: -1.2, not -1.2000000000000002.
+  const round = (v: number): number => Math.round(v / SHARED_STEP) / (1 / SHARED_STEP);
   return { yaw: Math.min(Math.PI, Math.max(-Math.PI, round(look.yaw))), pitch: Math.min(LOOK_UP, Math.max(-LOOK_DOWN, round(look.pitch))) };
 }

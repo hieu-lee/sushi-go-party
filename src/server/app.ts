@@ -138,6 +138,25 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()',
 };
 
+/**
+ * The precompressed encodings a request accepts, by its Accept-Encoding qualities ("br;q=0" refuses brotli, "*" covers
+ * the unlisted). sirv only looks for the names, so the header it sees is rewritten to these.
+ */
+function acceptedEncodings(header: string | undefined): ('br' | 'gzip')[] {
+  const q = new Map<string, number>();
+  for (const part of (header ?? '').split(',')) {
+    const [name, ...params] = part.trim().toLowerCase().split(';');
+    if (!name) continue;
+    const quality = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
+    const value = quality === undefined ? 1 : Number(quality.slice(2));
+    q.set(name, Number.isFinite(value) ? value : 0);
+  }
+  return (['br', 'gzip'] as const).filter((name) => (q.get(name) ?? q.get('*') ?? 0) > 0);
+}
+
+/** Vite's content-hashed bundles (`/assets/index-aTb2F8xl.js`); files copied from public/ (`/assets/textures/...`) keep their names. */
+const HASHED_ASSET = /^\/assets\/[^/]+-[\w-]{8}\.(?:js|css)$/;
+
 const PRODUCTION_CSP = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
@@ -165,7 +184,15 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
   const distDir = join(root, 'dist');
   const staticHandler =
     mode === 'production' && existsSync(distDir)
-      ? sirv(distDir, { single: true, etag: true, setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') })
+      ? sirv(distDir, {
+          single: true,
+          etag: true,
+          // Serves the .br/.gz siblings written at build time (precompress.ts) to browsers that accept them.
+          brotli: true,
+          gzip: true,
+          // Only Vite's content-hashed output can be cached for good; every other name survives a deploy with new bytes.
+          setHeaders: (res, pathname) => res.setHeader('Cache-Control', HASHED_ASSET.test(pathname) ? 'public, max-age=31536000, immutable' : 'no-cache'),
+        })
       : null;
 
   const httpServer = createServer((req, res) => {
@@ -179,6 +206,9 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
     if (mode === 'dev' && vite) {
       vite.middlewares(req, res, () => notFound(res));
     } else if (staticHandler) {
+      const encodings = acceptedEncodings(req.headers['accept-encoding']);
+      if (encodings.length > 0) req.headers['accept-encoding'] = encodings.join(', ');
+      else delete req.headers['accept-encoding'];
       staticHandler(req, res, () => notFound(res));
     } else if (mode === 'production') {
       res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -216,9 +246,10 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
 
   const socketById = (id: string): GameSocket | undefined => io.sockets.sockets.get(id) as GameSocket | undefined;
 
-  const publish = (room: Room): void => {
+  /** Sends every connected seat its view. `except` skips a socket whose acknowledgement already carries its view. */
+  const publish = (room: Room, except?: string): void => {
     for (const seat of room.seats) {
-      if (seat.socketId !== null) socketById(seat.socketId)?.emit('room:view', room.viewFor(seat));
+      if (seat.socketId !== null && seat.socketId !== except) socketById(seat.socketId)?.emit('room:view', room.viewFor(seat));
     }
   };
 
@@ -341,7 +372,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
         return seated;
       }
       bind(socket, room, seated.value.seat);
-      publish(room);
+      publish(room, socket.id);
       return ok(joined(room, seated.value.seat, seated.value.token));
     });
 
@@ -366,7 +397,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
       bind(socket, room, seat);
       room.touch(at);
       room.migrateHost();
-      publish(room);
+      publish(room, socket.id);
       return ok(joined(room, seat, token));
     });
 

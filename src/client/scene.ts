@@ -16,11 +16,12 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DISHES, isDishKey } from '../game/catalog';
-import { createFood, disposeFoodResources, foodBounds, foodOutlines, normalizeFoodKey, OUTLINE_STEPS, releaseFood, type FoodOutline } from './food';
+import { createFood, disposeFoodResources, foodBounds, foodOutlines, normalizeFoodKey, OUTLINE_STEPS, releaseFood, type FoodOptions, type FoodOutline } from './food';
+import { AVATAR_LOOKS } from './avatars';
 import { DEFAULT_AVATAR, type Avatar, type SeatLook } from '../shared/avatars';
 import { hashString } from './food-core';
 import { mouseTurn, swipeTurn, type Look } from './look';
-import { SeatAvatar, speakerTexture } from './seat-avatar';
+import { buddyProgramKeepers, SeatAvatar, speakerTexture } from './seat-avatar';
 import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
@@ -164,6 +165,23 @@ const STICK_HOP = 0.3;
 const PROFILE_SLICES = [0, 0.03, 0.06, 0.1, 0.15, 0.22, 0.3, 0.4, 0.55, 0.7, 0.85, 1];
 /** Cross-sections below the grip, as fractions of the model's height (about 4-20 mm on a tray dish). */
 const PROFILE_BELOW = [0.025, 0.05, 0.075, 0.1, 0.125, 0.15];
+/**
+ * How far (world units, matrix entries) the inputs of a held grip may drift before it is computed again (see heldGrip):
+ * a seated camera eases into place for seconds by ever smaller steps. A thousandth of what float32, which draws the
+ * sticks, resolves at these distances (about 1e-6), so the reused pose draws the same.
+ */
+const GRIP_STILL = 1e-9;
+/** Heights (fractions of the model) a dish gripped at `at` is sliced at (see gripPose): PROFILE_SLICES, then PROFILE_BELOW. */
+const gripSlices = (at: number): number[] => [...PROFILE_SLICES.map((k) => at + (0.98 - at) * k), ...PROFILE_BELOW.map((k) => Math.max(0.005, at - k))];
+
+/**
+ * Whether three's renderer state for a material (untyped in @types/three) says its program is linked. Without the
+ * parallel-compile extension, or once the context is lost or the material disposed, there is nothing to wait for.
+ */
+function programLinked(state: unknown): boolean {
+  const program = (state as { currentProgram?: { isReady?: () => boolean | null } } | undefined)?.currentProgram;
+  return program?.isReady?.() !== false;
+}
 const DOME_OPEN = 0.85;
 const DOME_CLOSE = 0.45;
 /** Tray effects (steam, ripples) exist only while the cloche is lifted at least this far and staying up. */
@@ -406,6 +424,8 @@ export class SushiScene {
   private speaking = new Set<string>();
   /** Shared by every seat buddy's speaker. */
   private readonly speakerBadge = speakerTexture();
+  /** Hold the buddies' shader programs for the scene's lifetime (see buddyProgramKeepers); never drawn. */
+  private readonly buddyKeepers = buddyProgramKeepers(this.speakerBadge);
   /** A seat buddy is still turning towards its look (or its speaker easing): frames continue. */
   private buddiesMoving = false;
   private ownPlate!: THREE.Group;
@@ -488,6 +508,8 @@ export class SushiScene {
     this.renderer.setClearColor(PALETTE.cream);
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
+    // No frame until the scene's programs are linked (see below): set before anything in here can request one.
+    this.compiling = true;
 
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.slatCount = Math.round(PERIMETER / 0.36);
@@ -514,31 +536,85 @@ export class SushiScene {
     this.bindEvents();
     this.resize();
     copyPose(this.stickPose, this.restPose(this.stickGoal));
-    this.start();
-    this.prewarmPlatters();
+    // The first frame would link every program of the room in one long task (seconds on a cold shader cache), and the
+    // page cannot paint its UI before that frame ends. Linking in parallel first keeps the main thread free meanwhile.
+    this.compileThen(this.scene, () => {
+      this.compiling = false;
+      this.start();
+      this.prewarm();
+    });
   }
 
-  private cancelPrewarm: (() => void) | null = null;
+  /** Waiting for the scene's first program compile: no frames yet (see start()). */
+  private compiling = false;
 
-  /** Sculpt the seated-game platters while the landing page idles, so the first seated frame does not stall. */
-  private prewarmPlatters(): void {
-    const jobs = [(): unknown => this.kit.ownPlatter({ width: 3.1, depth: 0.8 }), (): unknown => this.kit.seatPlatter()];
-    const run = (): void => {
-      this.cancelPrewarm = null;
+  /**
+   * Compile the materials under `root` as this scene draws them (its lights, fog and shadows select the programs), and
+   * run `then` once the browser has linked them, which it does in parallel (KHR_parallel_shader_compile), off the main
+   * thread. Unlike renderer.compileAsync, it stops polling when the scene is disposed.
+   */
+  private compileThen(root: THREE.Object3D, then: () => void): void {
+    const pending = this.renderer.compile(root, this.camera, this.scene);
+    const poll = (): void => {
       if (this.disposed) return;
-      jobs.shift()?.();
-      if (jobs.length > 0) schedule();
+      for (const m of pending) if (programLinked(this.renderer.properties.get(m))) pending.delete(m);
+      if (pending.size > 0) window.setTimeout(poll, 10);
+      else then();
+    };
+    poll();
+  }
+
+  /** Work done ahead of need, one job per idle slot (see whenIdle). */
+  private readonly idleJobs: (() => void)[] = [];
+  private cancelIdle: (() => void) | null = null;
+
+  /** Run `jobs` one per idle slot, after those already queued. Each is one model or one compile: tens of ms at most. */
+  private whenIdle(jobs: (() => void)[]): void {
+    this.idleJobs.push(...jobs);
+    if (this.cancelIdle || this.idleJobs.length === 0) return;
+    const run = (): void => {
+      this.cancelIdle = null;
+      if (this.disposed) return;
+      this.idleJobs.shift()?.();
+      if (this.idleJobs.length > 0) schedule();
     };
     const schedule = (): void => {
       if (typeof window.requestIdleCallback === 'function') {
         const id = window.requestIdleCallback(run, { timeout: 5000 });
-        this.cancelPrewarm = () => window.cancelIdleCallback(id);
+        this.cancelIdle = () => window.cancelIdleCallback(id);
       } else {
         const id = window.setTimeout(run, 400);
-        this.cancelPrewarm = () => window.clearTimeout(id);
+        this.cancelIdle = () => window.clearTimeout(id);
       }
     };
     schedule();
+  }
+
+  /**
+   * Build what the first seated frame needs while the landing page and the lobby idle, so sitting down does not stall:
+   * the platters, every seat buddy's model, the opponents' tea cups and nigiri (every menu deals nigiri), and the seat
+   * furniture; then their shader programs and the buddies' (see buddyProgramKeepers).
+   */
+  private prewarm(): void {
+    const foods: [string, number | undefined, FoodOptions][] = [
+      ...Object.values(AVATAR_LOOKS).map((a): [string, number | undefined, FoodOptions] => [a.type, a.variant, { detail: 'high', bare: true }]),
+      ['tea', undefined, { detail: 'low' }], ['nigiri', 1, { detail: 'low' }], ['nigiri', 2, { detail: 'low' }], ['nigiri', 3, { detail: 'low' }],
+    ];
+    this.whenIdle([
+      () => this.kit.ownPlatter({ width: 3.1, depth: 0.8 }),
+      () => this.kit.seatPlatter(),
+      ...foods.map(([type, variant, options]) => () => foodBounds(type, variant, options)),
+      () => {
+        const staging = new THREE.Group();
+        const clones = foods.map(([type, variant, options]) => createFood(type, variant, options));
+        staging.add(this.makeSeatFurniture(), ...clones, ...this.buddyKeepers);
+        // Clones share their templates' materials, which keep the programs; the keepers stay with the scene.
+        this.compileThen(staging, () => {
+          for (const clone of clones) releaseFood(clone);
+          staging.clear();
+        });
+      },
+    ]);
   }
 
   /* ---------------------------------------------------------------------------------------------
@@ -630,7 +706,7 @@ export class SushiScene {
     this.disposed = true;
     this.running = false;
     cancelAnimationFrame(this.raf);
-    this.cancelPrewarm?.();
+    this.cancelIdle?.();
     for (const off of this.disposers.splice(0)) off();
     if (this.locked) document.exitPointerLock();
     this.container.classList.remove('looking');
@@ -648,6 +724,7 @@ export class SushiScene {
     this.scene.traverse(collect);
     this.seatFurniture?.traverse(collect);
     this.flagTemplate?.traverse(collect);
+    for (const keeper of this.buddyKeepers) keeper.traverse(collect);
     if (this.matMaterial) mats.add(this.matMaterial); // only seat mats use it once the own mat has its offset copy
     for (const g of geometries) g.dispose();
     for (const m of mats) {
@@ -671,7 +748,7 @@ export class SushiScene {
    * ------------------------------------------------------------------------------------------- */
 
   private start(): void {
-    if (this.running || this.disposed || document.hidden) return;
+    if (this.running || this.disposed || this.compiling || document.hidden) return;
     this.running = true;
     this.clock.getDelta();
     this.loopStarted = true;
@@ -2039,6 +2116,9 @@ export class SushiScene {
       own.content.add(dish.root);
       this.trayDishes.set(c.id, dish);
       (visible ? arrivals : placed).push(dish);
+      // Slice each new recipe for its grip now, while the player reads the hand, not in the frame the sticks reach for it.
+      const { type, variant, detail } = dish.visual, at = dish.traits.grip.at;
+      this.whenIdle([() => foodOutlines(type, variant, { detail }, gripSlices(at))]);
     }
     this.layoutTray();
     for (const d of placed) {
@@ -2739,10 +2819,7 @@ export class SushiScene {
     // Grip through the centre of the model's slice at the grip height; its outline says where the surface is. Further
     // slices up to the top, and down to 15% of the model's height below the grip (where the sticks' undersides reach),
     // keep them clear. Fractions of the model, so a recipe is measured once whatever its dish's scale at the time.
-    d.profile ??= foodOutlines(d.visual.type, d.visual.variant, { detail: d.visual.detail }, [
-      ...PROFILE_SLICES.map((k) => grip.at + (0.98 - grip.at) * k),
-      ...PROFILE_BELOW.map((k) => Math.max(0.005, grip.at - k)),
-    ]);
+    d.profile ??= foodOutlines(d.visual.type, d.visual.variant, { detail: d.visual.detail }, gripSlices(grip.at));
     const profile = d.profile;
     const outline = profile[0];
     if (!outline) return out;
@@ -3026,7 +3103,7 @@ export class SushiScene {
       this.moving = true;
     } else {
       const held = this.heldId ? this.trayDishes.get(this.heldId) : undefined;
-      if (held) this.gripPose(held, false, 0, this.stickGoal);
+      if (held) this.heldGrip(held);
       else this.restPose(this.stickGoal);
       const k = 1 - Math.exp(-(held ? 30 : 7) * dt);
       const moved = this.stickPose.tip.distanceToSquared(this.stickGoal.tip) + Math.abs(this.stickPose.gap - this.stickGoal.gap);
@@ -3036,6 +3113,63 @@ export class SushiScene {
       if (moved > 1e-7 || turned > 1e-10) this.moving = true;
     }
     this.sticks.apply(this.stickPose);
+  }
+
+  /** The inputs of the held grip when it was last computed (numbers; objects and flags), and the pose it gave. */
+  private heldKey = new Float64Array(512);
+  private heldNext = new Float64Array(512);
+  private heldKeyLength = -1;
+  private heldRefs: unknown[] = [];
+  private heldRefsNext: unknown[] = [];
+  private readonly heldPose = makePose();
+
+  /**
+   * The grip on the held dish, into stickGoal. gripPose depends only on the world matrices of that dish, the own tray
+   * and the dishes around it, and on the hand (seat camera): while none of them has moved by more than GRIP_STILL since
+   * it last ran (a dish held over a table at rest), its pose is reused instead of being worked out again every frame.
+   */
+  private heldGrip(d: Dish): void {
+    let n = 0;
+    const num = (v: number): void => {
+      if (n === this.heldNext.length) {
+        const grown = new Float64Array(n * 2);
+        grown.set(this.heldNext);
+        this.heldNext = grown;
+      }
+      this.heldNext[n++] = v;
+    };
+    const matrix = (o: THREE.Object3D): void => {
+      o.updateWorldMatrix(true, false);
+      for (const e of o.matrixWorld.elements) num(e);
+    };
+    const refs = this.heldRefsNext;
+    refs.length = 0;
+    const own = this.ownTray();
+    refs.push(d, d.gripPlan, d.profile, own);
+    matrix(d.food);
+    for (const e of this.seatCamera.elements) num(e);
+    num(this.camPos.x);
+    num(this.camPos.y);
+    num(this.camPos.z);
+    if (own) matrix(own.root);
+    for (const other of this.obstacles()) {
+      refs.push(other, other.awaiting, other.holder.visible);
+      matrix(other.food);
+    }
+    let same = n === this.heldKeyLength && refs.length === this.heldRefs.length;
+    for (let i = 0; same && i < refs.length; i++) same = refs[i] === this.heldRefs[i];
+    for (let i = 0; same && i < n; i++) same = Math.abs((this.heldNext[i] ?? 0) - (this.heldKey[i] ?? 0)) <= GRIP_STILL;
+    if (same) {
+      copyPose(this.stickGoal, this.heldPose);
+      return;
+    }
+    const key = this.heldKey;
+    this.heldKey = this.heldNext;
+    this.heldNext = key;
+    this.heldRefsNext = this.heldRefs;
+    this.heldRefs = refs;
+    this.heldKeyLength = n;
+    copyPose(this.heldPose, this.gripPose(d, false, 0, this.stickGoal));
   }
 
   private updateAmbient(dt: number, motion: number): void {

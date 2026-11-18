@@ -44,7 +44,7 @@ import {
   prefersReducedMotion,
   tallyMarkup,
 } from "./score-animation";
-import type { SeatBadge } from "./score-animation";
+import type { SeatBadge, TallyMarkup } from "./score-animation";
 import {
   avatar,
   brand,
@@ -826,7 +826,7 @@ function lobby(room: RoomView): string {
   ${notes.map((n) => `<p class="lobby-note" role="status">${escape(n)}</p>`).join("")}<div class="lobby-start">${startButton}</div></section>`;
 }
 
-function seatbar(room: RoomView, game: GameView): string {
+function seatbar(room: RoomView, game: GameView): Region {
   const seats = game.players
     .map((p, i) => {
       const online =
@@ -841,9 +841,10 @@ function seatbar(room: RoomView, game: GameView): string {
         )
         .join("");
       return `<div role="listitem"><button type="button" data-action="inspect-plate" data-key="${escape(p.id)}" class="seat${p.ready ? " ready" : ""}${online ? "" : " offline"}${me ? " me" : ""}" aria-label="Inspect ${escape(p.name)}${me ? " (you)" : ""}, ${p.score} points${p.ready ? ", ready" : ""}${online ? "" : ", offline"}${escape(callLabel)}">${avatar(p.name, i, "", room.players.find((s) => s.id === p.id)?.avatar)}${badges ? `<span class="seat-calls" aria-hidden="true">${badges}</span>` : ""}<span class="name">${escape(p.name)}</span><span class="score">${p.score}</span><span class="dessert-count" title="${p.desserts.length} desserts kept">${dishImage(game.menu.dessert)}<b>${p.desserts.length}</b></span></button></div>`;
-    })
-    .join("");
-  return `<nav class="seatbar" role="list" aria-label="Players">${seats}</nav>`;
+    });
+  const open = `<nav class="seatbar" role="list" aria-label="Players">`;
+  const html = `${open}${seats.join("")}</nav>`;
+  return { html, key: html, seats: { open, items: seats } };
 }
 
 function statusPill(game: GameView): string {
@@ -992,11 +993,18 @@ function gameScreen(
   room: RoomView,
   game: GameView,
   voiceState: Readonly<VoiceState>,
-): string {
+): Region[] {
   const me = game.players.find((p) => p.id === room.selfId);
   const dock =
     game.phase === "draft" ? dockDraft(game, me) : dockWaiting(room, game);
-  return `${topbar(statusPill(game), true, voiceState)}${seatbar(room, game)}${dock}${lookHint(dock)}${handList(game)}${platesSummary(game)}`;
+  return [
+    region(topbar(statusPill(game), true, voiceState)),
+    seatbar(room, game),
+    region(dock),
+    region(lookHint(dock)),
+    region(handList(game)),
+    region(platesSummary(game)),
+  ];
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -1176,15 +1184,17 @@ function choiceDialog(room: RoomView, choice: ChoiceView): string {
   }
 }
 
-function scoreDialog(room: RoomView, game: GameView): string {
+function scoreDialog(room: RoomView, game: GameView): Region {
   const plan = scoreShow.plan;
-  if (!plan) return "";
+  if (!plan) return region("");
   const isHost = room.hostId === room.selfId;
-  const tally = tallyMarkup(plan, {
-    elapsed: scoreShow.elapsed(),
-    selfId: room.selfId,
-    avatars: new Map(room.players.map((p) => [p.id, p.avatar])),
-  });
+  const at = (elapsed: number) =>
+    tallyMarkup(plan, {
+      elapsed,
+      selfId: room.selfId,
+      avatars: new Map(room.players.map((p) => [p.id, p.avatar])),
+    });
+  const tally = at(scoreShow.elapsed());
   const host = escape(nameOf(room, room.hostId));
   const action = plan.final
     ? isHost
@@ -1196,7 +1206,12 @@ function scoreDialog(room: RoomView, game: GameView): string {
   const skip = tally.settled
     ? ""
     : `<button class="small-button" type="button" data-action="skip-tally">Skip to totals</button>`;
-  return `<div class="modal-shade"><section class="score-card tally-card${tally.settled ? " settled" : ""}" style="${tally.style}" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="scores" data-panel>${tally.head}${tally.board}<div class="tally-actions">${action}</div><div class="tally-links">${skip}<button class="small-button" type="button" data-action="close-scores">Look at the table</button></div></section></div>`;
+  const card = (t: TallyMarkup) =>
+    `<div class="modal-shade"><section class="score-card tally-card${t.settled ? " settled" : ""}" style="${t.style}" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="scores" data-panel>${t.head}${t.board}<div class="tally-actions">${action}</div><div class="tally-links">${skip}<button class="small-button" type="button" data-action="close-scores">Look at the table</button></div></section></div>`;
+  const html = card(tally);
+  // A live tally's markup only moves with its clock (animation offset, running totals, fills). Keyed without the clock,
+  // the open card keeps its nodes: its CSS animations already run on that timeline and paintTally keeps the totals.
+  return tally.settled ? region(html) : { html, key: card(at(0)) };
 }
 
 function customDialog(room: RoomView): string {
@@ -1273,27 +1288,26 @@ function dialogCue(from: DialogId | null, to: DialogId | null): SfxName | null {
   return id === "choice" ? null : "close";
 }
 
-function dialogHtml(id: DialogId | null, room: RoomView | null): string {
-  if (!id) return "";
+function dialogRegion(id: DialogId | null, room: RoomView | null): Region {
   switch (id) {
+    case null:
+      return region("");
     case "choice":
-      return room?.game?.choice
-        ? choiceDialog(room, room.game.choice)
-        : "";
+      return region(room?.game?.choice ? choiceDialog(room, room.game.choice) : "");
     case "leave":
-      return room ? leaveDialog(room) : "";
+      return region(room ? leaveDialog(room) : "");
     case "voice":
-      return voiceDialog();
+      return region(voiceDialog());
     case "custom":
-      return room ? customDialog(room) : "";
+      return region(room ? customDialog(room) : "");
     case "menu":
-      return paperMenu(
-        menuDishes(room?.game?.menu ?? room?.menu ?? DEFAULT_MENU),
+      return region(
+        paperMenu(menuDishes(room?.game?.menu ?? room?.menu ?? DEFAULT_MENU)),
       );
     case "scores":
-      return room?.game ? scoreDialog(room, room.game) : "";
+      return room?.game ? scoreDialog(room, room.game) : region("");
     case "plate":
-      return room?.game ? plateDialog(room.game) : "";
+      return region(room?.game ? plateDialog(room.game) : "");
     default: {
       const exhaustive: never = id;
       return exhaustive;
@@ -1310,8 +1324,11 @@ interface FocusSnapshot {
   selection: [number, number] | null;
 }
 
+/** Finds "the same control" in the next render: a selector for its action and key, or its id. */
 function fidOf(el: HTMLElement): string {
-  return el.dataset.fid ?? el.id;
+  const { action, key } = el.dataset;
+  if (action === undefined) return el.id ? `#${CSS.escape(el.id)}` : "";
+  return `[data-action="${CSS.escape(action)}"]${key === undefined ? ":not([data-key])" : `[data-key="${CSS.escape(key)}"]`}`;
 }
 
 function captureFocus(): FocusSnapshot | null {
@@ -1334,10 +1351,115 @@ function revealSeatFocus(event: FocusEvent): void {
 }
 
 function findByFid(root: ParentNode, fid: string): HTMLElement | null {
-  const found =
-    root.querySelector(`[data-fid="${CSS.escape(fid)}"]`) ??
-    (fid ? root.querySelector(`#${CSS.escape(fid)}`) : null);
+  const found = root.querySelector(fid);
   return found instanceof HTMLElement ? found : null;
+}
+
+/**
+ * One top-level piece of #ui. Its nodes stay from render to render while `key` is unchanged (normally the html
+ * itself); the seat rail also lists its seats, so a peer update swaps only the seats that changed.
+ */
+interface Region {
+  html: string;
+  key: string;
+  seats?: { open: string; items: readonly string[] };
+}
+
+const region = (html: string): Region => ({ html, key: html });
+
+/** What #ui holds, region by region. A null key forces the region to be parsed again. */
+interface ShownRegion extends Omit<Region, "key"> {
+  key: string | null;
+  nodes: ChildNode[];
+}
+
+let shown: ShownRegion[] = [];
+const parser = document.createElement("template");
+
+/** Parses into `parser.content`, ready to be moved into #ui. */
+function parse(html: string): ChildNode[] {
+  parser.innerHTML = html;
+  return [...parser.content.childNodes];
+}
+
+/** A control the player changed differs from its markup, and a render has always reset it: so does a reparse. */
+function pristine(nodes: readonly ChildNode[]): boolean {
+  for (const node of nodes) {
+    if (!(node instanceof Element)) continue;
+    for (const el of node.querySelectorAll("input, select, textarea")) {
+      if (el instanceof HTMLSelectElement) {
+        if ([...el.options].some((o) => o.selected !== o.defaultSelected)) return false;
+      } else if (el instanceof HTMLInputElement) {
+        if (el.value !== el.defaultValue || el.checked !== el.defaultChecked) return false;
+      } else if (el instanceof HTMLTextAreaElement && el.value !== el.defaultValue) return false;
+    }
+  }
+  return true;
+}
+
+/** The DOM changed outside render (see the more-panel's outside click): the region holding `el` is parsed again. */
+function staleRegion(el: Element): void {
+  for (const r of shown) if (r.nodes.some((n) => n.contains(el))) r.key = null;
+}
+
+/**
+ * Brings #ui to the markup of `next`: the same DOM a full `innerHTML` of the joined html gives, but only regions (or
+ * seats) whose key changed are parsed again. The others keep their nodes, with focus, scroll, hover and running
+ * animations, and cost no new style, layout or paint.
+ */
+function patchUi(next: readonly Region[]): void {
+  const tracked = shown.reduce((n, r) => n + r.nodes.length, 0);
+  if (
+    next.length !== shown.length ||
+    uiEl.childNodes.length !== tracked ||
+    shown.some((r) => r.nodes.some((n) => n.parentNode !== uiEl))
+  ) {
+    uiEl.replaceChildren();
+    shown = [];
+  }
+  const out: ShownRegion[] = [];
+  // Back to front: everything after the region in hand is final, so `ref` is where its nodes go.
+  let ref: ChildNode | null = null;
+  for (let i = next.length - 1; i >= 0; i -= 1) {
+    const want = next[i]!;
+    const was = shown[i];
+    const kept = was !== undefined && was.key !== null && pristine(was.nodes);
+    let nodes: ChildNode[];
+    if (kept && was.key === want.key) nodes = was.nodes;
+    else if (kept && patchSeats(was, want)) nodes = was.nodes;
+    else {
+      for (const node of was?.nodes ?? []) node.remove();
+      nodes = parse(want.html);
+      uiEl.insertBefore(parser.content, ref);
+    }
+    out[i] = { ...want, nodes };
+    ref = nodes[0] ?? ref;
+  }
+  shown = out;
+}
+
+/** Same rail and seat count: only the seats whose markup changed are parsed and swapped in place. */
+function patchSeats(was: ShownRegion, want: Region): boolean {
+  const rail = was.nodes[0];
+  const before = was.seats;
+  const after = want.seats;
+  if (
+    !before ||
+    !after ||
+    was.nodes.length !== 1 ||
+    !(rail instanceof Element) ||
+    before.open !== after.open ||
+    before.items.length !== after.items.length ||
+    rail.children.length !== after.items.length
+  )
+    return false;
+  const seats = [...rail.children];
+  after.items.forEach((item, s) => {
+    if (item === before.items[s]) return;
+    parse(item);
+    seats[s]!.replaceWith(parser.content);
+  });
+  return true;
 }
 
 const FOCUSABLE =
@@ -1388,16 +1510,17 @@ function render(): void {
   const dialog = activeDialog(room);
   if (dialog) ui.moreOpen = false;
   const focus = captureFocus();
-  const seatScroll = uiEl.querySelector(".seatbar")?.scrollLeft ?? 0;
+  const railBefore = uiEl.querySelector(".seatbar");
+  const seatScroll = railBefore?.scrollLeft ?? 0;
   const wasOpen = lastDialog;
 
-  let screen: string;
+  let screen: Region[];
   let screenClass: string;
   if (!room) {
-    screen = `${topbar(brand, false, voiceState)}${landing(state)}`;
+    screen = [region(topbar(brand, false, voiceState)), region(landing(state))];
     screenClass = "landing-screen";
   } else if (!game) {
-    screen = `${topbar(brand, true, voiceState)}${lobby(room)}`;
+    screen = [region(topbar(brand, true, voiceState)), region(lobby(room))];
     screenClass = "lobby-screen";
   } else {
     screen = gameScreen(room, game, voiceState);
@@ -1407,21 +1530,20 @@ function render(): void {
     room && (state.link !== "online" || state.resuming)
       ? `<div class="reconnect-banner" role="status">${state.link === "offline" || state.resuming ? "Reconnecting to the table…" : "Connecting…"}</div>`
       : "";
-  const dlg = dialogHtml(dialog, room);
-  uiEl.className = `${screenClass}${ui.busy ? " connecting" : ""}`;
-  uiEl.innerHTML = `${screen}${banner}${dlg}`;
+  const screenClassName = `${screenClass}${ui.busy ? " connecting" : ""}`;
+  if (uiEl.className !== screenClassName) uiEl.className = screenClassName;
+  patchUi([...screen, region(banner), dialogRegion(dialog, room)]);
   const seatRail = uiEl.querySelector(".seatbar");
-  if (seatRail) seatRail.scrollLeft = seatScroll;
+  if (seatRail && seatRail !== railBefore) seatRail.scrollLeft = seatScroll;
   if (dialog !== null && wasOpen === dialog)
     uiEl.querySelector(".modal-shade")?.classList.add("steady");
   const paper = uiEl.querySelector<HTMLElement>(".paper-menu");
   if (paper) {
-    if (ui.menuClosing) paper.classList.add("leaving");
+    // The open menu's nodes outlive renders: its motion is set outright, not only added to a fresh copy.
+    paper.classList.toggle("leaving", ui.menuClosing);
+    if (ui.menuClosing) paper.removeAttribute("style");
     else if (wasOpen === "menu") paper.style.animation = "none";
   }
-  uiEl.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
-    el.dataset.fid ??= `${el.dataset.action ?? ""}:${el.dataset.key ?? ""}`;
-  });
 
   if (wasOpen !== dialog) {
     const cue = dialogCue(wasOpen, dialog);
@@ -2135,7 +2257,11 @@ document.addEventListener(
       !(event.target instanceof Element && event.target.closest(".more"))
     ) {
       ui.moreOpen = false;
-      uiEl.querySelector(".more-panel")?.remove();
+      const panel = uiEl.querySelector(".more-panel");
+      if (panel) {
+        staleRegion(panel);
+        panel.remove();
+      }
       uiEl.querySelector('[data-action="toggle-more"]')?.setAttribute("aria-expanded", "false");
     }
   },

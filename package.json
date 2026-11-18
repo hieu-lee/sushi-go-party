@@ -2,7 +2,7 @@
   "name": "sushi-go-party", "private": true, "version": "0.1.0", "type": "module",
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && tsx src/server/precompress.ts dist",
     "start": "NODE_ENV=production tsx src/server/index.ts",
     "play:online": "node scripts/play-online.mjs",
     "test:rules": "tsx --test src/game/*.test.ts",

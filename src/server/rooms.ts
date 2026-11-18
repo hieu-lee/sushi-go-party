@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_MENU, validateMenu, type Menu } from '../game/catalog';
-import { GameRuleError, act, createGame, getView, nextRound } from '../game/engine';
+import { GameRuleError, act, createGame, nextRound, projectView } from '../game/engine';
 import type { GameState } from '../game/types';
 import { DEFAULT_AVATAR, type Avatar, type SeatLook } from '../shared/avatars';
 import { MAX_PLAYERS, MIN_PLAYERS, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from '../shared/limits';
@@ -80,7 +80,7 @@ export class Room {
       selfId: seat.id,
       hostId: this.hostId,
       players: this.seats.map((s) => ({ id: s.id, name: s.name, avatar: s.avatar, connected: s.socketId !== null, look: { ...s.look } })),
-      game: this.game ? getView(this.game, seat.id) : null,
+      game: this.game ? projectView(this.game, seat.id) : null,
       menu: this.menu,
       revision: this.revision,
     };

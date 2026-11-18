@@ -44,8 +44,10 @@ export function speakerTexture(): THREE.Texture {
   return tex;
 }
 
-/** Soft round shadow under a buddy (it casts none of its own: it moves every frame). */
+let contact: THREE.Texture | null = null;
+/** Soft round shadow under a buddy (it casts none of its own: it moves every frame). The same disc for every buddy. */
 function contactTexture(): THREE.Texture {
+  if (contact) return contact;
   const tex = canvasTex(128, 128, (ctx, w, h) => {
     const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
     g.addColorStop(0, 'rgba(40, 20, 8, 0.55)');
@@ -55,6 +57,7 @@ function contactTexture(): THREE.Texture {
     ctx.fillRect(0, 0, w, h);
   });
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  contact = tex;
   return tex;
 }
 
@@ -64,6 +67,18 @@ const shadowGeometry = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
 
 const spriteMaterial = (map: THREE.Texture): THREE.SpriteMaterial =>
   new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false, toneMapped: false });
+const limbMaterial = (color: string): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
+// Opacity is animated per buddy (its hop), so each has its own.
+const shadowMaterial = (): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false, fog: false });
+
+/**
+ * One object drawn with each kind of material a buddy owns (limbs, contact shadow, name tag and speaker), for a scene to
+ * compile with its renderer and keep until it is disposed: while they hold those shader programs, buddies built after
+ * every seat was emptied (the next match) link none.
+ */
+export function buddyProgramKeepers(speaker: THREE.Texture): THREE.Object3D[] {
+  return [new THREE.Mesh(footGeometry, limbMaterial('#ffffff')), new THREE.Mesh(shadowGeometry, shadowMaterial()), new THREE.Sprite(spriteMaterial(speaker))];
+}
 
 /** Shortest signed turn from angle `a` to angle `b`. */
 const turnTo = (a: number, b: number): number => {
@@ -116,7 +131,7 @@ export class SeatAvatar {
     });
     this.body.add(this.food);
     // Stubby arms and feet in the buddy's limb colour, sized to its body.
-    this.limbMaterial = new THREE.MeshStandardMaterial({ color: look.limb, roughness: 0.55 });
+    this.limbMaterial = limbMaterial(look.limb);
     const limb = Math.max(0.055, Math.min(width, this.height) * 0.075);
     const [shoulderY, shoulderX, shoulderZ] = look.shoulder;
     for (const side of [-1, 1]) {
@@ -135,7 +150,7 @@ export class SeatAvatar {
       this.body.add(foot);
     }
     this.body.traverse((o) => (o.castShadow = false));
-    this.shadow = new THREE.Mesh(shadowGeometry, new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false, fog: false }));
+    this.shadow = new THREE.Mesh(shadowGeometry, shadowMaterial());
     this.shadow.scale.set(width * 0.62, 1, Math.max(depth, width * 0.6) * 0.62);
     this.shadow.position.y = 0.005;
     this.shadow.renderOrder = 1;
@@ -245,7 +260,6 @@ export class SeatAvatar {
   dispose(): void {
     releaseFood(this.food);
     this.limbMaterial.dispose();
-    this.shadow.material.map?.dispose();
     this.shadow.material.dispose();
     this.tag.material.map?.dispose();
     this.tag.material.dispose();

@@ -49,6 +49,21 @@ function fail(message: string): never {
 
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
 
+/**
+ * Deep copy of plain JSON-shaped game data (objects, arrays, primitives, undefined), several times cheaper than
+ * structuredClone. Unlike it, a value reachable twice becomes two copies: the engine matches cards by id, never by
+ * identity across zones, so that sharing carries no meaning.
+ */
+function copyState<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(copyState) as T;
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key in value) out[key] = copyState((value as Record<string, unknown>)[key]);
+    return out as T;
+  }
+  return value;
+}
+
 function nextRandom(state: GameState): number {
   state.rng = (state.rng + 0x6d2b79f5) >>> 0;
   let t = state.rng;
@@ -207,7 +222,7 @@ function place(
     if (wasabi) played.onWasabi = wasabi.id;
   }
   p.played.push(played);
-  state.reveal!.plays.push({ playerId: p.id, via, card: structuredClone(played) });
+  state.reveal!.plays.push({ playerId: p.id, via, card: copyState(played) });
   return played;
 }
 
@@ -530,7 +545,7 @@ export function act(game: GameState, playerId: string, action: unknown): GameSta
     const issue = parsed.error.issues[0];
     return fail(`Invalid action${issue ? ` (${issue.path.join('.') || 'payload'}: ${issue.message})` : ''}.`);
   }
-  const state = structuredClone(game);
+  const state = copyState(game);
   const p = playerOf(state, playerId);
   const a = parsed.data;
   switch (a.type) {
@@ -551,7 +566,7 @@ export function act(game: GameState, playerId: string, action: unknown): GameSta
 /** Host-driven: collect cards, deal the next round's hands and desserts. Only legal in 'round-end'. */
 export function nextRound(game: GameState): GameState {
   if (game.phase !== 'round-end') fail('The round is not over.');
-  const state = structuredClone(game);
+  const state = copyState(game);
   // "All cards, except for played dessert cards, are collected and re-shuffled together": unplayed
   // desserts stay in the main deck; only the dessert pile supplies each round's new set.
   state.discard = [...state.discard, ...state.deck, ...state.players.flatMap((p) => [...p.played, ...p.hand])].map(plain);
@@ -595,11 +610,17 @@ function choiceView(state: GameState, p: PlayerState): ChoiceView | null {
 }
 
 /** Everything `playerId` may see: own hand and private choice, public play areas, no deck or other hands. */
-export function getView(game: GameState, playerId: string): GameView {
+export const getView = (game: GameState, playerId: string): GameView => structuredClone(projectView(game, playerId));
+
+/**
+ * `getView` without the copy: the result shares arrays and objects with `game`, which is never mutated once
+ * returned by the engine. Serialize it (as socket.io does synchronously on emit) or clone it before mutating.
+ */
+export function projectView(game: GameState, playerId: string): GameView {
   const me = playerOf(game, playerId);
   const waitingFor = game.pending?.playerId ?? null;
   const drafting = game.phase === 'draft';
-  return structuredClone({
+  return {
     phase: game.phase,
     round: game.round,
     turn: game.turn,
@@ -627,5 +648,5 @@ export function getView(game: GameState, playerId: string): GameView {
     roundScores: game.roundScores,
     dessertScores: game.dessertScores,
     winners: game.winners,
-  });
+  };
 }

@@ -404,7 +404,8 @@ function paintTally(root: ParentNode, plan: TallyPlan, elapsed: number): void {
           { duration: 260, easing: "cubic-bezier(.2,.8,.3,1)" },
         );
     }
-    el.style.setProperty("--fill", fill(plan, value));
+    // On the wash itself, its only reader: set on the row it would restyle the row's animated tokens too.
+    el.querySelector<HTMLElement>(".tally-fill")?.style.setProperty("--fill", fill(plan, value));
   }
 }
 

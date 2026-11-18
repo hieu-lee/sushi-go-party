@@ -126,6 +126,8 @@ export class Client {
   }
 
   private remember(res: Joined): void {
+    // The server sends the joiner its view in this answer only, not again as a room:view.
+    this.views.push(res.view);
     this.token = res.token;
     this.selfId = res.selfId;
     this.code = res.code;
