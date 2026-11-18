@@ -76,7 +76,84 @@ svg {
   display: block;
   width: 100%;
   height: 100%;
-  touch-action: manipulation;
+  /* Swipes on the table turn the view (see look.ts) instead of panning or zooming the page. */
+  touch-action: none;
+}
+/* The centre dot stands in for the locked mouse: it aims, and grows over what a click would take. */
+.look-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #fff9eb;
+  box-shadow: 0 0 0 1.5px #173d35a6;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.12s,
+    background 0.12s,
+    opacity 0.12s;
+}
+#stage.looking .look-dot {
+  opacity: 1;
+}
+.look-dot.hot {
+  transform: scale(1.7);
+  background: var(--coral);
+}
+.look-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  margin: 0;
+  white-space: nowrap;
+  padding: 2px 10px;
+  border-radius: 9px;
+  font-size: 11px;
+  color: #fff9eb;
+  background: #173d35b3;
+}
+.look-hint kbd {
+  font: inherit;
+  font-weight: 700;
+  padding: 0 4px;
+  margin-right: 3px;
+  border-radius: 4px;
+  background: #fff9eb33;
+}
+.look-hint kbd:not(:first-child) {
+  margin-left: 10px;
+}
+@media (pointer: coarse) {
+  .look-hint {
+    display: none;
+  }
+}
+/* Looking with a locked mouse: the dock's extras answer the number keys shown on them. */
+#app.looking .game-dock {
+  counter-reset: extra;
+}
+#app.looking .game-dock .bonus-toggle {
+  position: relative;
+  counter-increment: extra;
+}
+#app.looking .game-dock .bonus-toggle::before {
+  content: counter(extra);
+  position: absolute;
+  top: -7px;
+  left: -5px;
+  min-width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+  color: #fff9eb;
+  background: var(--green);
 }
 #ui {
   position: fixed;

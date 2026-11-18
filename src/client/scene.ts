@@ -17,7 +17,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DISHES, isDishKey } from '../game/catalog';
 import { createFood, disposeFoodResources, foodBounds, foodOutlines, normalizeFoodKey, OUTLINE_STEPS, releaseFood, type FoodOutline } from './food';
-import { lookFromCursor } from './look';
+import { mouseTurn, swipeTurn, type Look } from './look';
 import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
@@ -60,6 +60,10 @@ type SeatPlayer = ScenePlayer & { desserts: SceneCard[] };
 export interface SushiSceneOptions {
   /** Called when the player clicks the closed dome over their own tray. */
   onOpenTray?: () => void;
+  /** Called when the player, looking with a locked mouse, clicks the dish they already hold up: play it. */
+  onPlaySelected?: (id: string) => void;
+  /** The mouse was locked to the table or let go; `byPlayer` when the player let it go (Esc, switching away). */
+  onLookLock?: (locked: boolean, byPlayer: boolean) => void;
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -157,6 +161,11 @@ const MAX_DT = 0.25;
 const AMBIENT_BUDGET = 1 / 30;
 /** Height of the bottom dock (seat bar and action) that the own plate must stay above, in CSS pixels. */
 const DOCK_PX = 128;
+/** Pixels a press travels before it turns the view instead of picking. */
+const DRAG_SLOP = 8;
+/** Right after locking, mouse movement beyond this (pixels per event) is a browser glitch, not the player. */
+const MAX_MOUSE_STEP = 300;
+const LOCK_SETTLE_MS = 150;
 
 interface PathPoint {
   x: number;
@@ -426,9 +435,8 @@ export class SushiScene {
   private readonly camPos = new THREE.Vector3(0, 2.5, 9);
   private readonly camLook = new THREE.Vector3(0, 0, 4);
   private readonly parallax = new THREE.Vector2();
-  /** Where the cursor asks the player to look (see look.ts) and the view now; radians. */
-  private readonly lookGoal = { yaw: 0, pitch: 0 };
-  private readonly look = { yaw: 0, pitch: 0 };
+  /** Where the player looks from the seat (see look.ts). */
+  private look: Look = { yaw: 0, pitch: 0 };
   /** The camera's pose before the look turn: the hand holding the sticks stays at the seat while the view turns. */
   private readonly seatCamera = new THREE.Matrix4();
   private readonly lookQ = new THREE.Quaternion();
@@ -582,6 +590,9 @@ export class SushiScene {
     cancelAnimationFrame(this.raf);
     this.cancelPrewarm?.();
     for (const off of this.disposers.splice(0)) off();
+    if (this.locked) document.exitPointerLock();
+    this.container.classList.remove('looking');
+    this.dot.remove();
     const geometries = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     const collect = (o: THREE.Object3D): void => {
@@ -1486,6 +1497,8 @@ export class SushiScene {
 
   /** Forget the draft in progress: a different match, seat order or local player. Kept desserts go with it. */
   private resetDraft(): void {
+    // Each match starts facing the tray, also when the next one replaced the empty table before a frame ran.
+    this.look = { yaw: 0, pitch: 0 };
     this.steps.length = 0;
     this.stepStarted = false;
     this.stepT = 0;
@@ -3157,21 +3170,13 @@ export class SushiScene {
       this.placeOwnPlate();
       this.shadowsStale = true;
     }
-    const targetPx = this.parallaxTarget.clone().multiplyScalar(motion * (idleNow ? 1 : 0.35));
+    // Seated, the player looks around themselves (see look.ts): the pointer no longer sways the camera.
+    const targetPx = this.parallaxTarget.clone().multiplyScalar(idleNow ? motion : 0);
     this.parallax.lerp(targetPx, 1 - Math.exp(-3 * dt));
-    // Mouse look: the view turns from the seat. The idle hero shot keeps its fixed framing and a table that has just
-    // started does not inherit the cursor's place from the home screen. Reduced motion keeps the view still.
-    const looking = !idleNow && motion > 0;
-    if (!looking) {
-      this.lookGoal.yaw = this.look.yaw = 0;
-      this.lookGoal.pitch = this.look.pitch = 0;
+    if (idleNow) {
+      this.drag = null;
+      this.releasePointer();
     }
-    this.look.yaw = damp(this.look.yaw, this.lookGoal.yaw, 9, dt);
-    this.look.pitch = damp(this.look.pitch, this.lookGoal.pitch, 9, dt);
-    if (Math.abs(this.look.yaw - this.lookGoal.yaw) < 1e-4 && Math.abs(this.look.pitch - this.lookGoal.pitch) < 1e-4) {
-      this.look.yaw = this.lookGoal.yaw;
-      this.look.pitch = this.lookGoal.pitch;
-    } else this.cameraMoving = true;
     const sway = idleNow ? Math.sin(this.time * 0.25) * 0.08 * motion : 0;
     this.parallax.x += sway * dt;
     this.applyCamera(1 - Math.exp(-(motion ? 2.6 : 30) * dt));
@@ -3183,59 +3188,215 @@ export class SushiScene {
 
   private readonly parallaxTarget = new THREE.Vector2();
   private pointerInside = false;
+  /** The mouse is locked to the table: its movement turns the view and the centre dot aims. */
+  private locked = false;
+  /** The lock is being let go by us (a dialog needs the cursor, the table emptied), not by the player. */
+  private releasing = false;
+  /** A press on the table that may become a swipe (touch, pen, or a mouse while not locked). */
+  private drag: { id: number; x: number; y: number; moved: boolean } | null = null;
+  /** The press that just ended was a swipe: its click is not a pick. */
+  private swiped = false;
+  private pressType = '';
+  private readonly dot = Object.assign(document.createElement('div'), { className: 'look-dot' });
+
+  /** The mouse is locked to the table (first-person look). */
+  get pointerLocked(): boolean {
+    return this.locked;
+  }
+
+  /** Lock the mouse to the table for first-person look. Browsers only allow it right after a click or key press. */
+  lockPointer(onRefused?: () => void): void {
+    const el = this.renderer.domElement;
+    if (this.locked || this.disposed || this.idle() || typeof el.requestPointerLock !== 'function') return;
+    // Refused without a recent gesture (the next click on the table asks again), or by browser policy.
+    const refused = (): void => {
+      if (!this.disposed) onRefused?.();
+    };
+    let request: unknown;
+    try {
+      request = el.requestPointerLock();
+    } catch {
+      refused();
+      return;
+    }
+    // Each request's own promise answers it; browsers without one answer each with a `pointerlockerror`, in order.
+    if (request instanceof Promise) request.catch(refused);
+    else this.legacyLockAsks.push(refused);
+  }
+
+  /** Refusal handlers of lock requests that returned no promise, oldest first (see lockPointer). */
+  private readonly legacyLockAsks: (() => void)[] = [];
+
+  /** Give the cursor back, e.g. for a dialog. The player locks again by clicking the table. */
+  releasePointer(): void {
+    if (!this.locked || this.releasing) return;
+    this.releasing = true;
+    document.exitPointerLock();
+  }
+
+  private turn(next: Look): void {
+    if (next.yaw === this.look.yaw && next.pitch === this.look.pitch) return;
+    this.look = next;
+    this.requestFrame();
+  }
+
+  /** Table clicks the browser answered by refusing the lock, since the last lock it granted. */
+  private lockRefusals = 0;
+  /** When the current lock was granted (performance.now()). */
+  private lockedAt = 0;
+
+  /** A mouse click on the table asks for the lock, where the browser has the API. */
+  private canLock(pointerType: string): boolean {
+    return pointerType === 'mouse' && typeof this.renderer.domElement.requestPointerLock === 'function';
+  }
+
+  /**
+   * An unlocked mouse leaves aiming to the centre dot. One refusal can be a cooldown right after Esc; after a second
+   * the cursor hovers and aims too (clicks still ask for the lock, and take what the cursor is on when refused).
+   */
+  private aimsWithLock(pointerType: string): boolean {
+    return this.canLock(pointerType) && this.lockRefusals < 2;
+  }
 
   private bindEvents(): void {
     const el = this.renderer.domElement;
+    this.dot.setAttribute('aria-hidden', 'true');
+    this.container.appendChild(this.dot);
     const listen = <K extends keyof HTMLElementEventMap>(target: HTMLElement, type: K, fn: (e: HTMLElementEventMap[K]) => void): void => {
       target.addEventListener(type, fn);
       this.disposers.push(() => target.removeEventListener(type, fn));
     };
-    const setPointer = (e: PointerEvent): void => {
+    const setPointer = (e: { clientX: number; clientY: number }): void => {
       const r = el.getBoundingClientRect();
       this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     };
-    listen(el, 'pointermove', (e) => {
-      setPointer(e);
-      this.pointerInside = true;
-      this.requestFrame();
-    });
-    listen(el, 'pointerleave', () => {
+    const clearHover = (): void => {
       this.pointerInside = false;
       this.hovered = null;
       this.domeHover = false;
       this.updateCursor();
       this.requestFrame();
+    };
+    listen(el, 'pointerdown', (e) => {
+      this.pressType = e.pointerType;
+      this.swiped = false;
+      if (this.locked || this.idle() || !e.isPrimary || e.button !== 0) return;
+      this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+      try {
+        // Keeps the swipe when the finger runs off the canvas; the pointer may already be gone.
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // Then the swipe ends where the canvas does.
+      }
+    });
+    listen(el, 'pointermove', (e) => {
+      if (this.locked) {
+        // Some browsers report one huge jump right after locking: ignore it rather than spin the view.
+        const settling = performance.now() - this.lockedAt < LOCK_SETTLE_MS;
+        if (!settling || (Math.abs(e.movementX) < MAX_MOUSE_STEP && Math.abs(e.movementY) < MAX_MOUSE_STEP)) this.turn(mouseTurn(this.look, e.movementX, e.movementY));
+        return;
+      }
+      const d = this.drag;
+      if (d?.id === e.pointerId) {
+        const dx = e.clientX - d.x, dy = e.clientY - d.y;
+        if (!d.moved && Math.hypot(dx, dy) < DRAG_SLOP) return;
+        if (!d.moved) clearHover();
+        d.moved = true;
+        d.x = e.clientX;
+        d.y = e.clientY;
+        this.turn(swipeTurn(this.look, dx, dy, el.clientWidth || window.innerWidth));
+        return;
+      }
+      // An unlocked mouse only invites the click that locks it: dishes answer the centre dot, not the cursor.
+      if (this.aimsWithLock(e.pointerType) && !this.idle()) {
+        if (this.pointerInside) clearHover();
+        return;
+      }
+      setPointer(e);
+      this.pointerInside = true;
+      this.requestFrame();
+    });
+    const endDrag = (e: PointerEvent): void => {
+      if (this.drag?.id !== e.pointerId) return;
+      this.swiped = this.drag.moved;
+      this.drag = null;
+    };
+    listen(el, 'pointerup', endDrag);
+    listen(el, 'pointercancel', endDrag);
+    listen(el, 'pointerleave', () => {
+      if (!this.locked) clearHover();
     });
     listen(el, 'click', (e) => {
-      if (document.elementFromPoint(e.clientX, e.clientY) !== el) return;
-      setPointer(e);
+      if (this.swiped) {
+        this.swiped = false;
+        return;
+      }
+      if (this.locked) {
+        activate();
+        return;
+      }
+      const at = { clientX: e.clientX, clientY: e.clientY };
+      const atCursor = (): void => {
+        if (document.elementFromPoint(at.clientX, at.clientY) !== el) return;
+        setPointer(at);
+        activate();
+      };
+      if (this.canLock(this.pressType) && !this.idle()) {
+        // Refused: this click still takes what the cursor is on.
+        this.lockPointer(() => {
+          this.lockRefusals++;
+          if (!this.locked) atCursor();
+        });
+        return;
+      }
+      atCursor();
+    });
+    const activate = (): void => {
       const hit = this.pick();
       if (hit === 'dome') {
         this.options.onOpenTray?.();
+      } else if (hit && this.locked && hit === this.selected && this.options.onPlaySelected) {
+        this.options.onPlaySelected(hit);
       } else if (hit) {
         this.setSelected(this.selected === hit ? null : hit);
         this.onPick(hit);
       }
       this.requestFrame();
-    });
+    };
+    const onLockChange = (): void => {
+      const locked = document.pointerLockElement === el;
+      if (locked === this.locked) return;
+      const byPlayer = !locked && !this.releasing;
+      this.locked = locked;
+      this.releasing = false;
+      this.drag = null;
+      this.container.classList.toggle('looking', locked);
+      if (locked) {
+        this.lockRefusals = 0;
+        this.legacyLockAsks.length = 0;
+        this.lockedAt = performance.now();
+        this.pointer.set(0, 0);
+        this.pointerInside = true;
+        this.requestFrame();
+      } else {
+        this.pointer.set(-10, -10);
+        clearHover();
+      }
+      this.options.onLookLock?.(locked, byPlayer);
+    };
+    document.addEventListener('pointerlockchange', onLockChange);
+    this.disposers.push(() => document.removeEventListener('pointerlockchange', onLockChange));
+    const onLockError = (): void => this.legacyLockAsks.shift()?.();
+    document.addEventListener('pointerlockerror', onLockError);
+    this.disposers.push(() => document.removeEventListener('pointerlockerror', onLockError));
     // Pointer parallax over the DOM UI is ambient motion: it never wakes the loop. The loop is only stopped under reduced
     // motion (no parallax) or when the renderer is too slow for ambient motion (see needsContinuous), where the camera
     // takes the latest target on the next frame something else asks for.
     const onWindowMove = (e: PointerEvent): void => {
-      const x = (e.clientX / window.innerWidth) * 2 - 1, y = -(e.clientY / window.innerHeight) * 2 + 1;
-      this.parallaxTarget.set(x, y);
-      // Looking around follows the mouse over the table only: moving on to the dock or a panel keeps the view where it is.
-      if (e.pointerType === 'touch' || e.target !== el) return;
-      this.turnTo(x, y);
+      this.parallaxTarget.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
     };
     window.addEventListener('pointermove', onWindowMove, { passive: true });
     this.disposers.push(() => window.removeEventListener('pointermove', onWindowMove));
-    // The mouse left the window: face the table again rather than stay turned to the edge it left by.
-    const onLeave = (e: MouseEvent): void => {
-      if (!e.relatedTarget) this.turnTo(0, 0);
-    };
-    document.documentElement.addEventListener('mouseleave', onLeave);
-    this.disposers.push(() => document.documentElement.removeEventListener('mouseleave', onLeave));
     const onVisibility = (): void => {
       if (document.hidden) {
         this.running = false;
@@ -3256,15 +3417,6 @@ export class SushiScene {
     this.disposers.push(() => ro.disconnect());
   }
 
-  private turnTo(x: number, y: number): void {
-    if (this.idle() || this.reducedMotion.matches) return;
-    const next = lookFromCursor(x, y);
-    if (next.yaw === this.lookGoal.yaw && next.pitch === this.lookGoal.pitch) return;
-    this.lookGoal.yaw = next.yaw;
-    this.lookGoal.pitch = next.pitch;
-    this.requestFrame();
-  }
-
   private pick(): string | 'dome' | null {
     const own = this.ownTray();
     if (!own || this.menuOpen) return null;
@@ -3277,10 +3429,16 @@ export class SushiScene {
     // Only cards of the latest hand: the tray may still show the previous one while its pass is queued.
     const hand = this.pendingHand ?? this.hand;
     const proxies: THREE.Object3D[] = [];
+    let held: Dish | null = null;
     for (const d of this.trayDishes.values()) {
-      if (d.proxy && !this.transferring.has(d.id) && !d.flight && hand.some((c) => c.id === d.id)) proxies.push(d.proxy);
+      if (!d.proxy || this.transferring.has(d.id) || d.flight || !hand.some((c) => c.id === d.id)) continue;
+      proxies.push(d.proxy);
+      if (d.id === this.heldId) held = d;
     }
     const hit = this.raycaster.intersectObjects(proxies, false)[0];
+    // The held dish rises above its proxy: aiming at the model in the sticks takes it (to play), not the dish behind.
+    const lifted = held ? this.raycaster.intersectObject(held.food, true)[0] : undefined;
+    if (held && lifted && (!hit || lifted.distance < hit.distance)) return held.id;
     const id = hit?.object.userData.dishId;
     return typeof id === 'string' ? id : null;
   }
@@ -3301,6 +3459,8 @@ export class SushiScene {
   }
 
   private updateCursor(): void {
-    this.renderer.domElement.style.cursor = this.hovered || this.domeHover ? 'pointer' : '';
+    const hot = this.hovered !== null || this.domeHover;
+    this.renderer.domElement.style.cursor = hot && !this.locked ? 'pointer' : '';
+    this.dot.classList.toggle('hot', hot);
   }
 }

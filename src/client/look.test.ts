@@ -1,29 +1,45 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { LOOK_DOWN, LOOK_UP, LOOK_YAW, lookFromCursor } from './look';
+import { LOOK_DOWN, LOOK_UP, mouseTurn, swipeTurn, turned } from './look';
 
-describe('lookFromCursor', () => {
-  it('leaves the view alone around the centre of the window', () => {
-    for (const [x, y] of [[0, 0], [0.2, -0.2], [-0.2, 0.2]] as const) {
-      const look = lookFromCursor(x, y);
-      assert.equal(Math.abs(look.yaw), 0);
-      assert.equal(Math.abs(look.pitch), 0);
-    }
+const ahead = { yaw: 0, pitch: 0 };
+const close = (actual: number, expected: number): void => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+
+describe('mouseTurn', () => {
+  it('looks right and down as the mouse moves right and down', () => {
+    const look = mouseTurn(ahead, 100, 50);
+    close(look.yaw, -0.24);
+    close(look.pitch, -0.12);
   });
 
-  it('turns right with the cursor, left with the opposite side', () => {
-    assert.equal(lookFromCursor(1, 0).yaw, -LOOK_YAW);
-    assert.equal(lookFromCursor(-1, 0).yaw, LOOK_YAW);
+  it('looks left and up as the mouse moves left and up', () => {
+    const look = mouseTurn(ahead, -100, -50);
+    close(look.yaw, 0.24);
+    close(look.pitch, 0.12);
+  });
+});
+
+describe('swipeTurn', () => {
+  it('drags the room with the finger', () => {
+    const look = swipeTurn(ahead, 100, 100, 1000);
+    close(look.yaw, 0.28);
+    close(look.pitch, 0.28);
   });
 
-  it('looks up with the cursor and down with less range', () => {
-    assert.equal(lookFromCursor(0, 1).pitch, LOOK_UP);
-    assert.equal(lookFromCursor(0, -1).pitch, -LOOK_DOWN);
+  it('turns further per pixel on a narrow screen', () => {
+    close(swipeTurn(ahead, 100, 0, 500).yaw, 0.56);
+  });
+});
+
+describe('turned', () => {
+  it('stops tilting at the up and down limits', () => {
+    assert.equal(turned(ahead, 0, 5).pitch, LOOK_UP);
+    assert.equal(turned(ahead, 0, -5).pitch, -LOOK_DOWN);
   });
 
-  it('grows smoothly past the dead zone and stops at the window edge', () => {
-    const a = lookFromCursor(0.5, 0).yaw, b = lookFromCursor(0.8, 0).yaw;
-    assert.ok(a < 0 && b < a && b > -LOOK_YAW);
-    assert.equal(lookFromCursor(5, 0).yaw, -LOOK_YAW);
+  it('turns all the way round, keeping the yaw within half a turn either side', () => {
+    close(turned({ yaw: 3, pitch: 0 }, 0.5, 0).yaw, 3.5 - 2 * Math.PI);
+    close(turned({ yaw: -3, pitch: 0 }, -0.5, 0).yaw, 2 * Math.PI - 3.5);
+    close(turned(ahead, 2 * Math.PI, 0).yaw, 0);
   });
 });

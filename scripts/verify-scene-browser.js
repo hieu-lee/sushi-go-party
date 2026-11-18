@@ -29,6 +29,15 @@ const reduced = (on) => {
   return { motion, restore: () => { window.matchMedia = originalMedia; } };
 };
 
+/** A one-finger swipe across the table, as a touch screen sends it. */
+function swipe(canvas, dx, dy) {
+  const at = (type, f) => canvas.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId: 41, isPrimary: true, button: 0, clientX: 200 + dx * f, clientY: 300 + dy * f, bubbles: true }));
+  at('pointerdown', 0);
+  // Past the slop first, so the whole swipe turns the view.
+  for (const f of [0.0001, 1]) at('pointermove', f);
+  at('pointerup', 1);
+}
+
 export default async function verifyScene(modulePath = '/src/client/scene.ts') {
   const { SushiScene } = await import(/* @vite-ignore */ modulePath);
   const container = document.createElement('div');
@@ -947,11 +956,16 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
         if (this.shadowMap.needsUpdate) shadowFrames++;
         return render.apply(this, args);
       };
-      canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: innerWidth * 0.92, clientY: innerHeight * 0.12, bubbles: true }));
-      await new Promise((r) => setTimeout(r, 1500));
+      const dir0 = scene.camera.getWorldDirection(new THREE.Vector3());
+      swipe(canvas, 240, -80);
+      await new Promise((r) => setTimeout(r, 600));
+      const viewTurned = scene.camera.getWorldDirection(new THREE.Vector3()).angleTo(dir0);
       // WebGLRenderer.render is an own property, so put the original back (deleting it would remove it).
       scene.renderer.render = render;
-      results.push({ name: 'camera parallax alone does not redraw shadows', ok: frames > 2 && shadowFrames === 0, frames, shadowFrames });
+      const yaw = scene.look.yaw;
+      swipe(canvas, -240, 80);
+      await quiet();
+      results.push({ name: 'looking around alone does not redraw shadows', ok: frames > 0 && shadowFrames === 0 && viewTurned > 0.3 && scene.look.yaw === 0, frames, shadowFrames, viewTurnedDeg: +((viewTurned * 180) / Math.PI).toFixed(1) });
     }
 
     // Ambient sway (lanterns, noren) runs on over a settled table while frames keep up, and stops once they slow down.
@@ -974,8 +988,8 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       }
     }
 
-    // Holding a dish while the camera eases (pointer parallax): the pair re-aims at the moving hand, and its shadow is
-    // redrawn with it. Portrait, where the held pair is steeper than the lowest elevation and follows the hand's height.
+    // Holding a dish while looking around: the hand stays at the seat, so the held pair keeps its aim (it does not swing
+    // with the view). Portrait, where the held pair is steeper than the lowest elevation and follows the hand's height.
     {
       container.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px';
       scene.resize();
@@ -985,19 +999,14 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       scene.setSelected('w1');
       await quiet();
       const back0 = scene.stickPose.back.clone();
-      let shadowFrames = 0;
-      const render = scene.renderer.render;
-      scene.renderer.render = function (...args) {
-        if (this.shadowMap.needsUpdate) shadowFrames++;
-        return render.apply(this, args);
-      };
-      scene.renderer.domElement.dispatchEvent(new PointerEvent('pointermove', { clientX: 20, clientY: 820, bubbles: true }));
-      await new Promise((r) => setTimeout(r, 1500));
-      scene.renderer.render = render;
+      const dir0 = scene.camera.getWorldDirection(new THREE.Vector3());
+      swipe(scene.renderer.domElement, 200, 120);
+      await new Promise((r) => setTimeout(r, 1000));
       const turned = scene.stickPose.back.angleTo(back0);
-      results.push({ name: 'held sticks re-aiming with the camera redraw their shadow', ok: turned > 1e-4 && shadowFrames > 0, turnedDeg: +((turned * 180) / Math.PI).toFixed(3), shadowFrames });
+      const viewTurned = scene.camera.getWorldDirection(new THREE.Vector3()).angleTo(dir0);
+      swipe(scene.renderer.domElement, -200, -120);
+      results.push({ name: 'held sticks keep their aim while the view turns', ok: turned < 1e-4 && viewTurned > 0.3, turnedDeg: +((turned * 180) / Math.PI).toFixed(4), viewTurnedDeg: +((viewTurned * 180) / Math.PI).toFixed(1) });
       scene.setSelected(null);
-      scene.renderer.domElement.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
       container.style.cssText = 'position:fixed;inset:0';
       scene.resize();
       await quiet();

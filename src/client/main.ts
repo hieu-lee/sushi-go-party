@@ -270,6 +270,11 @@ const connection = new RoomConnection();
 const voice = new VoiceChat(connection, { container: appRoot });
 
 let scene: SushiScene | null = null;
+/**
+ * The player looks around with a locked mouse: a dialog takes the cursor for a moment, and closing it with a click
+ * locks the mouse again. Esc (the browser's own release) ends it until the next click on the table.
+ */
+let lookWanted = false;
 try {
   scene = new SushiScene(stageEl, (id) => onScenePick(id), {
     onOpenTray: () => {
@@ -278,6 +283,18 @@ try {
         ui.covered = false;
         render();
       }
+    },
+    onPlaySelected: (id) => {
+      if (ui.selected === id) void confirmed(submitPick());
+    },
+    onLookLock: (locked, byPlayer) => {
+      if (locked) {
+        lookWanted = true;
+        // Keys go to the table while looking (see lookKeys), not to a button that kept focus.
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      } else if (byPlayer) lookWanted = false;
+      appRoot.classList.toggle("looking", locked);
+      render();
     },
   });
 } catch (error) {
@@ -920,7 +937,7 @@ function gameScreen(
   const me = game.players.find((p) => p.id === room.selfId);
   const dock =
     game.phase === "draft" ? dockDraft(game, me) : dockWaiting(room, game);
-  return `${topbar(statusPill(game), true, voiceState)}${seatbar(room, game)}${dock}${handList(game)}${platesSummary(game)}`;
+  return `${topbar(statusPill(game), true, voiceState)}${seatbar(room, game)}${dock}${lookHint(dock)}${handList(game)}${platesSummary(game)}`;
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -1384,6 +1401,7 @@ function render(): void {
   lastDialog = dialog;
 
   syncScene(room, game, dialog !== null);
+  syncLook(game, dialog !== null);
   syncMenuOverlay();
   scoreShow.attach(uiEl);
   for (const effect of afterRender.splice(0)) effect();
@@ -1446,6 +1464,56 @@ function syncScene(
     sync.enabled = enabled;
     scene.setEnabled(enabled);
   }
+}
+
+function syncLook(game: GameView | null, dialogOpen: boolean): void {
+  if (!scene) return;
+  // Off the table (lobby, left): the next table starts with the cursor until its first click.
+  if (game === null) lookWanted = false;
+  if (scene.pointerLocked) {
+    if (dialogOpen || game === null) scene.releasePointer();
+  } else if (lookWanted && game !== null && !dialogOpen && navigator.userActivation?.isActive !== false) {
+    // Only right after a click or key press (the one closing a dialog): browsers refuse the lock otherwise.
+    scene.lockPointer();
+  }
+}
+
+/** Keys while looking with a locked mouse: the dock's main button, its numbered extras and the menu. */
+function lookKeys(event: KeyboardEvent): void {
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  // A control reached with Tab keeps its own keys.
+  if (event.target instanceof Element && event.target.closest("button, input, select, textarea, a[href]")) return;
+  const key = event.key;
+  const target =
+    key === " " || key === "Enter"
+      ? uiEl.querySelector<HTMLElement>(".tray-access, .game-dock .primary:not(:disabled)")
+      : /^[1-9]$/.test(key)
+        ? (uiEl.querySelectorAll<HTMLElement>(".game-dock .bonus-toggle")[Number(key) - 1] ?? null)
+        : key === "m" || key === "M"
+          ? uiEl.querySelector<HTMLElement>('[data-action="open-menu"]')
+          : null;
+  if (!target) return;
+  event.preventDefault();
+  target.click();
+}
+
+/** What the keys do while looking, from the dock just rendered (see lookKeys). */
+function lookHint(dock: string): string {
+  if (!scene) return "";
+  if (!scene.pointerLocked)
+    return `<p class="look-hint" aria-hidden="true">Click the table to look around</p>`;
+  const main = dock.includes('data-action="reveal-tray"')
+    ? "open tray"
+    : dock.includes('data-action="play"')
+      ? "play"
+      : dock.includes('data-action="next-round"')
+        ? "next round"
+        : "";
+  const keys: [string, string][] = [["Click", "aim"]];
+  if (main) keys.push(["Space", main]);
+  if (dock.includes("bonus-toggle")) keys.push(["1–9", "extras"]);
+  keys.push(["M", "menu"], ["Esc", "cursor"]);
+  return `<p class="look-hint" aria-hidden="true">${keys.map(([k, v]) => `<kbd>${k}</kbd>${v}`).join("")}</p>`;
 }
 
 let menuCloseTimer: number | undefined;
@@ -1806,7 +1874,8 @@ const handlers = {
   "reveal-tray": () => {
     if (!scene) sfx.play("trayOpen");
     ui.covered = false;
-    ui.focusAfterReveal = keyboardUser;
+    // Opened with Space while looking: focus stays off the dock so the next Space plays rather than presses a button.
+    ui.focusAfterReveal = keyboardUser && !scene?.pointerLocked;
     announce("Tray open. Choose a dish.");
     render();
   },
@@ -1993,6 +2062,10 @@ document.addEventListener(
 );
 
 document.addEventListener("keydown", (event) => {
+  if (scene?.pointerLocked) {
+    lookKeys(event);
+    return;
+  }
   if (event.key === "Escape" && ui.moreOpen) {
     event.preventDefault();
     ui.moreOpen = false;
