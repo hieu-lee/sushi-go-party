@@ -134,7 +134,7 @@ instantly inside the `act` that completed it. After the last card of a round `ph
   The dessert pile only supplies those sets; unplayed desserts stay in the main deck, so 2-5 players leave 5 unused.
   Played desserts go aside for game end; everything else is reshuffled each round.
 * Simultaneous reveal, hands pass left. Round ends when hands are empty; 3 rounds.
-* Nigiri 1/2/3, tripled on wasabi (nigiri must take an empty wasabi). Maki 6/3 or 6/4/2 with 6-8 players, ties share and do not
+* Nigiri 1/2/3, tripled on wasabi (nigiri must take an empty wasabi). A Special Order may use an empty wasabi only when its copied nigiri is bare (p14). Maki 6/3 or 6/4/2 with 6-8 players, ties share and do not
   hide second place (official example 5,5,3,1 = 6,6,3,0). Temaki +4/-4 (no penalty with 2). Uramaki: 10-icon race 8/5/2
   with simultaneous finishers ranked by icons, tied finishers share the place and skip the next, finishers discard their uramaki
   (special order copies too), one player can win several places; end of round the leader takes the next unclaimed place.

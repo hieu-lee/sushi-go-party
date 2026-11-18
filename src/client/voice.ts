@@ -303,6 +303,8 @@ export class VoiceChat {
     this.stream?.getTracks().forEach((track) => this.stream && pc.addTrack(track, this.stream));
 
     pc.onnegotiationneeded = () => {
+      // One seat starts the initial offer; both may renegotiate after the first answer.
+      if (peer.polite && pc.localDescription === null) return;
       void (async () => {
         try {
           peer.makingOffer = true;

@@ -31,6 +31,10 @@ all soups played in the current reveal, including those already discarded, so a 
 soups remain. No network or action schema changes are needed. The three regressions in `rounds.test.ts` failed on the original engine and pass
 after this repair; one plays the full conserved-card round through `act`, while the others inspect board state with further bonuses pending.
 
+## Final Special Order correction
+
+Re-reading both nigiri sentences on revised p14 resolves the earlier ambiguity: only a copy of a bare nigiri may take an empty wasabi. A copy of a paired squid stays worth 3, even with a spare wasabi; the pair plus its copy scores 12, not 18. The strengthened existing `nigiri copy` test covers bare/paired targets with default, true and false `useWasabi` in a legal Special Order/Wasabi menu. It fails on the old engine because the paired copy takes the spare wasabi. The shared `copyCard` path and draft toggle now honor this restriction.
+
 ## Rule-to-verification table
 
 `T:` = existing test in `src/game/` (`setup/scoring/turns/rounds/fuzz.test.ts`). `P:` = probe in `evidence/rules-audit/engine/`.
@@ -85,7 +89,7 @@ after this repair; one plays the full conserved-card round through `act`, while 
 | Tea: 1 per card in biggest same-color set, flipped = own color, SO = copied color | p15 | `biggestColorSet` | T scoring tea (book example 4). Nigiri and Wasabi sharing yellow is explicit. Rough tile-body sampling on p3-4 supports the other families being distinct, but does not prove every physical card's color grouping. |
 | Chopsticks/spoon/menu/takeout/SO (copying) | p12-15 | see above and below | see above and below |
 | Takeout box: flip any earlier-turn cards, each worth 2, discard box, flipped cards lose their dish/color/wasabi role | p15 | `execute` takeout, `flipCards` | T takeout (3 tests), scoring "every flipped card is worth exactly 2" |
-| Special order: blind pointing at pick, discarded with no target, copies icons/variant, nigiri copy not on original's wasabi and may take an empty one, wasabi copy is a new empty wasabi, SO of SO, chopsticks/spoon copy keeps number and returns to hand as SO, flipped copy flips, original flipped later keeps copying, dessert copy kept for game end | p14 | `copyCard` | T special order (11 tests) |
+| Special order: blind pointing at pick, discarded with no target, copies icons/variant, only a copy of a bare nigiri may take an empty wasabi, wasabi copy is a new empty wasabi, SO of SO, chopsticks/spoon copy keeps number and returns to hand as SO, flipped copy flips, original flipped later keeps copying, dessert copy kept for game end | p14 | `copyCard` | T special order (11 tests) |
 | Pudding most +6 / fewest -6 (no penalty 2p), GTIC sets of 4 = 12, Fruit per type -2/0/1/3/6/10 | p16 | `scoreDesserts` | T scoring (book examples 4,2,1,1 and 0/1/4 fruit); T rounds game end |
 | Winner: most points, tie -> most dessert cards, else shared | p7 | `endRound` | T rounds winner tests |
 
@@ -94,12 +98,11 @@ after this repair; one plays the full conserved-card round through `act`, while 
 1. **Everyone tied at 0** (e.g. nobody plays Temaki or Pudding). Literal reading: everyone is "most" and "fewest", so 3+ players net 0 and 2 players each get the full +4/+6. Kept literal. Only matters in 2-player all-equal rounds/games and is symmetric.
 2. **Uramaki 10 icons reached by a bonus action in the same turn as a reveal finisher.** Engine scores sequentially (reveal finishers, then bonus actions in printed-number order), following p13 "immediately score them". Reading the p9 sentence "same turn" as including bonus actions would tie them instead. P timing T3 documents current behaviour (8 then 5).
 3. **Special Order copying a Menu/Takeout Box played this turn that has not resolved yet.** Engine forbids it (once resolved they are discarded, so the book's clarification list has no entry for them).
-4. **Special Order copying a nigiri that already sits on a wasabi, while another wasabi is empty:** engine lets the player choose (`useWasabi`, default on). The book only says "may" for the copy of a nigiri not on wasabi.
-5. **Flipped nigiri frees its wasabi; flipped wasabi leaves its nigiri at base value; a flipped played dessert scores 2 and returns to the main deck** (book: flipped cards are "no longer considered to be the card depicted").
-6. **Unplayed desserts return to the main deck for later rounds** (p7 "all cards, except played dessert cards, are collected and re-shuffled"); the dessert pile only supplies each round's new set.
-7. **Equal printed numbers** (a Special Order copying a spoon keeps that spoon's number; if that spoon later reaches another player both carry the same number): tie broken by seat.
-8. **Spoon asks for a dish not on the menu** are rejected instead of being a wasted spoon (harmless, nothing hidden is revealed either way).
-9. **Physical deck splits** (nigiri 4/5/3, maki and uramaki 4 each, onigiri 2 per shape, fruit 2/2/2/3/3/3) are not in the book (only family totals on p2). These are the engine's reconstructed distributions, not independently verified physical-box contents. They affect variant probabilities.
+4. **Flipped nigiri frees its wasabi; flipped wasabi leaves its nigiri at base value; a flipped played dessert scores 2 and returns to the main deck** (book: flipped cards are "no longer considered to be the card depicted").
+5. **Unplayed desserts return to the main deck for later rounds** (p7 "all cards, except played dessert cards, are collected and re-shuffled"); the dessert pile only supplies each round's new set.
+6. **Equal printed numbers** (a Special Order copying a spoon keeps that spoon's number; if that spoon later reaches another player both carry the same number): tie broken by seat.
+7. **Spoon asks for a dish not on the menu** are rejected instead of being a wasted spoon (harmless, nothing hidden is revealed either way).
+8. **Physical deck splits** (nigiri 4/5/3, maki and uramaki 4 each, onigiri 2 per shape, fruit 2/2/2/3/3/3) are not in the book (only family totals on p2). These are the engine's reconstructed distributions, not independently verified physical-box contents. They affect variant probabilities.
 
 ## Cross-lane notes
 

@@ -219,7 +219,7 @@ function enqueue(state: GameState, action: BonusAction) {
 function copyCard(state: GameState, p: PlayerState, so: Card, targetId: string, useWasabi: boolean, via: PlayVia) {
   const target = p.played.find((c) => c.id === targetId);
   if (!target || !specialOrderTargets(p).includes(targetId)) fail('Special order cannot copy that card.');
-  place(state, p, so, { ...target!.as }, via, { flipped: target!.flipped, copying: targetId, wasabi: useWasabi });
+  place(state, p, so, { ...target!.as }, via, { flipped: target!.flipped, copying: targetId, wasabi: useWasabi && !target!.onWasabi });
   emit(state, { kind: 'special-order', playerId: p.id, copied: targetId });
 }
 

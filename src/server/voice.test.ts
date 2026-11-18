@@ -158,7 +158,7 @@ async function seatedRigs(names: string[]): Promise<{ rigs: Rig[]; ids: string[]
 }
 
 describe('voice mesh over the room socket', () => {
-  it('connects two seats that enable voice at the same instant (offer collision) and delivers audio', async () => {
+  it('connects two seats that enable voice at the same instant and delivers audio', async () => {
     const { rigs, ids } = await seatedRigs(['A', 'B']);
     const [a, b] = rigs as [Rig, Rig];
     await Promise.all([a.voice.enable(), b.voice.enable()]);

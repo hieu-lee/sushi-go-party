@@ -8,7 +8,7 @@ Rooms/voice: the integrated client at `d52b04d` passes all 35 tests in `src/serv
 
 ## Integrated client
 
-`pnpm build` passes strict TypeScript and the production Vite build. With the final food models and scene choreography at `d52b04d`, the JavaScript chunk is 1,081.05 kB (334.35 kB gzip), with Vite's size warning. No frame-rate or GPU-time performance guarantee is claimed.
+`pnpm build` passes strict TypeScript and the production Vite build. With the final rule, reconnect and voice repairs, the JavaScript chunk is 1,082.68 kB (334.83 kB gzip), with Vite's size warning. No frame-rate or GPU-time performance guarantee is claimed.
 
 Two independent task-browser seats completed real UI matches through all three rounds: My First Meal and Dinner for Two. Both seats agreed on final scores. The advanced match exercised drawn Menu choices and first-pick Special Order selection. The retained DOM driver is `scripts/verify-game-ui-browser.js`; exact results are in `evidence/browser-match-basic.json` and `evidence/browser-match-advanced.json`.
 
@@ -24,4 +24,12 @@ An eight-seat Master Menu game at 390×844 then completed all three rounds throu
 
 All 23 dish-family feature commits and the detailed ceramic restaurant are integrated. The parent verified all 69 final dish-review verdicts and refreshed all 43 menu icons from the final models, preserving their alpha channels. Both detail levels render with unclipped tiles; all served icons decode. See [asset integration](polish/asset-integration.md) for exact checks and receipts.
 
-The reviewed scene choreography is integrated as `d52b04d`, including the user's correction to remove all first-person menu hands. The separate multiplayer integrity audit is still pending; its eventual changes need their own integration checks.
+The reviewed scene choreography is integrated as `d52b04d`, including the user's correction to remove all first-person menu hands. The multiplayer integrity audit is integrated as `f2c74e6`; its three final Codex reviews were independently read as CLEAN. Its only production change is the connection client, preserving recovery tokens and rejecting late or cancelled seat operations. The parent reran all 96 network tests and all 122 engine tests after integration. See [the network audit](polish/rules-audit-network.md) for coverage, the existing delayed-frame limit and the earlier 38-case mutation campaign; unchanged server/protocol targets did not require repeating that long campaign.
+
+## Final repairs and browser check
+
+Revised rulebook p14 permits a Special Order to use an empty wasabi only when the copied nigiri is bare. Copying an already-paired squid now stays worth 3 even with a spare wasabi, so the pair plus copy totals 12 instead of 18. The strengthened existing engine test checks six bare/paired and optional-wasabi combinations. The draft selector hides the unavailable toggle. The nine-case choice renderer passes at 390px; removing the new eligibility condition reproduces the wrong toggle.
+
+A final two-seat custom Special Order/Wasabi match completed all three rounds through the rendered controls at 390×844, with no runtime errors, rule-flow violations, scoring mismatches or page overflow. Reloading before a pick restored the same seat, ten-card hand and turn. The final scoreboard settled at 66–61 (`evidence/integration/final-game.json`).
+
+The final voice run exposed an initial-offer race also reproducible with the old connection client: simultaneous offers could leave a polite endpoint with stable signaling, ICE still new and no candidates. Only the higher seat ID now starts the initial offer; both sides may renegotiate after the first answer. The browser verifier enables seats in sorted ID order to exercise this ordering. Two runs with new seat IDs each delivered RTP on all six directed links, including mute, leave and seat recovery; the six socket/media-adapter voice tests also pass. Evidence and the synthetic-audio/cross-NAT limits are in `evidence/integration/final-voice.json`. This proves local generated-audio delivery, not physical microphones or TURN connectivity.

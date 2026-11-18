@@ -779,6 +779,7 @@ function copySelect(me: PublicPlayer | undefined): string {
     chosen &&
     chosen.as.type === "nigiri" &&
     !chosen.flipped &&
+    !chosen.onWasabi &&
     emptyWasabiExists(me)
       ? button({
           action: "toggle-wasabi",
@@ -1495,6 +1496,7 @@ function submitPick(): Promise<boolean> {
       if (
         target.as.type === "nigiri" &&
         !target.flipped &&
+        !target.onWasabi &&
         emptyWasabiExists(me)
       )
         action.useWasabi = ui.useWasabi;

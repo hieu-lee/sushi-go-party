@@ -62,7 +62,6 @@ Results: `evidence/rules-audit/ui/red-old-ui.json`, `green-fixed-ui.json`, scree
   or e2e covers it; the draft-time toggle is covered by `verify-layout-browser.mjs` rendering only.
 * Copy dialog (Menu + Special Order) is covered by the engine-state render verifier; the live e2e games drew it zero times.
 * Games use random decks; e2e proves the flows reached, `kinds` in each result says which.
-* Rulebook ambiguity not resolved by the UI: whether a Special Order copying a nigiri that already sits on a wasabi may
-  take another empty wasabi (p14 only says it is not also on the same wasabi). The engine allows it; the UI does not
-  have a dialog toggle for it (see row 9).
+* Final p14 correction: a Special Order copying a nigiri already on wasabi stays bare even if another wasabi is empty.
+  The draft copy selector only offers its wasabi toggle for a bare target; the engine enforces this independently.
 * Voice, scene animation and score animation untouched.

@@ -367,13 +367,28 @@ describe('special order', () => {
     assert.equal(roundTotal(g, 1, 'p1'), 5);
   });
 
-  it('nigiri copy sits on an empty wasabi by default, may decline it, and never shares the original wasabi', () => {
-    const open: Parameters<typeof rigPlayed>[2] = [{ spec: 'nigiri:3', id: 'n', turn: 1 }, { spec: 'wasabi', id: 'w', turn: 1 }];
-    assert.equal(soCard(copyPick(lab(open), 'n')).onWasabi, 'w');
-    assert.equal(soCard(copyPick(lab(open), 'n', false)).onWasabi, undefined);
-    const taken: Parameters<typeof rigPlayed>[2] = [{ spec: 'wasabi', id: 'w', turn: 1 }, { spec: 'nigiri:3', id: 'n', turn: 1, onWasabi: 'w' }];
-    assert.equal(soCard(copyPick(lab(taken), 'n')).onWasabi, undefined);
-    assert.equal(roundTotal(finish(copyPick(lab(open), 'n')), 1, 'p1'), 3 + 9, 'original squid 3, copy on wasabi 9');
+  it('nigiri copy may use an empty wasabi only when its target is bare (rulebook p14)', () => {
+    const menu: Menu = { ...LAB, specials: ['special-order', 'wasabi'] };
+    for (const paired of [false, true]) {
+      for (const useWasabi of [undefined, true, false]) {
+        let g = rig(newGame(2, menu), { p1: ['special-order', F], p2: [F, F] });
+        const earlier: Parameters<typeof rigPlayed>[2] = paired ? [
+          { spec: 'wasabi', id: 'w', turn: 1 },
+          { spec: 'nigiri:3', id: 'n', turn: 2, onWasabi: 'w' },
+        ] : [
+          { spec: 'nigiri:3', id: 'n', turn: 1 },
+          { spec: 'wasabi', id: 'w', turn: 2 },
+        ];
+        g = rigPlayed(g, 'p1', [
+          ...earlier,
+          { spec: 'wasabi', id: 'spare', turn: 3 },
+        ]);
+        g = copyPick(rigTurn(g, 4), 'n', useWasabi);
+        const usesWasabi = !paired && useWasabi !== false;
+        assert.equal(soCard(g).onWasabi, usesWasabi ? 'w' : undefined, `paired=${paired}, useWasabi=${useWasabi}`);
+        assert.equal(roundTotal(finish(g), 1, 'p1'), paired || usesWasabi ? 12 : 6);
+      }
+    }
   });
 
   it('copying a wasabi gives a second empty wasabi for a later nigiri', () => {

@@ -54,6 +54,8 @@ export default async function verifyVoice() {
     await rigs[2].connection.join(host.code, 'Voice proof C');
     await rigs[0].connection.start();
     if (rigs.some(rig => rig.voice.state.status !== 'off')) throw new Error('Voice captured before consent');
+    // Fix the enable order so the polite seat starts first.
+    rigs.sort((a, b) => a.connection.state.view.selfId.localeCompare(b.connection.state.view.selfId));
     await Promise.all(rigs.map(rig => rig.voice.enable()));
     await until(() => rigs.every(rig => Object.values(rig.voice.state.peers).length === 2 && Object.values(rig.voice.state.peers).every(state => state === 'connected')), 'three-seat mesh');
     let packets = [];

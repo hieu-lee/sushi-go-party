@@ -6,11 +6,12 @@
 // choice kind has appeared (takeout with a nigiri sitting on wasabi included). Each rendered dialog is compared
 // with the engine's own options: one control per legal option, disabled exactly for the illegal ones, distinct
 // visible text for identical-looking dishes, initial focus on the title, nothing wider than the phone.
+// Focused played-card fixtures also check the draft copy selector's wasabi eligibility.
 import fs from 'node:fs';
 import ts from 'typescript';
 
 const source = ts.createSourceFile('main.ts', fs.readFileSync('src/client/main.ts', 'utf8'), ts.ScriptTarget.Latest, true);
-const names = ['button', 'dishChip', 'playedLabel', 'cardLabel', 'askLabel', 'nameOf', 'dialogShell', 'cardButton', 'choiceDialog', 'FOCUSABLE'];
+const names = ['button', 'dishChip', 'playedLabel', 'cardLabel', 'askLabel', 'nameOf', 'dialogShell', 'cardButton', 'choiceDialog', 'copyTargets', 'emptyWasabiExists', 'copySelect', 'FOCUSABLE'];
 // Helpers that older checkouts did not have yet: skipped when absent so the checks themselves can fail.
 const optional = new Set(['cardLabel']);
 const declares = (node, name) =>
@@ -33,6 +34,7 @@ process.stdout.write(`async () => {
   await document.fonts.ready;
   const { DISHES, dishName } = await import('/src/game/catalog.ts');
   const { createGame, getView, act, nextRound } = await import('/src/game/engine.ts');
+  const { newGame, rigPlayed, rigTurn } = await import('/src/game/testkit.ts');
   const { escape, icon, dishImage } = await import('/src/client/ui.ts');
   const ui = { choiceSel: [], useWasabi: true };
   ${compiled}
@@ -145,6 +147,22 @@ process.stdout.write(`async () => {
         samples[key] = { ...info, options: sorted.length ? sorted : undefined };
       }
     }
+  }
+  for (const paired of [false, true]) {
+    const menu = { ...MENUS.order, specials: ['special-order', 'wasabi'] };
+    const g = rigPlayed(newGame(2, menu), 'p1', [
+      { spec: 'wasabi', id: 'w', turn: paired ? 1 : 2 },
+      { spec: 'nigiri:3', id: 'n', turn: paired ? 2 : 1, ...(paired ? { onWasabi: 'w' } : {}) },
+      { spec: 'wasabi', id: 'spare', turn: 3 },
+    ].sort((a, b) => a.turn - b.turn));
+    const me = getView(rigTurn(g, 4), 'p1').players.find((p) => p.id === 'p1');
+    ui.copyId = 'n';
+    root.innerHTML = copySelect(me);
+    await frame();
+    const toggle = root.querySelector('[data-action="toggle-wasabi"]') !== null;
+    const selected = root.querySelector('#copy-select')?.value;
+    if (selected !== 'n' || toggle !== !paired) failures.push({ kind: 'copy-wasabi', paired, toggle, selected });
+    samples[paired ? 'paired-copy' : 'bare-copy'] = { toggle, selected };
   }
   const missing = needs.filter((n) => !samples[n]);
   const result = { viewport: innerWidth, samples, missing, failures };

@@ -1,0 +1,134 @@
+{
+  "match": {
+    "state": "done",
+    "result": {
+      "ok": true,
+      "phase": "finished",
+      "scores": [
+        {
+          "name": "Final host",
+          "score": 66
+        },
+        {
+          "name": "Peer1",
+          "score": 61
+        }
+      ],
+      "rounds": [
+        1,
+        2,
+        3
+      ],
+      "kinds": {},
+      "spoon": [],
+      "violations": []
+    }
+  },
+  "recovery": {
+    "sameSeat": true,
+    "sameHand": true,
+    "sameTurn": true
+  },
+  "scoring": {
+    "tallies": [
+      {
+        "key": "Round 1|round",
+        "title": "Round 1",
+        "at": 26939,
+        "live": true,
+        "settledSeen": false,
+        "settleMs": null,
+        "leftLive": 2.6000003814697266,
+        "rows": [
+          {
+            "name": "Final host",
+            "score": 20,
+            "gain": 20,
+            "tokens": 4,
+            "tokenSum": 20,
+            "seatScore": 20
+          },
+          {
+            "name": "Peer1",
+            "score": 17,
+            "gain": 17,
+            "tokens": 5,
+            "tokenSum": 17,
+            "seatScore": 17
+          }
+        ]
+      },
+      {
+        "key": "Round 2|round",
+        "title": "Round 2",
+        "at": 34013.60000038147,
+        "live": true,
+        "settledSeen": false,
+        "settleMs": null,
+        "leftLive": 3.8999996185302734,
+        "rows": [
+          {
+            "name": "Peer1",
+            "score": 41,
+            "gain": 24,
+            "tokens": 5,
+            "tokenSum": 24,
+            "seatScore": 41
+          },
+          {
+            "name": "Final host",
+            "score": 36,
+            "gain": 16,
+            "tokens": 3,
+            "tokenSum": 16,
+            "seatScore": 36
+          }
+        ]
+      },
+      {
+        "key": "Round 3|final",
+        "title": "You win!",
+        "at": 41112.900000572205,
+        "live": true,
+        "settledSeen": true,
+        "settleMs": 6768,
+        "leftLive": null,
+        "rows": [
+          {
+            "name": "Final host",
+            "score": 66,
+            "gain": 30,
+            "tokens": 5,
+            "tokenSum": 30,
+            "seatScore": 66
+          },
+          {
+            "name": "Peer1",
+            "score": 61,
+            "gain": 20,
+            "tokens": 5,
+            "tokenSum": 20,
+            "seatScore": 61
+          }
+        ]
+      }
+    ],
+    "banners": [
+      {
+        "text": "Round2",
+        "at": 6380
+      },
+      {
+        "text": "Final round3",
+        "at": 13458
+      }
+    ],
+    "badges": 53,
+    "confetti": 42,
+    "maxLayer": 42,
+    "layerNow": 0,
+    "problems": []
+  },
+  "errors": [],
+  "overflow": false
+}
