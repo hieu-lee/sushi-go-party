@@ -17,7 +17,10 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DISHES, isDishKey } from '../game/catalog';
 import { createFood, disposeFoodResources, foodBounds, foodOutlines, normalizeFoodKey, OUTLINE_STEPS, releaseFood, type FoodOutline } from './food';
+import { DEFAULT_AVATAR, type Avatar, type SeatLook } from '../shared/avatars';
+import { hashString } from './food-core';
 import { mouseTurn, swipeTurn, type Look } from './look';
+import { SeatAvatar, speakerTexture } from './seat-avatar';
 import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
@@ -46,6 +49,8 @@ export interface ScenePlayedCard extends SceneCard {
 export interface ScenePlayer {
   id: string;
   name: string;
+  /** Seat buddy drawn on the opponent's stool (default: the default avatar). */
+  avatar?: Avatar;
   played: ScenePlayedCard[];
   /**
    * Desserts kept from finished rounds (public). A card moving from `played` to here is carried to the board. Missing
@@ -64,6 +69,11 @@ export interface SushiSceneOptions {
   onPlaySelected?: (id: string) => void;
   /** The mouse was locked to the table or let go; `byPlayer` when the player let it go (Esc, switching away). */
   onLookLock?: (locked: boolean, byPlayer: boolean) => void;
+  /**
+   * The player turned their view (also back to the tray when a match starts): tell the table. `at`: the opponent the
+   * view is centred on, if any; `onTray`: the view centre is on the own (private) tray.
+   */
+  onLook?: (look: Look, at: string | null, onTray: boolean) => void;
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -102,8 +112,13 @@ const REST_GAP = 0.002;
 /** Conservative half extents (x, z) of the figure rest once turned to cross the sticks. */
 const REST_HALF_X = 0.12, REST_HALF_Z = 0.25;
 const SOY_R = 0.31, TEA_R = 0.16;
-/** Opponent name placard: centre height above the counter, height and seat-space depth. */
-const PLACARD_Y = 0.75, PLACARD_H = 0.47, PLACARD_Z = 0.9;
+/** Opponent dessert shelf on its stand: top height above the counter and seat-space depth. */
+const SHELF_Y = 0.62, SHELF_Z = 0.9;
+/**
+ * Opponent bar stool: seat centre (seat space) and the top of its cushion, where the seat buddy sits, high enough for
+ * the buddy to show over the counter from across the restaurant. Its legs stand on the floor (STOOL_FLOOR).
+ */
+const STOOL_Y = 0.45, STOOL_Z = 2.3, CUSHION_TOP = STOOL_Y + 0.18, STOOL_FLOOR = -1.62;
 /** Plateau height of the own and opponent body-form platters (their local y). */
 const PLATEAU_Y = 0.07;
 /** Kaiten plate in the tray: its scale, the well height (holder units) and the food scale on it. */
@@ -119,7 +134,7 @@ const WASABI_SINK = 0.025;
 const WASABI_BACK = 0.18;
 /**
  * Kept-dessert trays. Own: a lacquer tray filling the leftmost column of the own platter (one slot wide, as deep as the
- * dish grid) while desserts are kept. Opponents: a walnut shelf on top of the name placard, above domes and dishes.
+ * dish grid) while desserts are kept. Opponents: a walnut shelf on a stand behind the platter, above domes and dishes.
  * Sizes, top height and the largest dessert scale on them.
  */
 const DESSERT_BOARD = { width: 0.5, depth: 0.54, height: 0.035 };
@@ -208,6 +223,10 @@ function pathAt(sIn: number, offset = 0): PathPoint {
 
 const AXIS_X = new THREE.Vector3(1, 0, 0);
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
+/** A view centred within this angle (radians) of an opponent's buddy is looking at that player. */
+const GAZE_CONE = 0.2;
+/** The own tray's extent in its own frame, with room for the dome and a lifted dish: the view centre there is private. */
+const TRAY_PRIVATE = new THREE.Box3(new THREE.Vector3(-TRAY_L / 2 - 0.3, -0.3, -TRAY_D / 2 - 0.3), new THREE.Vector3(TRAY_L / 2 + 0.3, DOME_Y + DOME_RISE + 0.5, TRAY_D / 2 + 0.3));
 
 const damp = (current: number, target: number, lambda: number, dt: number): number => THREE.MathUtils.damp(current, target, lambda, dt);
 
@@ -294,7 +313,6 @@ interface Tray {
 
 interface Seat {
   playerId: string;
-  name: string;
   /** Seat index relative to the local player (0 = me), for the tray position the seat's dishes come from. */
   index: number;
   root: THREE.Group; // at counter in front of the seat, +z = towards the seat (outward)
@@ -303,7 +321,7 @@ interface Seat {
   /** Kept desserts on the seat's board, persisting across rounds. */
   board: THREE.Group;
   kept: Map<string, Dish>;
-  label: THREE.Mesh | null;
+  buddy: SeatAvatar;
   extras: THREE.Object3D[];
 }
 
@@ -381,6 +399,15 @@ export class SushiScene {
   private selfId = '';
   private selfIndex = 0;
   private readonly seats = new Map<string, Seat>();
+  /** Latest look and talking of every seat, also for seats not built yet. */
+  private readonly seatLooks = new Map<string, SeatLook>();
+  /** The own look changed since it was last reported (onLook, after the camera has turned). */
+  private lookDirty = false;
+  private speaking = new Set<string>();
+  /** Shared by every seat buddy's speaker. */
+  private readonly speakerBadge = speakerTexture();
+  /** A seat buddy is still turning towards its look (or its speaker easing): frames continue. */
+  private buddiesMoving = false;
   private ownPlate!: THREE.Group;
   private ownPlateMesh!: THREE.Mesh;
   private readonly ownItems = new Map<string, Dish>();
@@ -526,10 +553,25 @@ export class SushiScene {
 
   /** Public played dishes and kept desserts for every seat, in seating order. `selfId` is the local player. */
   setPlates(players: ScenePlayer[], selfId: string): void {
-    this.players = players.map((p) => ({ id: p.id, name: p.name, played: p.played.map((c) => ({ ...c })), desserts: (p.desserts ?? []).map((c) => ({ id: c.id, type: c.type, variant: c.variant })) }));
+    this.players = players.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, played: p.played.map((c) => ({ ...c })), desserts: (p.desserts ?? []).map((c) => ({ id: c.id, type: c.type, variant: c.variant })) }));
     this.selfId = selfId;
     if (players.length === 0) this.tableCleared = true;
     this.pendingPlates = true;
+    this.requestFrame();
+  }
+
+  /** Where another seat looks (its camera turn): its buddy turns to face the same way. */
+  setSeatLook(id: string, look: SeatLook): void {
+    this.seatLooks.set(id, { ...look });
+    this.requestFrame();
+  }
+
+  /** Seats heard talking right now: a speaker pops up over their buddies. */
+  setSpeaking(ids: readonly string[]): void {
+    const next = new Set(ids);
+    if (next.size === this.speaking.size && ids.every((id) => this.speaking.has(id))) return;
+    this.speaking = next;
+    for (const seat of this.seats.values()) seat.buddy.setSpeaking(next.has(seat.playerId));
     this.requestFrame();
   }
 
@@ -613,6 +655,7 @@ export class SushiScene {
       m.dispose();
     }
     this.hidden.dispose();
+    this.speakerBadge.dispose();
     this.fx.dispose();
     this.sticks.dispose();
     this.kit.dispose();
@@ -663,7 +706,7 @@ export class SushiScene {
    * running when motion is allowed and the renderer keeps up (on a slow GPU it would only steal frames from the UI).
    */
   private needsContinuous(): boolean {
-    if (this.steps.length > 0 || this.pendingHand || this.pendingPlates || this.wake || this.moving || this.cameraMoving || this.fx.active) return true;
+    if (this.steps.length > 0 || this.pendingHand || this.pendingPlates || this.wake || this.moving || this.cameraMoving || this.buddiesMoving || this.fx.active) return true;
     if (this.reducedMotion.matches) return false;
     return this.idle() || this.frameAvg < AMBIENT_BUDGET;
   }
@@ -691,11 +734,21 @@ export class SushiScene {
     const settle = this.reducedMotion.matches ? dt * REDUCED_SPEED : dt;
     // The camera first: the sticks reach for a hand placed relative to it.
     this.updateCamera(dt, motion);
+    // Also when the framing moved the camera (resize, seat changes): the view centre may rest on someone else now.
+    if (this.lookDirty || this.cameraMoving) {
+      this.lookDirty = false;
+      this.reportLook();
+    }
     this.updateBelt(settle, motion);
     this.updateDishes(settle);
     this.updateChopsticks(settle);
     this.fx.update(dt);
     this.updateAmbient(settle, motion);
+    this.buddiesMoving = false;
+    for (const seat of this.seats.values()) {
+      seat.buddy.setLook(this.buddyLook(seat));
+      if (seat.buddy.update(dt, this.time, motion)) this.buddiesMoving = true;
+    }
     this.updateHover();
     // Shadows only change when something that casts one moved (ambient sway and camera parallax do not).
     this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale;
@@ -1498,7 +1551,7 @@ export class SushiScene {
   /** Forget the draft in progress: a different match, seat order or local player. Kept desserts go with it. */
   private resetDraft(): void {
     // Each match starts facing the tray, also when the next one replaced the empty table before a frame ran.
-    this.look = { yaw: 0, pitch: 0 };
+    this.turn({ yaw: 0, pitch: 0 });
     this.steps.length = 0;
     this.stepStarted = false;
     this.stepT = 0;
@@ -1560,7 +1613,11 @@ export class SushiScene {
         seat = this.makeSeat(p);
         this.seats.set(p.id, seat);
       }
-      if (seat.name !== p.name) this.updateLabel(seat, p.name);
+      if (seat.buddy.avatar !== (p.avatar ?? DEFAULT_AVATAR)) {
+        seat.buddy.dispose();
+        seat.buddy = this.makeBuddy(p, seat.root);
+      }
+      seat.buddy.setName(p.name);
       seat.index = seatIndex;
       this.positionSeat(seat, seatIndex);
       this.syncKept(seat.kept, seat.board, p.desserts, seat.items, 'low', !fresh);
@@ -1569,16 +1626,17 @@ export class SushiScene {
       this.layoutKept(seat.kept, SEAT_BOARD, SEAT_KEPT_BASE);
     });
     for (const id of [...this.seats.keys()]) if (!keep.has(id)) this.removeSeat(id);
+    this.lookDirty = true;
     this.ownPlate.visible = n > 0;
     this.placeOwnPlate();
   }
 
-  /** Take an opponent's seat off the table: its dishes, kept desserts, placard and furniture. */
+  /** Take an opponent's seat off the table: its dishes, kept desserts, buddy and furniture. */
   private removeSeat(id: string): void {
     const seat = this.seats.get(id);
     if (!seat) return;
     for (const d of [...seat.items.values(), ...seat.kept.values()]) this.dropDish(d);
-    this.disposeLabel(seat);
+    seat.buddy.dispose();
     for (const extra of seat.extras) releaseFood(extra);
     seat.root.removeFromParent();
     this.seats.delete(id);
@@ -1610,22 +1668,24 @@ export class SushiScene {
     addHotWaterTap(b, K, at(0.95, COUNTER_Y, -0.68));
     addCaddy(b, K, at(-0.95, COUNTER_Y, -0.68));
     // Stool: walnut seat on four splayed legs with a brass foot ring.
-    const stoolY = -0.7;
-    b.add(new THREE.CylinderGeometry(0.55, 0.5, 0.12, 32), K.mat('walnut'), at(0, stoolY, 2.6), { uv: { scale: 1, grain: 0 } });
-    b.add(new THREE.CylinderGeometry(0.5, 0.53, 0.12, 32), K.mat('cushion'), at(0, stoolY + 0.12, 2.6), { uv: { scale: 0.9, grain: 0 } });
+    b.add(new THREE.CylinderGeometry(0.55, 0.5, 0.12, 32), K.mat('walnut'), at(0, STOOL_Y, STOOL_Z), { uv: { scale: 1, grain: 0 } });
+    b.add(new THREE.CylinderGeometry(0.5, 0.53, 0.12, 32), K.mat('cushion'), at(0, STOOL_Y + 0.12, STOOL_Z), { uv: { scale: 0.9, grain: 0 } });
     for (let i = 0; i < 4; i++) {
       const a = Math.PI / 4 + (i * Math.PI) / 2;
-      const leg = new THREE.CylinderGeometry(0.045, 0.035, 0.95, 10);
-      const m = new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.34, stoolY - 0.5, 2.6 + Math.sin(a) * 0.34)
+      const top = STOOL_Y - 0.03;
+      const leg = new THREE.CylinderGeometry(0.045, 0.035, top - STOOL_FLOOR, 10);
+      const m = new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.34, (top + STOOL_FLOOR) / 2, STOOL_Z + Math.sin(a) * 0.34)
         .multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)), -0.12));
       b.add(leg, K.mat('walnut'), m, { uv: { scale: 1, grain: 1 } });
     }
-    b.add(new THREE.TorusGeometry(0.36, 0.018, 8, 32).rotateX(Math.PI / 2), K.mat('brass'), at(0, stoolY - 0.62, 2.6));
+    b.add(new THREE.TorusGeometry(0.36, 0.018, 8, 32).rotateX(Math.PI / 2), K.mat('brass'), at(0, STOOL_FLOOR + 0.45, STOOL_Z));
+    // Dessert shelf stand: two walnut posts on the counter behind the platter.
+    for (const x of [-0.62, 0.62]) b.add(new RoundedBoxGeometry(0.05, SHELF_Y, 0.05, 1, 0.01), K.mat('walnut'), at(x, COUNTER_Y + SHELF_Y / 2, SHELF_Z), { uv: { scale: 1, grain: 1 } });
     b.flush(root);
-    // Kept desserts wait on a shelf on top of the name placard (see updateLabel), where domes and dishes never hide them.
+    // Kept desserts wait on a shelf on its stand, where domes and dishes never hide them.
     const desserts = this.dessertBoard(SEAT_BOARD, false);
     desserts.name = 'seat-desserts';
-    desserts.position.set(0, COUNTER_Y + PLACARD_Y + PLACARD_H / 2 + 0.02, PLACARD_Z);
+    desserts.position.set(0, COUNTER_Y + SHELF_Y, SHELF_Z);
     root.add(desserts);
     const plate = new THREE.Group();
     plate.name = 'seat-plate';
@@ -1649,60 +1709,18 @@ export class SushiScene {
     root.add(cup);
     const board = root.getObjectByName('seat-desserts');
     if (!(board instanceof THREE.Group)) throw new Error('Seat dessert board missing');
-    const seat: Seat = { playerId: p.id, name: '', index: 0, root, plate, items: new Map(), board, kept: new Map(), label: null, extras: [cup] };
-    this.updateLabel(seat, p.name);
+    const seat: Seat = { playerId: p.id, index: 0, root, plate, items: new Map(), board, kept: new Map(), buddy: this.makeBuddy(p, root), extras: [cup] };
     this.scene.add(root);
     return seat;
   }
 
-  private disposeLabel(seat: Seat): void {
-    if (!seat.label) return;
-    seat.label.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.geometry.dispose();
-      const materials = Array.isArray(object.material) ? object.material : [object.material];
-      for (const material of materials) {
-        if (material instanceof THREE.MeshStandardMaterial) material.map?.dispose();
-        material.dispose();
-      }
-    });
-    seat.label.removeFromParent();
-    seat.label = null;
-  }
-
-  private updateLabel(seat: Seat, name: string): void {
-    seat.name = name;
-    this.disposeLabel(seat);
-    const tex = canvasTex(512, 160, (ctx, w, h) => {
-      ctx.fillStyle = PALETTE.ivory;
-      ctx.beginPath();
-      ctx.roundRect(4, 4, w - 8, h - 8, 26);
-      ctx.fill();
-      ctx.strokeStyle = PALETTE.emerald;
-      ctx.lineWidth = 6;
-      ctx.stroke();
-      ctx.fillStyle = PALETTE.coral;
-      ctx.beginPath();
-      ctx.arc(64, h / 2, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = PALETTE.emerald;
-      ctx.font = '600 64px Outfit, "DM Sans", Arial, sans-serif';
-      ctx.textBaseline = 'middle';
-      let label = name;
-      while (ctx.measureText(label).width > w - 140 && label.length > 1) label = label.slice(0, -1);
-      if (label !== name) label = `${label.slice(0, -1)}…`;
-      ctx.fillText(label, 104, h / 2 + 4);
-    });
-    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.5, PLACARD_H), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.25 }));
-    mesh.position.set(0, COUNTER_Y + PLACARD_Y, PLACARD_Z);
-    mesh.rotation.x = -0.15;
-    mesh.rotation.y = Math.PI;
-    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, 0.06), new THREE.MeshStandardMaterial({ color: '#4a3020' }));
-    stand.position.set(0, -0.45, 0);
-    mesh.add(stand);
-    seat.label = mesh;
-    seat.root.add(mesh);
+  /** The seat's buddy on its stool, already turned and talking as the seat last was. */
+  private makeBuddy(p: ScenePlayer, root: THREE.Group): SeatAvatar {
+    const buddy = new SeatAvatar(p.avatar ?? DEFAULT_AVATAR, p.name, this.speakerBadge, (hashString(p.id) % 1000) / 1000);
+    buddy.root.position.set(0, CUSHION_TOP, STOOL_Z);
+    buddy.setSpeaking(this.speaking.has(p.id));
+    root.add(buddy.root);
+    return buddy;
   }
 
   /** Seat root sits on the counter just outside the belt, local +z pointing away from the oval centre. */
@@ -3237,7 +3255,50 @@ export class SushiScene {
   private turn(next: Look): void {
     if (next.yaw === this.look.yaw && next.pitch === this.look.pitch) return;
     this.look = next;
+    this.lookDirty = true;
     this.requestFrame();
+  }
+
+  /** Tell the table where the view centre is: the opponent it rests on, or the own tray (private), or neither. */
+  private reportLook(): void {
+    const ray = this.lookRay.set(this.camera.position, this.camera.getWorldDirection(this.lookV));
+    let at: string | null = null;
+    let best = GAZE_CONE;
+    for (const seat of this.seats.values()) {
+      const angle = ray.direction.angleTo(seat.buddy.head(this.lookW).sub(ray.origin));
+      if (angle < best) {
+        best = angle;
+        at = seat.playerId;
+      }
+    }
+    const tray = this.ownTray();
+    let onTray = false;
+    if (tray) {
+      tray.root.updateWorldMatrix(true, false);
+      onTray = this.lookRay.clone().applyMatrix4(this.lookM.copy(tray.root.matrixWorld).invert()).intersectsBox(TRAY_PRIVATE);
+    }
+    this.options.onLook?.(this.look, onTray ? null : at, onTray);
+  }
+
+  private readonly lookRay = new THREE.Ray();
+  private readonly lookV = new THREE.Vector3();
+  private readonly lookW = new THREE.Vector3();
+  private readonly lookM = new THREE.Matrix4();
+
+  /**
+   * Where a seat's buddy turns: at the player its seat looks at (this camera, or that player's buddy) when the table
+   * was told one, else by the seat's own turn.
+   */
+  private buddyLook(seat: Seat): Look {
+    const look = this.seatLooks.get(seat.playerId) ?? { yaw: 0, pitch: 0 };
+    const target = look.at === undefined ? null : look.at === this.selfId ? this.lookW.copy(this.camera.position) : (this.seats.get(look.at)?.buddy.head(this.lookW) ?? null);
+    if (!target) return look;
+    const from = seat.buddy.head(this.lookV);
+    seat.root.updateWorldMatrix(true, false);
+    const m = this.lookM.copy(seat.root.matrixWorld).invert();
+    const d = target.applyMatrix4(m).sub(from.applyMatrix4(m));
+    // The buddy faces seat-local -z turned by yaw (see SeatAvatar).
+    return { yaw: Math.atan2(-d.x, -d.z), pitch: Math.atan2(d.y, Math.hypot(d.x, d.z)) };
   }
 
   /** Table clicks the browser answered by refusing the lock, since the last lock it granted. */

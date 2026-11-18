@@ -7,6 +7,8 @@ export type FoodDetail = 'high' | 'low';
 export interface FoodOptions {
   /** 'low' skips instanced rice grains (for far-away opponent plates). Default 'high'. */
   detail?: FoodDetail;
+  /** Just the character, without the plate, tray, saucer or mat it is served on (seat buddies). Default false. */
+  bare?: boolean;
 }
 
 const materials = new Map<string, THREE.Material>();
@@ -481,7 +483,12 @@ export class Builder {
   readonly root = new THREE.Group();
   readonly random: () => number;
 
-  constructor(readonly detail: FoodDetail, seed: number) {
+  constructor(
+    readonly detail: FoodDetail,
+    seed: number,
+    /** Leave out what the dish is served on (see FoodOptions.bare). */
+    readonly bare = false,
+  ) {
     this.random = rng(seed);
   }
 

@@ -696,7 +696,7 @@ function strawberry(b: Builder, t: DetailSettings): void {
 
 export const pudding: Recipe = (b) => {
   const t = DETAIL[b.detail];
-  b.add(revolveColored(PLATE, t.segments, t.plateRows), MAT.plate());
+  if (!b.bare) b.add(revolveColored(PLATE, t.segments, t.plateRows), MAT.plate());
   b.add(custardGeometry(t), MAT.custard());
   b.add(caramelGeometry(t), MAT.caramel());
   face(b, t);

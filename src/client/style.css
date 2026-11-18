@@ -358,6 +358,82 @@ input::placeholder {
 .host-panel .primary {
   margin-top: 15px;
 }
+.buddy-picker {
+  border: 0;
+  padding: 0;
+  margin: 14px 0 0;
+  min-width: 0;
+}
+.buddy-picker legend {
+  padding: 0;
+  margin-bottom: 8px;
+  color: #8c9785;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 1.6px;
+}
+.buddy-picker legend b {
+  color: var(--green);
+  font-weight: 600;
+}
+.buddy-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.buddy-option {
+  position: relative;
+  cursor: pointer;
+}
+.buddy-option input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  min-height: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.buddy-face {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: #f4eedf;
+  border: 1px solid #173d3514;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.buddy-face img {
+  width: 108%;
+  height: auto;
+  max-width: none;
+  pointer-events: none;
+  transition: transform 0.2s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.buddy-option:hover .buddy-face img {
+  transform: translateY(-3px) scale(1.05);
+}
+.buddy-option input:checked + .buddy-face {
+  background: #fffdf6;
+  border-color: var(--green);
+  box-shadow:
+    inset 0 0 0 1px var(--green),
+    0 4px 12px #173d3518;
+}
+.buddy-option input:checked + .buddy-face img {
+  transform: scale(1.1);
+}
+.buddy-option input:focus-visible + .buddy-face {
+  outline: 2px solid var(--coral);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .buddy-face img {
+    transition: none;
+  }
+}
 .divider {
   display: flex;
   align-items: center;
@@ -444,6 +520,16 @@ input::placeholder {
   background: var(--seat-color, #d9a36f);
   color: #fff9eb;
   font-size: 11px;
+}
+.avatar.buddy {
+  overflow: hidden;
+}
+.avatar.buddy img {
+  width: 118%;
+  height: 118%;
+  max-width: none;
+  object-fit: contain;
+  pointer-events: none;
 }
 .seat.offline {
   opacity: 0.45;
@@ -1029,6 +1115,15 @@ input::placeholder {
     padding: 11px;
     margin-top: 11px;
     min-height: 40px;
+  }
+  .buddy-picker {
+    margin-top: 11px;
+  }
+  .buddy-face {
+    aspect-ratio: 3 / 2;
+  }
+  .buddy-face img {
+    width: 74%;
   }
   .divider {
     margin: 12px 0;
@@ -1704,5 +1799,52 @@ svg {
   }
   .host-panel.lobby .lobby-start {
     margin-top: 10px;
+  }
+}
+/* Phones: the landing form (with the avatar picker, and a "Back to table" when there is one) never grows past the top
+   bar; it scrolls inside itself instead, since the page does not scroll. */
+@media (max-width: 700px) {
+  .host-panel:not(.lobby) {
+    max-height: calc(100dvh - 130px);
+    overflow-y: auto;
+  }
+}
+/* Short screens (a phone held sideways): the landing form starts under the top bar and scrolls if it must. */
+@media (max-height: 700px) and (min-width: 701px), (max-height: 500px) {
+  .host-panel:not(.lobby) {
+    top: 72px;
+    max-height: calc(100dvh - 84px);
+    overflow-y: auto;
+    padding: 16px 22px;
+  }
+  .host-panel:not(.lobby) .buddy-picker {
+    margin-top: 10px;
+  }
+  .host-panel:not(.lobby) .buddy-face {
+    aspect-ratio: 3 / 2;
+  }
+  .host-panel:not(.lobby) .buddy-face img {
+    width: 74%;
+  }
+  .host-panel:not(.lobby) .divider {
+    margin: 8px 0;
+  }
+  .host-panel:not(.lobby) input,
+  .host-panel:not(.lobby) .primary,
+  .host-panel:not(.lobby) .join-row button {
+    min-height: 38px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .host-panel:not(.lobby) .primary {
+    margin-top: 10px;
+  }
+}
+@media (max-height: 500px) and (max-width: 700px) {
+  .host-panel:not(.lobby) {
+    bottom: auto;
+  }
+  .host-panel:not(.lobby) .buddy-grid {
+    grid-template-columns: repeat(8, 1fr);
   }
 }

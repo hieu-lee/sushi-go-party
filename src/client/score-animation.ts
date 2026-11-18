@@ -7,6 +7,7 @@ import {
   menuDishKeys,
 } from "../game/catalog";
 import type { GameView, ScoreItem } from "../game/types";
+import type { Avatar } from "../shared/avatars";
 import { avatar, dishImage, escape, icon, seatColors } from "./ui";
 import { sfx } from "./sfx";
 
@@ -331,7 +332,7 @@ export interface TallyMarkup {
  */
 export function tallyMarkup(
   plan: TallyPlan,
-  { elapsed, selfId }: { elapsed: number; selfId: string },
+  { elapsed, selfId, avatars }: { elapsed: number; selfId: string; avatars?: ReadonlyMap<string, Avatar> },
 ): TallyMarkup {
   const settled = elapsed >= plan.end;
   const style = settled
@@ -380,7 +381,7 @@ export function tallyMarkup(
       const spoken = row.tokens
         .map((token) => `${token.label} ${signed(token.points)}`)
         .join(", ");
-      return `<li class="tally-row${me ? " me" : ""}${row.winner ? " winner" : ""}${shift > 0 ? " rise" : ""}" data-tally-row data-player="${escape(row.id)}" data-name="${escape(row.name)}" data-gain="${row.gain}" style="--from:${row.from};--shift:${shift};--z:${shift > 0 ? 3 : shift < 0 ? 1 : 2};--fill:${fill(plan, value)};--seat-color:${seatColors[row.seat % seatColors.length] ?? "#d9a36f"}"><span class="tally-fill" aria-hidden="true"></span><span class="tally-who" aria-hidden="true">${avatar(row.name, row.seat)}${row.winner ? `<span class="tally-crown">${icon("crown")}</span>` : ""}</span><span class="tally-name" aria-hidden="true">${escape(row.name)}${me ? "<small>you</small>" : ""}</span><span class="tally-tokens${row.tokens.length > DENSER_TOKENS ? " denser" : row.tokens.length > DENSE_TOKENS ? " dense" : ""}" aria-hidden="true">${tokens}</span><span class="tally-score" aria-hidden="true"><strong class="tally-total" data-score="${row.final}">${total(value)}</strong><small class="tally-gain${gainTone}">${signed(row.gain)}</small></span><span class="sr-only">${escape(row.name)}${me ? " (you)" : ""}${row.winner ? ", winner" : ""}: ${row.final} points, ${signed(row.gain)} ${plan.final ? "from round and dessert" : "this round"}${spoken ? `. ${escape(spoken)}` : ""}</span></li>`;
+      return `<li class="tally-row${me ? " me" : ""}${row.winner ? " winner" : ""}${shift > 0 ? " rise" : ""}" data-tally-row data-player="${escape(row.id)}" data-name="${escape(row.name)}" data-gain="${row.gain}" style="--from:${row.from};--shift:${shift};--z:${shift > 0 ? 3 : shift < 0 ? 1 : 2};--fill:${fill(plan, value)};--seat-color:${seatColors[row.seat % seatColors.length] ?? "#d9a36f"}"><span class="tally-fill" aria-hidden="true"></span><span class="tally-who" aria-hidden="true">${avatar(row.name, row.seat, "", avatars?.get(row.id))}${row.winner ? `<span class="tally-crown">${icon("crown")}</span>` : ""}</span><span class="tally-name" aria-hidden="true">${escape(row.name)}${me ? "<small>you</small>" : ""}</span><span class="tally-tokens${row.tokens.length > DENSER_TOKENS ? " denser" : row.tokens.length > DENSE_TOKENS ? " dense" : ""}" aria-hidden="true">${tokens}</span><span class="tally-score" aria-hidden="true"><strong class="tally-total" data-score="${row.final}">${total(value)}</strong><small class="tally-gain${gainTone}">${signed(row.gain)}</small></span><span class="sr-only">${escape(row.name)}${me ? " (you)" : ""}${row.winner ? ", winner" : ""}: ${row.final} points, ${signed(row.gain)} ${plan.final ? "from round and dessert" : "this round"}${spoken ? `. ${escape(spoken)}` : ""}</span></li>`;
     })
     .join("");
   const board = `<ol class="tally-rows${plan.rows.length > CROWDED_ROWS ? " crowded" : ""}" data-tally aria-label="Standings">${rows}</ol>`;

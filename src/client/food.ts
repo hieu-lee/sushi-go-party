@@ -64,14 +64,16 @@ const RECIPES: Readonly<Record<FoodKey, Recipe>> = {
   'special-order': specialOrder, 'takeout-box': takeoutBox, wasabi, pudding, 'green-tea-ice-cream': greenTeaIceCream, fruit, flipped,
 };
 
-function template(type: string, variant: number | undefined, detail: FoodDetail): THREE.Group {
+function template(type: string, variant: number | undefined, options: FoodOptions): THREE.Group {
+  const detail = options.detail ?? 'high';
+  const bare = options.bare ?? false;
   const key = normalizeFoodKey(type);
   const kebab = type.trim().toLowerCase().replace(/[\s_]+/g, '-');
   const v = key === 'nigiri' && variant === undefined ? NIGIRI_FROM_NAME[kebab] : variant;
-  const cacheKey = `${key ?? 'fallback'}:${v ?? '-'}:${detail}`;
+  const cacheKey = `${key ?? 'fallback'}:${v ?? '-'}:${detail}${bare ? ':bare' : ''}`;
   let made = templates.get(cacheKey);
   if (!made) {
-    const builder = new Builder(detail, hashString(cacheKey));
+    const builder = new Builder(detail, hashString(cacheKey), bare);
     (key ? RECIPES[key] : fallback)(builder, v);
     made = compact(builder.root);
     made.name = cacheKey;
@@ -87,7 +89,7 @@ function template(type: string, variant: number | undefined, detail: FoodDetail)
  * Unknown keys return a generic rice ball so the table never shows a hole.
  */
 export function createFood(type: string, variant?: number, options: FoodOptions = {}): THREE.Group {
-  const source = template(type, variant, options.detail ?? 'high');
+  const source = template(type, variant, options);
   const copy = source.clone(true);
   copy.userData.foodKey = source.userData.foodKey;
   return copy;
@@ -99,7 +101,7 @@ export function createFood(type: string, variant?: number, options: FoodOptions 
  * The returned box is shared: do not modify it.
  */
 export function foodBounds(type: string, variant?: number, options: FoodOptions = {}): Readonly<THREE.Box3> {
-  const source = template(type, variant, options.detail ?? 'high');
+  const source = template(type, variant, options);
   let box = bounds.get(source.name);
   if (!box) {
     const measured = new THREE.Box3();
@@ -165,7 +167,7 @@ const outlines = new Map<string, FoodOutline>();
  * (one pass over the triangles for all heights not yet measured); the results are shared.
  */
 export function foodOutlines(type: string, variant: number | undefined, options: FoodOptions, ats: readonly number[]): readonly Readonly<FoodOutline>[] {
-  const source = template(type, variant, options.detail ?? 'high');
+  const source = template(type, variant, options);
   const keyOf = (at: number): string => `${source.name}@${at.toFixed(3)}`;
   const missing = ats.filter((at) => !outlines.has(keyOf(at)));
   if (missing.length > 0) {

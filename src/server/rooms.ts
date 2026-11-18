@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_MENU, validateMenu, type Menu } from '../game/catalog';
 import { GameRuleError, act, createGame, getView, nextRound } from '../game/engine';
 import type { GameState } from '../game/types';
+import { DEFAULT_AVATAR, type Avatar, type SeatLook } from '../shared/avatars';
 import { MAX_PLAYERS, MIN_PLAYERS, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from '../shared/limits';
 import type { ErrorCode, RoomView } from '../shared/protocol';
 
@@ -17,7 +18,10 @@ const newPlayerId = (): string => `p${randomBytes(5).toString('hex')}`;
 export interface Seat {
   readonly id: string;
   readonly name: string;
+  readonly avatar: Avatar;
   readonly tokenHash: Buffer;
+  /** Where the seat looks: relayed live by `seat:look`, and sent in every view for seats that come in later. */
+  look: SeatLook;
   /** Currently bound socket, or null while offline. */
   socketId: string | null;
   disconnectedAt: number | null;
@@ -75,15 +79,15 @@ export class Room {
       code: this.code,
       selfId: seat.id,
       hostId: this.hostId,
-      players: this.seats.map((s) => ({ id: s.id, name: s.name, connected: s.socketId !== null })),
+      players: this.seats.map((s) => ({ id: s.id, name: s.name, avatar: s.avatar, connected: s.socketId !== null, look: { ...s.look } })),
       game: this.game ? getView(this.game, seat.id) : null,
       menu: this.menu,
       revision: this.revision,
     };
   }
 
-  /** Reclaims the seat that `token` belongs to, or seats a new player when the table is still open. */
-  join(name: string, token: string | undefined): Result<JoinOutcome> {
+  /** Reclaims the seat that `token` belongs to (keeping its name and avatar), or seats a new player when the table is still open. */
+  join(name: string, token: string | undefined, avatar: Avatar = DEFAULT_AVATAR): Result<JoinOutcome> {
     if (token !== undefined) {
       const seat = this.seatByToken(token);
       if (seat) return ok({ seat, token, resumed: true });
@@ -93,7 +97,7 @@ export class Room {
     const lower = name.toLowerCase();
     if (this.seats.some((s) => s.name.toLowerCase() === lower)) return fail('conflict', 'That name is already taken at this table.');
     const fresh = newToken();
-    const seat: Seat = { id: newPlayerId(), name, tokenHash: hashToken(fresh), socketId: null, disconnectedAt: null, acted: 0 };
+    const seat: Seat = { id: newPlayerId(), name, avatar, tokenHash: hashToken(fresh), look: { yaw: 0, pitch: 0 }, socketId: null, disconnectedAt: null, acted: 0 };
     this.seats.push(seat);
     if (this.seats.length === 1) this.hostId = seat.id;
     this.revision += 1;

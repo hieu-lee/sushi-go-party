@@ -1,6 +1,6 @@
 import { io, type Socket } from 'socket.io-client';
 import type { Menu } from '../game/catalog';
-import type { Ack, ClientToServerEvents, ErrorCode, IceServer, Joined, RoomView, ServerToClientEvents, VoiceSignal } from '../shared/protocol';
+import type { Ack, Avatar, ClientToServerEvents, ErrorCode, IceServer, Joined, RoomView, SeatLook, ServerToClientEvents, VoiceSignal } from '../shared/protocol';
 
 /**
  * Client side of the table protocol. One instance per browser tab.
@@ -62,6 +62,7 @@ interface StoredSession {
 
 type Listener = (state: Readonly<ConnectionState>) => void;
 type SignalHandler = (from: string, signal: VoiceSignal) => void;
+type LookHandler = (from: string, look: SeatLook) => void;
 type TableSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 const SESSION_PREFIX = 'sushi:session:';
@@ -89,6 +90,7 @@ export class RoomConnection {
   private readonly timeoutMs: number;
   private readonly listeners = new Set<Listener>();
   private readonly signalHandlers = new Set<SignalHandler>();
+  private readonly lookHandlers = new Set<LookHandler>();
   /** The seat this tab owns; drives automatic reclaiming after a reconnect. */
   private session: { code: string; token: string; name: string } | null = null;
   private everConnected = false;
@@ -121,6 +123,8 @@ export class RoomConnection {
     this.socket.on('disconnect', () => {
       this.epoch += 1;
       this.seated = false;
+      this.lookInFlight = false;
+      this.lookNext = null;
       this.patch({ link: 'offline' });
     });
     this.socket.io.on('reconnect_attempt', () => this.patch({ link: 'connecting' }));
@@ -128,6 +132,7 @@ export class RoomConnection {
       if (this.session?.code === view.code) this.patch({ view });
     });
     this.socket.on('voice:signal', ({ from, signal }) => this.signalHandlers.forEach((handler) => handler(from, signal)));
+    this.socket.on('seat:look', ({ from, look }) => this.lookHandlers.forEach((handler) => handler(from, look)));
     this.socket.on('room:replaced', () => this.endSession('replaced'));
     this.socket.on('room:closed', () => this.endSession('closed'));
   }
@@ -149,30 +154,65 @@ export class RoomConnection {
     return () => void this.signalHandlers.delete(handler);
   }
 
+  /** Receives where another seat of the table now looks. */
+  onLook(handler: LookHandler): () => void {
+    this.lookHandlers.add(handler);
+    return () => void this.lookHandlers.delete(handler);
+  }
+
+  /**
+   * Tells the table where this seat looks. One update is in flight at a time and only the latest waits behind it, so a
+   * stalled transport never bursts a backlog into the server's rate limit. Not sent while unseated (a reclaim's view
+   * then shows what the table has, see main.ts).
+   */
+  sendLook(look: SeatLook): void {
+    if (!this.seated) return;
+    this.lookNext = look;
+    this.flushLook();
+  }
+
+  private lookNext: SeatLook | null = null;
+  private lookInFlight = false;
+
+  private flushLook(): void {
+    const look = this.lookNext;
+    if (this.lookInFlight || !look || !this.seated) return;
+    this.lookNext = null;
+    this.lookInFlight = true;
+    const sentOn = this.epoch;
+    const payload = look.at === undefined ? { yaw: look.yaw, pitch: look.pitch } : { yaw: look.yaw, pitch: look.pitch, at: look.at };
+    this.socket.timeout(this.timeoutMs).emit('seat:look', payload, () => {
+      // An answer (or timeout) for a connection since dropped says nothing about the current one.
+      if (sentOn !== this.epoch) return;
+      this.lookInFlight = false;
+      this.flushLook();
+    });
+  }
+
   /** The room code stored for this tab by the last join/create, for reload recovery. */
   lastRoomCode(): string | null {
     return this.storage.getItem(LAST_ROOM_KEY);
   }
 
-  /** Opens a new table with you as host. */
-  async create(name: string): Promise<RoomView> {
+  /** Opens a new table with you as host, seated as `avatar`. */
+  async create(name: string, avatar?: Avatar): Promise<RoomView> {
     const { signal } = this.pending;
     await this.releaseSeat();
     await this.ready(signal);
     const ends = this.ends;
-    const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:create', { name }), signal);
+    const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:create', { name, avatar }), signal);
     return this.adopt(res, name, ends);
   }
 
-  /** Joins a table by code. A stored token for the code is reused, so a reload reclaims the same seat. */
-  async join(code: string, name: string): Promise<RoomView> {
+  /** Joins a table by code as `avatar`. A stored token for the code is reused, so a reload reclaims the same seat (and its avatar). */
+  async join(code: string, name: string, avatar?: Avatar): Promise<RoomView> {
     const normalized = normalizeCode(code);
     const { signal } = this.pending;
     await this.releaseSeat();
     await this.ready(signal);
     const token = this.readSession(normalized)?.token;
     const ends = this.ends;
-    const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: normalized, name, token }), signal);
+    const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:join', { code: normalized, name, avatar, token }), signal);
     return this.adopt(res, name, ends);
   }
 
@@ -251,6 +291,8 @@ export class RoomConnection {
 
   private hangUp(): void {
     this.epoch += 1;
+    this.lookInFlight = false;
+    this.lookNext = null;
     const engine = this.socket.io.engine;
     this.socket.disconnect();
     this.socket.sendBuffer.length = 0;
@@ -321,6 +363,7 @@ export class RoomConnection {
     this.cancelPending();
     this.listeners.clear();
     this.signalHandlers.clear();
+    this.lookHandlers.clear();
     this.socket.removeAllListeners();
     this.socket.disconnect();
   }

@@ -14,6 +14,7 @@ import {
   roomCreateSchema,
   roomJoinSchema,
   roomMenuSchema,
+  seatLookSchema,
   voiceRequestSchema,
 } from '../shared/schemas';
 import { iceConfigFromEnv, iceServersFor, type IceConfig } from './ice';
@@ -29,6 +30,8 @@ export interface RateLimits {
   events: BucketSpec;
   /** Per socket, voice signaling (ICE candidates arrive in bursts). */
   voice: BucketSpec;
+  /** Per socket, look updates (the client sends at most about ten a second while its view turns). */
+  look: BucketSpec;
   /** Per client address, table creation. */
   create: BucketSpec;
   /** Per client address, failed joins (table code guessing). */
@@ -42,6 +45,7 @@ export interface RateLimits {
 export const DEFAULT_RATE_LIMITS: RateLimits = {
   events: { capacity: 40, perSecond: 20 },
   voice: { capacity: 200, perSecond: 100 },
+  look: { capacity: 30, perSecond: 15 },
   create: { capacity: 5, perSecond: 1 / 12 },
   joinFailure: { capacity: 20, perSecond: 1 / 3 },
   maxViolations: 200,
@@ -108,6 +112,7 @@ interface SocketData {
   ip: string;
   events: TokenBucket;
   voice: TokenBucket;
+  look: TokenBucket;
   violations: number;
 }
 
@@ -268,7 +273,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
         if (typeof ack === 'function') ack(res);
       };
       const now = Date.now();
-      const bucket = event === 'voice:signal' ? socket.data.voice : socket.data.events;
+      const bucket = event === 'voice:signal' ? socket.data.voice : event === 'seat:look' ? socket.data.look : socket.data.events;
       if (!bucket.take(now)) {
         socket.data.violations += 1;
         if (socket.data.violations >= rate.maxViolations) socket.disconnect(true);
@@ -309,6 +314,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
     socket.data.ip = ip;
     socket.data.events = new TokenBucket(rate.events, now);
     socket.data.voice = new TokenBucket(rate.voice, now);
+    socket.data.look = new TokenBucket(rate.look, now);
     socket.data.violations = 0;
 
     socket.on('disconnect', () => {
@@ -329,7 +335,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
       const created = registry.create(at);
       if (!created.ok) return created;
       const room = created.value;
-      const seated = room.join(req.name, undefined);
+      const seated = room.join(req.name, undefined, req.avatar);
       if (!seated.ok) {
         registry.delete(room);
         return seated;
@@ -351,7 +357,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
       if (current && (current.room !== room || req.token === undefined || room.seatByToken(req.token) !== current.seat)) {
         return failure('conflict', 'Leave your current table first.');
       }
-      const outcome = room.join(req.name, req.token);
+      const outcome = room.join(req.name, req.token, req.avatar);
       if (!outcome.ok) {
         if (outcome.code === 'forbidden') failures.take(at);
         return outcome;
@@ -421,6 +427,19 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
       const target = owned.room.seat(req.to);
       if (!target || target.id === owned.seat.id || target.socketId === null) return failure('not-found', 'That player is not connected.');
       socketById(target.socketId)?.emit('voice:signal', { from: owned.seat.id, signal: req.signal });
+      return done;
+    });
+
+    // Not table activity: a table where people only look around still closes when idle.
+    handle(socket, 'seat:look', seatLookSchema, (req) => {
+      const owned = seatOf(socket);
+      if (!owned) return notSeated();
+      // `at` names another seat of this table, or nothing.
+      const at = req.at !== undefined && req.at !== owned.seat.id && owned.room.seat(req.at) ? req.at : undefined;
+      owned.seat.look = at === undefined ? { yaw: req.yaw, pitch: req.pitch } : { yaw: req.yaw, pitch: req.pitch, at };
+      for (const seat of owned.room.seats) {
+        if (seat !== owned.seat && seat.socketId !== null) socketById(seat.socketId)?.emit('seat:look', { from: owned.seat.id, look: owned.seat.look });
+      }
       return done;
     });
   });

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { DISHES, menuDishKeys } from '../game/catalog';
 import type { GameState, GameView } from '../game/types';
-import type { RoomView } from '../shared/protocol';
+import { AVATARS, type RoomView } from '../shared/protocol';
 import type { Room } from './rooms';
 import { snapshotOf } from './net-testkit';
 import type { Client } from './net-testkit';
@@ -163,7 +163,7 @@ const roomView = z.strictObject({
   code: z.string(),
   selfId: z.string(),
   hostId: z.string(),
-  players: z.array(z.strictObject({ id: z.string(), name: z.string(), connected: z.boolean() })),
+  players: z.array(z.strictObject({ id: z.string(), name: z.string(), avatar: z.enum(AVATARS), connected: z.boolean(), look: z.strictObject({ yaw: z.number(), pitch: z.number(), at: z.string().optional() }) })),
   game: publicGame.nullable(),
   menu: z.strictObject({ roll: z.string(), appetizers: z.array(z.string()), specials: z.array(z.string()), dessert: z.string() }),
   revision: z.number(),
@@ -202,7 +202,7 @@ export function assertClientIsClean(client: Client): void {
     // Whatever the path it took (push, acknowledgement, resync), the view equals what the room's state owed that seat when it was built.
     const built = snapshotOf(room.code, room.revision, room.hostId);
     assert.ok(built, `${label}: the room never built this view`);
-    assert.deepEqual(room.players.map(({ id, name }) => ({ id, name })), built.seats, `${label}: roster`);
+    assert.deepEqual(room.players.map(({ id, name, avatar }) => ({ id, name, avatar })), built.seats, `${label}: roster`);
     assert.deepEqual(room.menu, norm(built.menu), `${label}: menu`);
     assert.equal(room.game === null, built.game === null, `${label}: game presence`);
     if (room.game && built.game) assertGameViewMatches(built.game, room.selfId, room.game, label);

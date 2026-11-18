@@ -32,7 +32,7 @@ describe('rooms over real sockets', () => {
     assert.match(joined.code, /^[A-HJKMNP-Z2-9]{5}$/);
     assert.equal(joined.view.selfId, joined.selfId);
     assert.equal(joined.view.hostId, joined.selfId);
-    assert.deepEqual(joined.view.players, [{ id: joined.selfId, name: 'Hana Sato', connected: true }]);
+    assert.deepEqual(joined.view.players, [{ id: joined.selfId, name: 'Hana Sato', avatar: 'nigiri', connected: true, look: { yaw: 0, pitch: 0 } }]);
     assert.equal(joined.view.game, null);
     assert.deepEqual(joined.view.menu, DEFAULT_MENU);
     assert.ok(joined.token.length >= 32);
@@ -347,6 +347,53 @@ describe('rooms over real sockets', () => {
     assert.deepEqual(await a!.ask('voice:signal', { to: b!.selfId, signal: { bye: true } }), { ok: false, error: 'That player is not connected.', code: 'not-found' });
   });
 
+  it('seats each player as the avatar they chose, kept when the seat is reclaimed', async () => {
+    const { url } = await startServer();
+    const host = await connect(url);
+    const created = await host.create('Mochi', 'miso');
+    const guest = await connect(url);
+    assert.equal((await guest.join(created.code, 'Kai')).ok, true);
+    await until(() => host.view.players.length === 2, 'guest seated');
+    assert.deepEqual(host.view.players.map((p) => p.avatar), ['miso', 'nigiri'], 'a guest who chose none sits as the default');
+    assert.equal((await guest.ask('room:join', { code: created.code, name: 'Rin', avatar: 'cake' })).ok, false, 'unknown avatars are refused');
+    assert.equal((await host.join(created.code, 'Mochi', host.token, 'pudding')).ok, true);
+    assert.equal(host.view.players[0]!.avatar, 'miso', 'reclaiming a seat keeps its avatar');
+  });
+
+  it('relays where a seat looks only inside its table, and shows it to seats that come in later', async () => {
+    const { url } = await startServer();
+    const [a, b, c] = await table(url, ['A', 'B', 'C']);
+    const elsewhere = await connect(url);
+    await elsewhere.create('D');
+    assert.deepEqual(await a!.ask('seat:look', { yaw: 1.5, pitch: -0.3 }), { ok: true });
+    await until(() => b!.looks.length === 1 && c!.looks.length === 1, 'look relayed');
+    assert.deepEqual(b!.looks[0], { from: a!.selfId, look: { yaw: 1.5, pitch: -0.3 } });
+    assert.equal(a!.looks.length, 0, 'the sender is not told its own look');
+    assert.equal(elsewhere.looks.length, 0, 'another table hears nothing');
+    for (const bad of [{ yaw: 4, pitch: 0 }, { yaw: 0, pitch: 1.3 }, { yaw: 0, pitch: -0.7 }, { yaw: 0 }, { yaw: 0, pitch: 0, from: b!.selfId }]) {
+      assert.equal((await a!.ask('seat:look', bad)).ok, false, JSON.stringify(bad));
+    }
+    const revision = a!.view.revision;
+    const late = await connect(url);
+    assert.equal((await late.join(a!.code, 'E')).ok, true);
+    await until(() => late.views.length > 0, 'late view');
+    assert.deepEqual(late.view.players.find((p) => p.id === a!.selfId)!.look, { yaw: 1.5, pitch: -0.3 });
+    assert.equal(late.view.revision, revision + 1, 'looking around does not count as a table change');
+    assert.deepEqual(await a!.ask('seat:look', { yaw: 0.4, pitch: 0, at: c!.selfId }), { ok: true });
+    await until(() => b!.looks.length === 2, 'look at a player relayed');
+    assert.deepEqual(b!.looks[1], { from: a!.selfId, look: { yaw: 0.4, pitch: 0, at: c!.selfId } }, 'the player looked at rides along');
+    for (const at of [a!.selfId, elsewhere.selfId, 'p0000000000']) {
+      assert.equal((await a!.ask('seat:look', { yaw: 0.5, pitch: 0, at })).ok, true);
+      await until(() => b!.looks.at(-1)?.look.yaw === 0.5, `look with at ${at}`);
+      assert.deepEqual(b!.looks.at(-1)!.look, { yaw: 0.5, pitch: 0 }, 'only another seat of the same table can be looked at');
+      assert.equal((await a!.ask('seat:look', { yaw: 0.45, pitch: 0 })).ok, true);
+      await until(() => b!.looks.at(-1)?.look.yaw === 0.45, 'reset');
+    }
+    assert.equal((await elsewhere.ask('seat:look', { yaw: 0, pitch: 0 })).ok, true);
+    const unseated = await connect(url);
+    assert.deepEqual(await unseated.ask('seat:look', { yaw: 0, pitch: 0 }), { ok: false, error: 'You are not seated at a table.', code: 'not-found' });
+  });
+
   it('plays a full game to the end, then returns to the lobby for a rematch', async () => {
     const { url } = await startServer({ rate: { events: { capacity: 10_000, perSecond: 10_000 } } });
     const clients = await table(url, ['Host', 'Guest']);
@@ -468,6 +515,31 @@ describe('RoomConnection client', () => {
     await guest.act({ type: 'pick', cardIds: [card.id] });
     await assert.rejects(guest.act({ type: 'unpick' }, 0), (error: unknown) => error instanceof RequestError && error.code === 'stale');
     await assert.rejects(guest.setMenu(DEFAULT_MENU), (error: unknown) => error instanceof RequestError && error.code === 'forbidden');
+  });
+
+  it('keeps one look in flight and only the latest behind it, so a stalled link never bursts into the rate limit', async () => {
+    const { url } = await startServer();
+    const host = connection(url);
+    const view = await host.create('Host');
+    const guest = await connect(url);
+    assert.equal((await guest.join(view.code, 'Guest')).ok, true);
+    await until(() => host.state.view?.players.length === 2, 'guest seated');
+    // Hold the server's acknowledgements as a stalled transport would, while the view keeps turning.
+    const wire = (host as unknown as { socket: { onack(packet: unknown): void } }).socket;
+    const acceptAck = wire.onack.bind(wire);
+    const held: unknown[] = [];
+    wire.onack = (packet) => void held.push(packet);
+    for (let i = 1; i <= 120; i += 1) host.sendLook({ yaw: Math.min(3, i * 0.02), pitch: 0, at: guest.selfId });
+    await until(() => guest.looks.length === 1, 'first look');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(guest.looks.length, 1, 'nothing more goes out while the first is unanswered');
+    wire.onack = acceptAck;
+    held.forEach((packet) => acceptAck(packet));
+    await until(() => guest.looks.length === 2, 'latest look');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(guest.looks.map((l) => l.look.yaw), [0.02, 2.4], 'only the first and the latest were sent');
+    assert.equal(host.state.link, 'online');
+    assert.ok(host.state.view, 'still seated');
   });
 
   it('can retry seat creation after its initial acknowledgement is lost', async () => {

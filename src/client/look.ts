@@ -1,19 +1,12 @@
 /** First-person look from a seat: pointer-lock mouse movement or a swipe turns the view. */
+import { LOOK_DOWN, LOOK_UP, type Look } from '../shared/avatars';
 
-/** How far the view tilts from the seat's framing (radians): up to the lanterns, down over the own plate. */
-export const LOOK_UP = 1.2;
-export const LOOK_DOWN = 0.6;
+export { LOOK_DOWN, LOOK_UP, type Look };
+
 /** Radians per pixel of locked mouse movement. */
 export const MOUSE_TURN = 0.0024;
 /** Radians per pixel of a swipe at 1000 px of screen width; narrower screens turn more per pixel. */
 export const SWIPE_TURN = 0.0028;
-
-export interface Look {
-  /** Radians about the world's vertical axis; positive turns left. Kept within -PI..PI. */
-  yaw: number;
-  /** Radians about the camera's right axis; positive looks up. */
-  pitch: number;
-}
 
 /** `look` turned by `yaw` and `pitch` radians: all the way round sideways, tilting only as far as the limits. */
 export function turned(look: Look, yaw: number, pitch: number): Look {
@@ -33,4 +26,17 @@ export function mouseTurn(look: Look, dx: number, dy: number): Look {
 export function swipeTurn(look: Look, dx: number, dy: number, width: number): Look {
   const k = (SWIPE_TURN * 1000) / Math.max(320, width);
   return turned(look, dx * k, dy * k);
+}
+
+/** Radians a shared look is rounded to: enough to see where someone looks, no finer. */
+export const SHARED_STEP = 0.05;
+
+/**
+ * What the table is told of `look`. With the view centre on the own tray (`onTray`) it only learns "looking at their
+ * tray" (straight ahead), never which dish of a private hand the dot is on; any other look is rounded to SHARED_STEP.
+ */
+export function sharedLook(look: Look, onTray: boolean): Look {
+  if (onTray) return { yaw: 0, pitch: 0 };
+  const round = (v: number): number => Math.round(v / SHARED_STEP) * SHARED_STEP;
+  return { yaw: Math.min(Math.PI, Math.max(-Math.PI, round(look.yaw))), pitch: Math.min(LOOK_UP, Math.max(-LOOK_DOWN, round(look.pitch))) };
 }

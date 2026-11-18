@@ -79,7 +79,7 @@ function decideAnswer(view: GameView, rand: Rand): unknown {
 interface Snapshot {
   game: GameState;
   hostId: string;
-  players: { id: string; name: string; connected: boolean }[];
+  players: { id: string; name: string; avatar: string; connected: boolean; look: { yaw: number; pitch: number; at?: string } }[];
   menu: Menu;
 }
 
@@ -129,7 +129,7 @@ async function playThrough(names: string[], menu: Menu, seed: number): Promise<v
     snapshots.set(room.revision, {
       game: structuredClone(room.game!),
       hostId: room.hostId,
-      players: room.seats.map((seat) => ({ id: seat.id, name: seat.name, connected: seat.socketId !== null })),
+      players: room.seats.map((seat) => ({ id: seat.id, name: seat.name, avatar: seat.avatar, connected: seat.socketId !== null, look: { ...seat.look } })),
       menu: structuredClone(room.menu),
     });
   };

@@ -256,7 +256,7 @@ export const makiRoll: Recipe = (b, variant) => {
   const layout = LAYOUTS[count];
   const high = b.detail === 'high';
   const segments = high ? 72 : 32;
-  plate(b, segments);
+  if (!b.bare) plate(b, segments);
 
   const nori = noriWrap(segments);
   const center = filling();

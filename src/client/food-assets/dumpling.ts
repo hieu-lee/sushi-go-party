@@ -545,8 +545,10 @@ function trayGeometry(detail: DetailSpec): THREE.BufferGeometry {
 
 export const dumpling: Recipe = (b) => {
   const detail = DETAIL[b.detail];
-  b.add(trayGeometry(detail), mat.tray());
-  b.add(leafGeometry(detail), mat.leaf());
+  if (!b.bare) {
+    b.add(trayGeometry(detail), mat.tray());
+    b.add(leafGeometry(detail), mat.leaf());
+  }
   const body = b.group([...BODY_AT]);
   b.add(bodyGeometry(detail), mat.skin(), [0, 0, 0], [0, 0, 0], [1, 1, 1], body);
   b.add(faceGeometry(detail), mat.face(), [0, 0, 0], [0, 0, 0], [1, 1, 1], body);

@@ -1,3 +1,6 @@
+import { AVATAR_LOOKS } from "./avatars";
+import { AVATARS, type Avatar } from "../shared/avatars";
+
 export function escape(value: unknown): string {
   return String(value ?? "").replace(
     /[&<>"']/g,
@@ -36,6 +39,8 @@ export function icon(name: string): string {
     'speaker-off': '<path d="m11 4-6 5H2v6h3l6 5zm5 5 6 6m0-6-6 6"/>',
     exit: '<path d="M9 4H3v16h6m0-8h12m-5-5 5 5-5 5"/>',
     more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+    expand: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
+    shrink: '<path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/>',
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] ?? paths.sushi}</svg>`;
 }
@@ -56,9 +61,10 @@ export const seatColors = [
   "#8d8776",
 ];
 export const brand = `<a class="brand" href="/" aria-label="Sushi Go Party home"><span class="brand-mark">${icon("sushi")}</span><span class="wordmark">Sushi Go!<small>PARTY AT THE TABLE</small></span></a>`;
-export function landingPanel(name: string, code: string): string {
+/** `typed`: a table code typed into the join row but not sent yet, kept across renders. */
+export function landingPanel(name: string, code: string, buddy: Avatar, typed = ""): string {
   return `<section class="hero-copy"><h1>Good food.<br><em>Great company.</em></h1></section>
-  <form class="host-panel" id="entry-form"><label class="sr-only" for="player-name">Your name</label><input id="player-name" name="name" maxlength="20" autocomplete="nickname" placeholder="Your name" required value="${escape(name)}"><button class="primary" type="submit" data-action="${code ? "join" : "create"}">${icon(code ? "people" : "plus")}${code ? `Join table ${escape(code)}` : "Set a table"}</button>${code ? `<input type="hidden" id="room-code" value="${escape(code)}"><button class="small-button" type="button" data-action="home">Start your own table</button>` : `<div class="divider">or join</div><div class="join-row"><input id="room-code" aria-label="Table code" maxlength="8" placeholder="TABLE CODE" autocomplete="off"><button type="button" data-action="join" aria-label="Join table">${icon("arrow")}</button></div>`}</form>`;
+  <form class="host-panel" id="entry-form"><label class="sr-only" for="player-name">Your name</label><input id="player-name" name="name" maxlength="20" autocomplete="nickname" placeholder="Your name" required value="${escape(name)}">${avatarPicker(buddy)}<button class="primary" type="submit" data-action="${code ? "join" : "create"}">${icon(code ? "people" : "plus")}${code ? `Join table ${escape(code)}` : "Set a table"}</button>${code ? `<input type="hidden" id="room-code" value="${escape(code)}"><button class="small-button" type="button" data-action="home">Start your own table</button>` : `<div class="divider">or join</div><div class="join-row"><input id="room-code" aria-label="Table code" maxlength="8" placeholder="TABLE CODE" autocomplete="off" value="${escape(typed)}"><button type="button" data-action="join" aria-label="Join table">${icon("arrow")}</button></div>`}</form>`;
 }
 
 export interface MenuDish {
@@ -71,6 +77,20 @@ export function paperMenu(dishes: MenuDish[]): string {
   return `<div class="modal-shade" data-action="close-menu"><section class="paper-menu" role="dialog" aria-modal="true" aria-label="Tonight's menu" data-panel><header><button type="button" class="close-button" data-action="close-menu" aria-label="Close menu">${icon("close")}</button><span class="eyebrow">お 品 書 き</span><h2>Tonight’s menu</h2></header>${dishes.map((d) => `<article class="dish-row"><div class="dish-thumb" style="--dish-color:${escape(d.color)}">${dishImage(d.type)}</div><div><h3>${escape(d.name)}</h3><p>${escape(d.description)}</p></div></article>`).join("")}</section></div>`;
 }
 
-export function avatar(name: string, index: number, extra = ""): string {
-  return `<span class="avatar ${extra}" style="--seat-color:${seatColors[index % seatColors.length]}">${escape(name.slice(0, 2).toUpperCase())}</span>`;
+/** A seat's chip: its buddy's picture on the seat colour (initials when the buddy is unknown). */
+export function avatar(name: string, index: number, extra = "", buddy?: Avatar): string {
+  const face = buddy
+    ? `<img src="/avatars/${buddy}.png" width="256" height="256" alt="" decoding="async">`
+    : escape(name.slice(0, 2).toUpperCase());
+  return `<span class="avatar${buddy ? " buddy" : ""} ${extra}" style="--seat-color:${seatColors[index % seatColors.length]}">${face}</span>`;
+}
+
+/** Seat buddy picker on the landing form: a radio group of the eight buddies. */
+export function avatarPicker(selected: Avatar): string {
+  const options = AVATARS.map((id) => {
+    const look = AVATAR_LOOKS[id];
+    const checked = id === selected;
+    return `<label class="buddy-option" title="${escape(look.label)}"><input type="radio" name="avatar" value="${id}"${checked ? " checked" : ""}><span class="buddy-face"><img src="/avatars/${id}.png" width="256" height="256" alt="" decoding="async"></span><span class="sr-only">${escape(look.label)}</span></label>`;
+  }).join("");
+  return `<fieldset class="buddy-picker"><legend>Sit as <b>${escape(AVATAR_LOOKS[selected].label)}</b></legend><div class="buddy-grid">${options}</div></fieldset>`;
 }

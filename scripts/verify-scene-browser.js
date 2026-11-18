@@ -1389,6 +1389,88 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       await quiet();
       results.push({ name: 'turning reduced motion on stops effects in progress', ok: left === 0, effectsLeft: left });
     }
+
+    // Seat buddies: every opponent sits on its stool as the avatar it chose (the default without one), none for the own
+    // seat; it turns to where its seat looks (also a look that arrived before the seat was built), shows a speaker
+    // while its player talks, and casts no shadow (it moves every frame).
+    {
+      scene.setSeatLook('p3', { yaw: -0.8, pitch: 0 });
+      scene.setPlates([
+        { id: 'p0', name: 'Me', avatar: 'tofu', played: [] }, { id: 'p1', name: 'Mochi', avatar: 'miso', played: [] },
+        { id: 'p2', name: 'Kai', played: [] }, { id: 'p3', name: 'Rin', avatar: 'tea', played: [] },
+      ], 'p0');
+      scene.setSeatLook('p1', { yaw: 1.1, pitch: 0.3 });
+      scene.setSpeaking(['p2']);
+      await quiet();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await wait(() => !scene.buddiesMoving, 'buddies turned');
+      const buddy = (id) => scene.seats.get(id)?.buddy;
+      const [mochi, kai, rin] = ['p1', 'p2', 'p3'].map(buddy);
+      let casts = 0;
+      for (const seat of scene.seats.values()) seat.buddy.root.traverse((o) => { if (o.isMesh && o.castShadow) casts++; });
+      const turned = (b, yaw) => Math.abs(b.turn.rotation.y - (Math.PI + yaw)) < 0.01;
+      results.push({
+        name: 'opponents sit as their chosen buddies, turn where they look and show a speaker while talking',
+        ok: !scene.seats.has('p0') && mochi?.avatar === 'miso' && kai?.avatar === 'nigiri' && rin?.avatar === 'tea' && turned(mochi, 1.1) && mochi.body.rotation.x < kai.body.rotation.x - 0.1 && turned(rin, -0.8) && turned(kai, 0) && kai.speaker.visible && !mochi.speaker.visible && casts === 0,
+        avatars: [mochi?.avatar, kai?.avatar, rin?.avatar], mochiTurn: mochi && +mochi.turn.rotation.y.toFixed(3), speaker: [kai?.speaker.visible, mochi?.speaker.visible], casts,
+      });
+      scene.setSpeaking([]);
+      for (const id of ['p1', 'p3']) scene.setSeatLook(id, { yaw: 0, pitch: 0 });
+      // The changes reach the buddies on the next frame.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await wait(() => !scene.buddiesMoving, 'buddies back');
+      results.push({ name: 'a buddy stops talking and turns back with its seat', ok: !kai.speaker.visible && turned(mochi, 0) && turned(rin, 0), speaker: kai.speaker.visible, turns: [mochi, rin].map((b) => +b.turn.rotation.y.toFixed(3)) });
+      // A seat looking at a player faces that player on this screen whatever its raw turn (every client lays the oval
+      // out from its own seat): Mochi looks at me (this camera), Rin at Kai's buddy.
+      const facing = (b, point) => {
+        const face = new THREE.Vector3(0, 0, 1).applyQuaternion(b.turn.getWorldQuaternion(new THREE.Quaternion()));
+        const to = point.clone().sub(b.head(new THREE.Vector3()));
+        return new THREE.Vector2(face.x, face.z).angle() - new THREE.Vector2(to.x, to.z).angle();
+      };
+      const off = (a) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+      scene.setSeatLook('p1', { yaw: 2, pitch: 0, at: 'p0' });
+      scene.setSeatLook('p3', { yaw: -2, pitch: 0, at: 'p2' });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await wait(() => !scene.buddiesMoving, 'buddies facing players');
+      const atMe = off(facing(mochi, scene.camera.position)), atKai = off(facing(rin, kai.head(new THREE.Vector3())));
+      // My view centred on Kai's buddy tells the table I look at Kai; centred on my own tray, only that it is the tray.
+      const reports = [];
+      const onLook = scene.options.onLook;
+      scene.options.onLook = (look, at, onTray) => reports.push({ at, onTray });
+      const kaiHead = kai.head(new THREE.Vector3());
+      const toKai = kaiHead.clone().sub(scene.camera.position).normalize();
+      const seatDir = new THREE.Vector3(0, 0, -1).applyMatrix4(new THREE.Matrix4().extractRotation(scene.seatCamera));
+      scene.turn({ yaw: Math.atan2(-toKai.x, -toKai.z) - Math.atan2(-seatDir.x, -seatDir.z), pitch: Math.asin(toKai.y) - Math.asin(seatDir.y) });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const aimedReport = reports.at(-1);
+      // Reframing moves the camera without a turn (a narrow window pulls it back): the table is told again who the
+      // view centre rests on now.
+      const aimed = reports.length;
+      container.style.width = '320px';
+      scene.resize();
+      await quiet();
+      await wait(() => !scene.cameraMoving, 'camera reframed');
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const centre = new THREE.Ray(scene.camera.position.clone(), scene.camera.getWorldDirection(new THREE.Vector3()));
+      const near = [...scene.seats.values()].map((seat) => ({ id: seat.playerId, angle: centre.direction.angleTo(seat.buddy.head(new THREE.Vector3()).sub(centre.origin)) })).sort((x, y) => x.angle - y.angle)[0];
+      const reframed = reports.slice(aimed);
+      const expectedAt = near && near.angle < 0.2 ? near.id : null;
+      const resized = { reports: reframed.length, at: reframed.at(-1)?.at, expectedAt };
+      container.style.width = '';
+      scene.resize();
+      await quiet();
+      scene.turn({ yaw: 0, pitch: 0 });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const trayReport = reports.at(-1);
+      scene.options.onLook = onLook;
+      results.push({ name: 'reframing the camera tells the table again who the view centre rests on', ok: resized.reports > 0 && resized.at === resized.expectedAt, ...resized });
+      for (const id of ['p1', 'p3']) scene.setSeatLook(id, { yaw: 0, pitch: 0 });
+      results.push({
+        name: 'a seat looking at a player faces that player here, and my view on a buddy tells the table who I look at',
+        ok: atMe < 0.05 && atKai < 0.05 && aimedReport?.at === 'p2' && !aimedReport.onTray && trayReport?.at === null && trayReport.onTray,
+        atMeDeg: +((atMe * 180) / Math.PI).toFixed(1), atKaiDeg: +((atKai * 180) / Math.PI).toFixed(1), aimedReport, trayReport,
+      });
+    }
     return { ok: results.every(r => r.ok), results };
   } finally { scene.dispose(); container.remove(); }
 }

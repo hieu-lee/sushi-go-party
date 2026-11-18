@@ -27,6 +27,8 @@ export interface VoiceState {
   peers: Record<string, PeerStatus>;
   /** Human readable explanation for denied / insecure / unsupported / error. */
   message: string | null;
+  /** Seats heard talking right now, by player id, yours included while your live microphone picks you up. */
+  speaking: string[];
 }
 
 /** Where signals go and come from. `RoomConnection` implements this. */
@@ -58,16 +60,33 @@ export interface AudioSink {
   remove(): void;
 }
 
+/** How loud a stream is right now: RMS of its latest samples, 0 (silence) to 1. */
+export interface LevelMeter {
+  level(): number;
+  close(): void;
+}
+
 export interface VoiceEnvironment {
   isSecureContext: boolean;
   getUserMedia: ((constraints: MediaStreamConstraints) => Promise<MediaStream>) | null;
   createPeerConnection(iceServers: IceServer[]): PeerConnectionLike;
   createAudioSink(): AudioSink;
   randomNonce(): string;
+  /** A meter for `stream`, or null where audio cannot be analysed (no one is then shown talking). */
+  createMeter?(stream: MediaStream): LevelMeter | null;
 }
+
+/** Talking starts above SPEAK_ON and stops once the level stayed under SPEAK_OFF for SPEAK_HOLD_MS. */
+const SPEAK_ON = 0.03;
+const SPEAK_OFF = 0.015;
+const SPEAK_HOLD_MS = 450;
+const METER_MS = 90;
 
 function browserEnvironment(container: HTMLElement | undefined): VoiceEnvironment {
   const devices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+  // One context for every meter; closed when the last meter goes (leaving voice, disposal), made again when needed.
+  let audio: AudioContext | null = null;
+  let meters = 0;
   return {
     isSecureContext: typeof isSecureContext === 'boolean' ? isSecureContext : false,
     getUserMedia: devices?.getUserMedia ? (constraints) => devices.getUserMedia(constraints) : null,
@@ -81,6 +100,49 @@ function browserEnvironment(container: HTMLElement | undefined): VoiceEnvironmen
       return audio;
     },
     randomNonce: () => crypto.randomUUID(),
+    createMeter: (stream) => {
+      if (typeof AudioContext === 'undefined') return null;
+      audio ??= new AudioContext();
+      if (audio.state === 'suspended') void audio.resume().catch(() => undefined);
+      const context = audio;
+      let source: MediaStreamAudioSourceNode;
+      let analyser: AnalyserNode;
+      try {
+        // Analysed only: the stream is played by its audio element (Chrome needs that for remote WebRTC audio to flow).
+        source = context.createMediaStreamSource(stream);
+        analyser = context.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+      } catch {
+        // A stream without audio: no meter, and no context left open for it.
+        if (meters === 0 && audio === context) {
+          audio = null;
+          void context.close().catch(() => undefined);
+        }
+        return null;
+      }
+      meters += 1;
+      const samples = new Float32Array(analyser.fftSize);
+      let closed = false;
+      return {
+        level: () => {
+          analyser.getFloatTimeDomainData(samples);
+          let sum = 0;
+          for (const v of samples) sum += v * v;
+          return Math.sqrt(sum / samples.length);
+        },
+        close: () => {
+          if (closed) return;
+          closed = true;
+          source.disconnect();
+          meters -= 1;
+          if (meters === 0 && audio === context) {
+            audio = null;
+            void context.close().catch(() => undefined);
+          }
+        },
+      };
+    },
   };
 }
 
@@ -88,6 +150,7 @@ interface Peer {
   id: string;
   pc: PeerConnectionLike;
   audio: AudioSink;
+  meter: LevelMeter | null;
   /** The remote session nonce from its hello, if one arrived. */
   nonce: string | null;
   /** Perfect negotiation: the polite side yields on an offer collision. */
@@ -101,7 +164,7 @@ interface Peer {
 type Listener = (state: Readonly<VoiceState>) => void;
 
 export class VoiceChat {
-  private current: VoiceState = { status: 'off', micEnabled: true, peers: {}, message: null };
+  private current: VoiceState = { status: 'off', micEnabled: true, peers: {}, message: null, speaking: [] };
   private readonly env: VoiceEnvironment;
   private readonly listeners = new Set<Listener>();
   private readonly peers = new Map<string, Peer>();
@@ -116,6 +179,10 @@ export class VoiceChat {
   private enabling: Promise<void> | null = null;
   private captureGeneration = 0;
   private disposed = false;
+  private ownMeter: LevelMeter | null = null;
+  private meterTimer: ReturnType<typeof setInterval> | null = null;
+  /** When each seat heard talking was last above SPEAK_OFF. */
+  private readonly lastLoud = new Map<string, number>();
 
   constructor(
     private readonly channel: SignalChannel,
@@ -171,9 +238,12 @@ export class VoiceChat {
     for (const id of this.peers.keys()) void this.channel.signal(id, { bye: true }).catch(() => undefined);
     for (const id of [...this.peers.keys()]) this.closePeer(id);
     this.greeted.clear();
+    this.ownMeter?.close();
+    this.ownMeter = null;
+    this.stopMeters();
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = null;
-    this.patch({ status: 'off', peers: {}, message: null });
+    this.patch({ status: 'off', peers: {}, message: null, speaking: [] });
   }
 
   /** Mute/unmute your microphone while staying connected. Returns whether the mic is now live. */
@@ -219,6 +289,8 @@ export class VoiceChat {
     this.stream = stream;
     this.nonce = this.env.randomNonce();
     this.stream.getAudioTracks().forEach((track) => (track.enabled = this.current.micEnabled));
+    this.ownMeter = this.env.createMeter?.(stream) ?? null;
+    this.startMeters();
     this.patch({ status: 'on' });
     this.greetPresent();
   }
@@ -298,7 +370,7 @@ export class VoiceChat {
     const selfId = this.selfId ?? '';
     const pc = this.env.createPeerConnection(this.iceServers);
     const audio = this.env.createAudioSink();
-    const peer: Peer = { id, pc, audio, nonce, polite: selfId < id, makingOffer: false, ignoreOffer: false, status: 'connecting', iceRestarted: false };
+    const peer: Peer = { id, pc, audio, meter: null, nonce, polite: selfId < id, makingOffer: false, ignoreOffer: false, status: 'connecting', iceRestarted: false };
     this.peers.set(id, peer);
     this.stream?.getTracks().forEach((track) => this.stream && pc.addTrack(track, this.stream));
 
@@ -331,8 +403,12 @@ export class VoiceChat {
       });
     };
     pc.ontrack = ({ streams }) => {
-      audio.srcObject = streams[0] ?? null;
+      const stream = streams[0] ?? null;
+      audio.srcObject = stream;
       void audio.play().catch(() => undefined);
+      peer.meter?.close();
+      peer.meter = stream ? (this.env.createMeter?.(stream) ?? null) : null;
+      this.startMeters();
     };
     pc.onconnectionstatechange = () => {
       if (this.peers.get(id) !== peer) return;
@@ -362,10 +438,38 @@ export class VoiceChat {
     this.peers.delete(id);
     peer.pc.onicecandidate = peer.pc.onnegotiationneeded = peer.pc.ontrack = peer.pc.onconnectionstatechange = null;
     peer.pc.close();
+    peer.meter?.close();
     peer.audio.srcObject = null;
     peer.audio.remove();
+    this.lastLoud.delete(id);
     const { [id]: _removed, ...rest } = this.current.peers;
-    this.patch({ peers: rest });
+    this.patch({ peers: rest, speaking: this.current.speaking.filter((s) => s !== id) });
+  }
+
+  private startMeters(): void {
+    this.meterTimer ??= setInterval(() => this.measure(), METER_MS);
+  }
+
+  private stopMeters(): void {
+    if (this.meterTimer !== null) clearInterval(this.meterTimer);
+    this.meterTimer = null;
+    this.lastLoud.clear();
+  }
+
+  /** Who is talking: each meter's seat, with a short hold so the speaker icon does not flicker between words. */
+  private measure(): void {
+    const now = Date.now();
+    const meters: [string, LevelMeter | null][] = [...this.peers.values()].map((p) => [p.id, p.meter]);
+    if (this.selfId) meters.push([this.selfId, this.current.micEnabled ? this.ownMeter : null]);
+    const speaking: string[] = [];
+    for (const [id, meter] of meters) {
+      const level = meter?.level() ?? 0;
+      const was = this.current.speaking.includes(id);
+      if (level > (was ? SPEAK_OFF : SPEAK_ON)) this.lastLoud.set(id, now);
+      const last = this.lastLoud.get(id);
+      if (last !== undefined && now - last < (was ? SPEAK_HOLD_MS : 1)) speaking.push(id);
+    }
+    if (speaking.join() !== this.current.speaking.join()) this.patch({ speaking });
   }
 
   private patch(change: Partial<VoiceState>): void {

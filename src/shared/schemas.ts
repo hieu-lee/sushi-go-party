@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AVATARS, LOOK_DOWN, LOOK_UP } from './avatars';
 import { CANDIDATE_MAX, NAME_MAX, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH, SDP_MAX, TOKEN_MAX, TOKEN_MIN } from './limits';
 
 /** Runtime validation for every client request. Request types are inferred from these schemas. */
@@ -37,8 +38,11 @@ export const menuSchema = z.strictObject({
   dessert: dishKey,
 });
 
-export const roomCreateSchema = z.strictObject({ name: nameSchema, token: tokenSchema.optional() });
-export const roomJoinSchema = z.strictObject({ code: codeSchema, name: nameSchema, token: tokenSchema.optional() });
+const avatarSchema = z.enum(AVATARS);
+
+export const roomCreateSchema = z.strictObject({ name: nameSchema, avatar: avatarSchema.optional(), token: tokenSchema.optional() });
+export const roomJoinSchema = z.strictObject({ code: codeSchema, name: nameSchema, avatar: avatarSchema.optional(), token: tokenSchema.optional() });
+export const seatLookSchema = z.strictObject({ yaw: z.number().min(-Math.PI).max(Math.PI), pitch: z.number().min(-LOOK_DOWN).max(LOOK_UP), at: z.string().min(1).max(40).optional() });
 export const roomMenuSchema = z.strictObject({ menu: menuSchema });
 export const emptySchema = z.strictObject({});
 export const gameActionSchema = z.strictObject({ action: z.unknown(), revision: z.number().int().nonnegative() });
@@ -71,6 +75,7 @@ export const voiceRequestSchema = z.strictObject({ to: z.string().min(1).max(40)
 export type RoomCreateRequest = z.input<typeof roomCreateSchema>;
 export type RoomJoinRequest = z.input<typeof roomJoinSchema>;
 export type RoomMenuRequest = z.input<typeof roomMenuSchema>;
+export type SeatLookRequest = z.input<typeof seatLookSchema>;
 export type GameActionRequest = { action: unknown; revision: number };
 export type VoiceSignal = z.infer<typeof voiceSignalSchema>;
 export type VoiceRequest = z.input<typeof voiceRequestSchema>;

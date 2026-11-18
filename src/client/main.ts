@@ -29,9 +29,12 @@ import {
   ROOM_CODE_LENGTH,
 } from "../shared/limits";
 import type { RoomView } from "../shared/protocol";
+import { DEFAULT_AVATAR, isAvatar, type Avatar, type Look, type SeatLook } from "../shared/avatars";
 import { RequestError, RoomConnection } from "./connection";
 import type { ConnectionState } from "./connection";
 import { SushiScene } from "./scene";
+import { sharedLook } from "./look";
+import { AVATAR_LOOKS } from "./avatars";
 import { sfx, unlockOnFirstGesture } from "./sfx";
 import type { SfxName } from "./sfx";
 import {
@@ -63,6 +66,7 @@ const TOTAL_ROUNDS_FALLBACK = 3;
 /** After a reconnect or reload the table replays missed motion; its sounds are held back this long. */
 const RECOVERY_HUSH_MS = 5000;
 const NAME_KEY = "sushi:name";
+const AVATAR_KEY = "sushi:avatar";
 
 type Handler = (el: HTMLElement) => void | Promise<void>;
 
@@ -119,6 +123,23 @@ function readStoredName(): string {
   }
 }
 
+function readStoredAvatar(): Avatar {
+  try {
+    const stored = localStorage.getItem(AVATAR_KEY);
+    return isAvatar(stored) ? stored : DEFAULT_AVATAR;
+  } catch {
+    return DEFAULT_AVATAR;
+  }
+}
+
+function storeAvatar(avatar: Avatar): void {
+  try {
+    localStorage.setItem(AVATAR_KEY, avatar);
+  } catch {
+    // Private mode: the buddy just is not remembered.
+  }
+}
+
 function storeName(name: string): void {
   try {
     localStorage.setItem(NAME_KEY, name);
@@ -165,6 +186,10 @@ interface RevealMark {
 
 interface UiState {
   name: string;
+  /** Seat buddy picked on the landing form (remembered between visits). */
+  avatar: Avatar;
+  /** Table code typed into the landing form's join row, kept when the form is rendered again. */
+  codeDraft: string;
   joinCode: string;
   busy: boolean;
   menuOpen: boolean;
@@ -205,6 +230,8 @@ interface UiState {
 
 const ui: UiState = {
   name: readStoredName(),
+  avatar: readStoredAvatar(),
+  codeDraft: "",
   joinCode: readUrlCode(),
   busy: false,
   menuOpen: false,
@@ -296,6 +323,7 @@ try {
       appRoot.classList.toggle("looking", locked);
       render();
     },
+    onLook: (look, at, onTray) => sendLook(look, at, onTray),
   });
 } catch (error) {
   console.error("3D scene unavailable", error);
@@ -676,6 +704,37 @@ function soundToggle(cls: string, label = false): string {
   });
 }
 
+/** Full screen is offered on computers only: phones and tablets keep their own browser chrome. */
+const canFullscreen =
+  document.fullscreenEnabled === true &&
+  !window.matchMedia("(pointer: coarse)").matches;
+
+function fullscreenToggle(): string {
+  if (!canFullscreen) return "";
+  const on = document.fullscreenElement !== null;
+  return button({
+    action: "fullscreen",
+    label: on ? "Exit full screen" : "Full screen",
+    cls: "round-button tip",
+    body: icon(on ? "shrink" : "expand"),
+    pressed: on,
+  });
+}
+
+/** Enter or leave full screen. A table being looked around keeps the mouse locked across the switch. */
+async function toggleFullscreen(): Promise<void> {
+  if (!canFullscreen) return;
+  const relock = scene?.pointerLocked ?? false;
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+  } catch {
+    toast("Full screen is not available here.", "error");
+    return;
+  }
+  if (relock && scene && !scene.pointerLocked) scene.lockPointer();
+}
+
 function moreMenu(voiceState: Readonly<VoiceState>): string {
   const toggle = `<button type="button" class="round-button tip" data-action="toggle-more" aria-label="Table options" aria-expanded="${ui.moreOpen}" aria-controls="more-panel">${icon("more")}</button>`;
   const panel = ui.moreOpen
@@ -703,7 +762,7 @@ function topbar(
         cls: "round-button menu-button",
         body: `${icon("menu")}<span>MENU</span>`,
       });
-  return `<header class="topbar">${left}<div class="top-actions">${inTable ? "" : soundToggle("round-button tip")}${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState)}` : ""}</div></header>`;
+  return `<header class="topbar">${left}<div class="top-actions">${inTable ? "" : soundToggle("round-button tip")}${fullscreenToggle()}${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState)}` : ""}</div></header>`;
 }
 
 function landing(connectionState: Readonly<ConnectionState>): string {
@@ -712,7 +771,7 @@ function landing(connectionState: Readonly<ConnectionState>): string {
     last && last !== ui.joinCode
       ? `<button class="small-button" type="button" data-action="resume" data-key="${escape(last)}">Back to table ${escape(last)}</button>`
       : "";
-  return landingPanel(ui.name, ui.joinCode).replace(
+  return landingPanel(ui.name, ui.joinCode, ui.avatar, ui.codeDraft).replace(
     "</form>",
     `${ui.entryError ? `<p class="choice-error" role="alert">${escape(ui.entryError)}</p>` : ""}${resume}</form>`,
   );
@@ -742,7 +801,7 @@ function lobby(room: RoomView): string {
     .map((p, i) => {
       const host = p.id === room.hostId;
       const label = `${p.name}${p.id === room.selfId ? " (you)" : ""}${host ? ", host" : ""}${p.connected ? "" : ", offline"}`;
-      return `<span role="listitem" aria-label="${escape(label)}" title="${escape(label)}"${p.connected ? "" : ' class="offline"'}>${avatar(p.name, i, host ? "host" : "")}</span>`;
+      return `<span role="listitem" aria-label="${escape(label)}" title="${escape(label)}"${p.connected ? "" : ' class="offline"'}>${avatar(p.name, i, host ? "host" : "", p.avatar)}</span>`;
     })
     .join("");
   const vacant = Array.from(
@@ -781,7 +840,7 @@ function seatbar(room: RoomView, game: GameView): string {
             `<span class="seat-call${c === game.calls[0] ? " active" : ""}" title="${escape(callText(room, c))}">${icon(CALL_ICON[c.kind])}<b>${c.order}</b></span>`,
         )
         .join("");
-      return `<div role="listitem"><button type="button" data-action="inspect-plate" data-key="${escape(p.id)}" class="seat${p.ready ? " ready" : ""}${online ? "" : " offline"}${me ? " me" : ""}" aria-label="Inspect ${escape(p.name)}${me ? " (you)" : ""}, ${p.score} points${p.ready ? ", ready" : ""}${online ? "" : ", offline"}${escape(callLabel)}">${avatar(p.name, i)}${badges ? `<span class="seat-calls" aria-hidden="true">${badges}</span>` : ""}<span class="name">${escape(p.name)}</span><span class="score">${p.score}</span><span class="dessert-count" title="${p.desserts.length} desserts kept">${dishImage(game.menu.dessert)}<b>${p.desserts.length}</b></span></button></div>`;
+      return `<div role="listitem"><button type="button" data-action="inspect-plate" data-key="${escape(p.id)}" class="seat${p.ready ? " ready" : ""}${online ? "" : " offline"}${me ? " me" : ""}" aria-label="Inspect ${escape(p.name)}${me ? " (you)" : ""}, ${p.score} points${p.ready ? ", ready" : ""}${online ? "" : ", offline"}${escape(callLabel)}">${avatar(p.name, i, "", room.players.find((s) => s.id === p.id)?.avatar)}${badges ? `<span class="seat-calls" aria-hidden="true">${badges}</span>` : ""}<span class="name">${escape(p.name)}</span><span class="score">${p.score}</span><span class="dessert-count" title="${p.desserts.length} desserts kept">${dishImage(game.menu.dessert)}<b>${p.desserts.length}</b></span></button></div>`;
     })
     .join("");
   return `<nav class="seatbar" role="list" aria-label="Players">${seats}</nav>`;
@@ -1124,6 +1183,7 @@ function scoreDialog(room: RoomView, game: GameView): string {
   const tally = tallyMarkup(plan, {
     elapsed: scoreShow.elapsed(),
     selfId: room.selfId,
+    avatars: new Map(room.players.map((p) => [p.id, p.avatar])),
   });
   const host = escape(nameOf(room, room.hostId));
   const action = plan.final
@@ -1439,6 +1499,7 @@ function syncScene(
   const plates = (game?.players ?? []).map((p) => ({
     id: p.id,
     name: p.name,
+    avatar: room?.players.find((s) => s.id === p.id)?.avatar,
     played: p.played,
     desserts: p.desserts,
   }));
@@ -1491,7 +1552,9 @@ function lookKeys(event: KeyboardEvent): void {
         ? (uiEl.querySelectorAll<HTMLElement>(".game-dock .bonus-toggle")[Number(key) - 1] ?? null)
         : key === "m" || key === "M"
           ? uiEl.querySelector<HTMLElement>('[data-action="open-menu"]')
-          : null;
+          : key === "f" || key === "F"
+            ? uiEl.querySelector<HTMLElement>('[data-action="fullscreen"]')
+            : null;
   if (!target) return;
   event.preventDefault();
   target.click();
@@ -1512,7 +1575,9 @@ function lookHint(dock: string): string {
   const keys: [string, string][] = [["Click", "aim"]];
   if (main) keys.push(["Space", main]);
   if (dock.includes("bonus-toggle")) keys.push(["1–9", "extras"]);
-  keys.push(["M", "menu"], ["Esc", "cursor"]);
+  keys.push(["M", "menu"]);
+  if (canFullscreen) keys.push(["F", "full screen"]);
+  keys.push(["Esc", "cursor"]);
   return `<p class="look-hint" aria-hidden="true">${keys.map(([k, v]) => `<kbd>${k}</kbd>${v}`).join("")}</p>`;
 }
 
@@ -1599,15 +1664,16 @@ async function enter(
   const ok = await run(async () => {
     const view =
       kind === "create"
-        ? await connection.create(ui.name)
+        ? await connection.create(ui.name, ui.avatar)
         : kind === "join"
-          ? await connection.join(code, ui.name)
+          ? await connection.join(code, ui.name, ui.avatar)
           : await connection.resume(code);
     if (!view)
       throw new Error(
         "That seat is no longer available. Join again with your name.",
       );
     ui.joinCode = "";
+    ui.codeDraft = "";
     setUrlRoom(view.code);
   });
   if (!ok && kind !== "create")
@@ -1811,6 +1877,7 @@ const handlers = {
     if (room) copyLink(room.code);
   },
   start: () => void run(() => connection.start()),
+  fullscreen: () => toggleFullscreen(),
   "toggle-sound": () => {
     sfx.setMuted(!sfx.muted);
     announce(sfx.muted ? "Sound effects off" : "Sound effects on");
@@ -1968,6 +2035,7 @@ const SOUND_OWNED = new Set<ActionName>([
   "voice-leave",
   "voice-allow",
   "copy-link",
+  "fullscreen",
   "toggle-sound",
   "inspect-plate",
   "close-plate",
@@ -2030,6 +2098,19 @@ uiEl.addEventListener("input", (event) => {
   const target = event.target;
   if (target instanceof HTMLInputElement && target.id === "player-name")
     ui.name = target.value;
+  else if (target instanceof HTMLInputElement && target.id === "room-code" && target.type !== "hidden")
+    ui.codeDraft = target.value;
+});
+
+uiEl.addEventListener("change", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement) || target.name !== "avatar" || !isAvatar(target.value)) return;
+  ui.avatar = target.value;
+  storeAvatar(ui.avatar);
+  sfx.play("click");
+  // Updated in place: a render would rebuild the form and drop a table code typed but not yet sent.
+  const named = uiEl.querySelector(".buddy-picker legend b");
+  if (named) named.textContent = AVATAR_LOOKS[ui.avatar].label;
 });
 
 uiEl.addEventListener("change", (event) => {
@@ -2064,6 +2145,19 @@ document.addEventListener(
 document.addEventListener("keydown", (event) => {
   if (scene?.pointerLocked) {
     lookKeys(event);
+    return;
+  }
+  if (
+    (event.key === "f" || event.key === "F") &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !(event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable]")) &&
+    !uiEl.querySelector("[role=dialog]")
+  ) {
+    event.preventDefault();
+    void toggleFullscreen();
     return;
   }
   if (event.key === "Escape" && ui.moreOpen) {
@@ -2126,7 +2220,52 @@ const endedMessages: Record<NonNullable<ConnectionState["ended"]>, string> = {
   lost: "Your seat could not be recovered.",
 };
 
+/** Look updates go out at most every LOOK_SEND_MS, the latest one last. */
+const LOOK_SEND_MS = 100;
+let lookSentAt = -Infinity;
+let lookTimer = 0;
+let lookPending: SeatLook | null = null;
+
+/** The last look given to the table (or about to be), so an unchanged rounded look is not sent again. */
+let lookShared: SeatLook = { yaw: 0, pitch: 0 };
+
+const sameLook = (a: SeatLook, b: SeatLook): boolean => a.yaw === b.yaw && a.pitch === b.pitch && a.at === b.at;
+
+function sendLook(raw: Look, at: string | null, onTray: boolean): void {
+  const turn = sharedLook(raw, onTray);
+  const look: SeatLook = at === null ? turn : { ...turn, at };
+  if (sameLook(look, lookShared)) return;
+  queueLook(look);
+}
+
+function queueLook(look: SeatLook): void {
+  lookShared = look;
+  lookPending = look;
+  if (lookTimer) return;
+  lookTimer = window.setTimeout(() => {
+    lookTimer = 0;
+    if (!lookPending) return;
+    connection.sendLook(lookPending);
+    lookPending = null;
+    lookSentAt = performance.now();
+  }, Math.max(0, lookSentAt + LOOK_SEND_MS - performance.now()));
+}
+
+connection.onLook((from, look) => scene?.setSeatLook(from, look));
+
+/** The view whose seat looks were last handed to the scene: a later look relayed for the same view is newer. */
+let lookView: RoomView | null = null;
+
 connection.subscribe((state) => {
+  if (state.view !== lookView) {
+    lookView = state.view;
+    for (const p of state.view?.players ?? []) {
+      if (p.id !== state.view?.selfId) scene?.setSeatLook(p.id, p.look);
+      // The table remembers a different look for this seat (a reload or a reclaimed seat starts facing the tray):
+      // tell it where the view is now. One already on its way needs no repeat.
+      else if (!lookPending && !sameLook(p.look, lookShared)) queueLook(lookShared);
+    }
+  }
   if (state.view && state.link !== ui.lastLink) {
     if (state.link === "offline") {
       sfx.play("offline");
@@ -2152,7 +2291,15 @@ connection.subscribe((state) => {
   render();
 });
 
+/** The voice state last rendered: who is talking only changes the scene, never the DOM (open dropdowns, clicks). */
+let voiceShown: Readonly<VoiceState> = voice.state;
+
 voice.subscribe((state) => {
+  scene?.setSpeaking(state.speaking);
+  const { speaking: _now, ...rest } = state;
+  const { speaking: _before, ...shown } = voiceShown;
+  voiceShown = state;
+  if (JSON.stringify(rest) === JSON.stringify(shown)) return;
   if (state.message !== ui.lastVoiceMessage) {
     ui.lastVoiceMessage = state.message;
     if (state.message) toast(state.message, "error");
@@ -2160,6 +2307,7 @@ voice.subscribe((state) => {
   render();
 });
 
+document.addEventListener("fullscreenchange", () => render());
 window.addEventListener("resize", () => {
   scene?.resize();
 });

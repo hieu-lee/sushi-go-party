@@ -1,8 +1,10 @@
 import type { Menu } from '../game/catalog';
 import type { GameView } from '../game/types';
-import type { GameActionRequest, RoomCreateRequest, RoomJoinRequest, RoomMenuRequest, VoiceRequest, VoiceSignal } from './schemas';
+import type { Avatar, SeatLook } from './avatars';
+import type { GameActionRequest, RoomCreateRequest, RoomJoinRequest, RoomMenuRequest, SeatLookRequest, VoiceRequest, VoiceSignal } from './schemas';
 
-export type { GameActionRequest, RoomCreateRequest, RoomJoinRequest, RoomMenuRequest, VoiceRequest, VoiceSignal };
+export type { GameActionRequest, RoomCreateRequest, RoomJoinRequest, RoomMenuRequest, SeatLookRequest, VoiceRequest, VoiceSignal };
+export * from './avatars';
 export * from './limits';
 
 /** Everything one seat may see about a table. Never contains tokens, other hands, or the deck. */
@@ -10,7 +12,8 @@ export interface RoomView {
   code: string;
   selfId: string;
   hostId: string;
-  players: { id: string; name: string; connected: boolean }[];
+  /** `look`: where the seat last looked (see `seat:look` for live updates between views). */
+  players: { id: string; name: string; avatar: Avatar; connected: boolean; look: SeatLook }[];
   game: GameView | null;
   menu: Menu;
   /**
@@ -64,6 +67,8 @@ export interface ClientToServerEvents {
   'game:next': (req: Record<string, never>, ack: (res: Ack) => void) => void;
   'room:leave': (req: Record<string, never>, ack: (res: Ack<Left>) => void) => void;
   'voice:signal': (req: VoiceRequest, ack: (res: Ack) => void) => void;
+  /** Where this seat looks now. The client keeps one in flight (waits for the ack) and sends only the latest. */
+  'seat:look': (req: SeatLookRequest, ack: (res: Ack) => void) => void;
 }
 
 export type ClientEventName = keyof ClientToServerEvents;
@@ -71,6 +76,8 @@ export type ClientEventName = keyof ClientToServerEvents;
 export interface ServerToClientEvents {
   'room:view': (view: RoomView) => void;
   'voice:signal': (msg: { from: string; signal: VoiceSignal }) => void;
+  /** Another seat of the table turned its view. */
+  'seat:look': (msg: { from: string; look: SeatLook }) => void;
   /** Another socket reclaimed this seat; this socket is about to be closed and must not reconnect. */
   'room:replaced': () => void;
   /** The table was removed (idle). */

@@ -653,8 +653,10 @@ const blushMaterial = (): THREE.MeshBasicMaterial =>
 
 export const tofu: Recipe = (b) => {
   const high = b.detail === 'high';
-  b.add(traySweep(high, 0, TRAY_WELL), trayMaterial());
-  b.add(traySweep(high, TRAY_WELL, TRAY_ROWS.length - 1), wellMaterial());
+  if (!b.bare) {
+    b.add(traySweep(high, 0, TRAY_WELL), trayMaterial());
+    b.add(traySweep(high, TRAY_WELL, TRAY_ROWS.length - 1), wellMaterial());
+  }
   b.add(blockGeometry(high), blockMaterial());
   sauce(b, high);
   bonito(b, high);

@@ -1020,6 +1020,8 @@ export const onigiri: Recipe = (b: Builder, variant) => {
   b.add(bottomSheet(o, spec.depth), materials.nori());
   b.add(riceFace(frame, d), materials.face());
 
+  // Bare: the rice ball alone, without its takuan companion and bamboo mat.
+  if (b.bare) return;
   const tk = b.group([tkX + shiftX, tkY, spec.depth / 2 - TK_R * 0.55]);
   tk.rotation.copy(TK_POSE);
   b.add(tkBody, materials.takuan(), [0, 0, 0], [0, 0, 0], [1, 1, 1], tk);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { io, type Socket } from 'socket.io-client';
 import type { GameState } from '../game/types';
-import type { Ack, Joined, RoomView, VoiceSignal } from '../shared/protocol';
+import type { Ack, Avatar, Joined, RoomView, SeatLook, VoiceSignal } from '../shared/protocol';
 import { createSushiServer, type ServerOptions, type SushiServer } from './app';
 import type { Menu } from '../game/catalog';
 import { iceConfigFromEnv } from './ice';
@@ -22,7 +22,7 @@ export async function closeAll(): Promise<void> {
 export interface ServerSnapshot {
   game: GameState | null;
   hostId: string;
-  seats: { id: string; name: string }[];
+  seats: { id: string; name: string; avatar: Avatar }[];
   menu: Menu;
 }
 
@@ -41,7 +41,7 @@ function auditViews(): void {
     snapshots.set(`${this.code}:${this.revision}:${this.hostId}`, {
       game: this.game && structuredClone(this.game),
       hostId: this.hostId,
-      seats: this.seats.map(({ id, name }) => ({ id, name })),
+      seats: this.seats.map(({ id, name, avatar }) => ({ id, name, avatar })),
       menu: structuredClone(this.menu),
     });
     return build.call(this, seat);
@@ -58,7 +58,7 @@ export async function startServer(options: ServerOptions = {}, port = 0): Promis
   return { server, url, port: bound };
 }
 
-const SERVER_EVENT_ARITY: Record<string, number> = { 'room:view': 1, 'room:replaced': 0, 'room:closed': 1, 'voice:signal': 1 };
+const SERVER_EVENT_ARITY: Record<string, number> = { 'room:view': 1, 'room:replaced': 0, 'room:closed': 1, 'voice:signal': 1, 'seat:look': 1 };
 
 /** A raw protocol client that records every event it receives. */
 export class Client {
@@ -70,6 +70,7 @@ export class Client {
   /** Every create/join acknowledgement, whole. */
   readonly joined: Joined[] = [];
   readonly signals: { from: string; signal: VoiceSignal }[] = [];
+  readonly looks: { from: string; look: SeatLook }[] = [];
   replaced = false;
   /** Every room:closed notice received. */
   readonly closedReasons: string[] = [];
@@ -84,6 +85,7 @@ export class Client {
   constructor(readonly socket: Socket) {
     socket.on('room:view', (view: RoomView) => this.views.push(view));
     socket.on('voice:signal', (msg: { from: string; signal: VoiceSignal }) => this.signals.push(msg));
+    socket.on('seat:look', (msg: { from: string; look: SeatLook }) => this.looks.push(msg));
     socket.on('room:replaced', () => (this.replaced = true));
     socket.on('room:closed', (reason: string) => this.closedReasons.push(reason));
     socket.onAny((event: string, ...args: unknown[]) => {
@@ -110,15 +112,15 @@ export class Client {
     });
   }
 
-  async create(name: string): Promise<Joined> {
-    const res = await this.ask<Joined>('room:create', { name });
+  async create(name: string, avatar?: Avatar): Promise<Joined> {
+    const res = await this.ask<Joined>('room:create', { name, avatar });
     if (!res.ok) throw new Error(JSON.stringify(res));
     this.remember(res);
     return res;
   }
 
-  async join(code: string, name: string, token?: string): Promise<Ack<Joined>> {
-    const res = await this.ask<Joined>('room:join', { code, name, token });
+  async join(code: string, name: string, token?: string, avatar?: Avatar): Promise<Ack<Joined>> {
+    const res = await this.ask<Joined>('room:join', { code, name, token, avatar });
     if (res.ok) this.remember(res);
     return res;
   }

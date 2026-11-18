@@ -146,11 +146,11 @@ async function until(condition: () => boolean, label: string): Promise<void> {
   }
 }
 
-async function seatedRigs(names: string[]): Promise<{ rigs: Rig[]; ids: string[] }> {
+async function seatedRigs(names: string[], overrides: (index: number) => Partial<VoiceEnvironment> = () => ({})): Promise<{ rigs: Rig[]; ids: string[] }> {
   const server = createSushiServer({ ice: iceConfigFromEnv({}) });
   servers.push(server);
   const { url } = await server.listen(0, '127.0.0.1');
-  const rigs = names.map(() => rig(url));
+  const rigs = names.map((_, i) => rig(url, overrides(i)));
   const first = await rigs[0]!.connection.create(names[0]!);
   for (const [i, r] of rigs.entries()) if (i > 0) await r.connection.join(first.code, names[i]!);
   await until(() => rigs.every((r) => r.connection.state.view?.players.length === names.length), 'roster');
@@ -172,6 +172,48 @@ describe('voice mesh over the room socket', () => {
     assert.equal(a.mic[0]!.track.enabled, false);
     assert.equal(a.voice.state.micEnabled, false);
     assert.equal(a.voice.toggleMic(), true);
+  });
+
+  it('shows who is talking from the audio each seat hears, with a short hold between words', async () => {
+    // A hears B's stream at `heard` and its own microphone at `own`; B has no meters and sees no one talking.
+    const levels = { heard: 0, own: 0 };
+    const mine = new WeakSet<object>();
+    const { rigs, ids } = await seatedRigs(['A', 'B'], (i) =>
+      i === 0
+        ? {
+            getUserMedia: async () => {
+              const stream = new FakeStream();
+              mine.add(stream);
+              return stream as unknown as MediaStream;
+            },
+            createMeter: (stream) => ({ level: () => (mine.has(stream) ? levels.own : levels.heard), close: () => undefined }),
+          }
+        : {},
+    );
+    const [a, b] = rigs as [Rig, Rig];
+    const [idA, idB] = ids as [string, string];
+    await Promise.all([a.voice.enable(), b.voice.enable()]);
+    await until(() => a.voice.state.peers[idB] === 'connected', 'connected');
+    assert.equal(a.voice.state.speaking.length, 0);
+    levels.heard = 0.2;
+    await until(() => a.voice.state.speaking.includes(idB), 'B heard talking');
+    levels.heard = 0.02;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.ok(a.voice.state.speaking.includes(idB), 'a quieter stretch above the stop level keeps the speaker up');
+    levels.heard = 0;
+    const quiet = Date.now();
+    await until(() => !a.voice.state.speaking.includes(idB), 'B stops talking');
+    assert.ok(Date.now() - quiet >= 300, 'the speaker stays up through a short pause');
+    levels.own = 0.2;
+    await until(() => a.voice.state.speaking.includes(idA), 'A hears itself talking');
+    a.voice.toggleMic();
+    await until(() => !a.voice.state.speaking.includes(idA), 'a muted microphone is not talking');
+    a.voice.toggleMic();
+    levels.heard = 0.2;
+    await until(() => a.voice.state.speaking.length === 2, 'both talking');
+    a.voice.disable();
+    assert.deepEqual(a.voice.state.speaking, []);
+    assert.deepEqual(b.voice.state.speaking, [], 'without meters nobody is shown talking');
   });
 
   it('only connects seats that opted in, and lets a late joiner connect to everyone', async () => {

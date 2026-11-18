@@ -560,7 +560,7 @@ const dotMaterial = (): THREE.MeshPhysicalMaterial =>
 export const misoSoup: Recipe = (b) => {
   const high = b.detail === 'high';
   const segments = high ? 80 : 36;
-  b.add(revolve([...runRows(SAUCER_UNDERSIDE), ...runRows(SAUCER_FOOT), ...runRows(SAUCER_TOP)], high ? 72 : 32), blackMaterial());
+  if (!b.bare) b.add(revolve([...runRows(SAUCER_UNDERSIDE), ...runRows(SAUCER_FOOT), ...runRows(SAUCER_TOP)], high ? 72 : 32), blackMaterial());
   b.add(revolve(bowlOuterRows(high), segments, bowlShade), bowlMaterial(), [0, BOWL_BASE, 0]);
   b.add(revolve(runRows(INNER), segments), blackMaterial(), [0, BOWL_BASE, 0]);
   b.add(brothGeometry(high), brothMaterial(), [0, BOWL_BASE, 0]);
