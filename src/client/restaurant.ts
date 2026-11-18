@@ -1415,7 +1415,8 @@ function shoji(b: Batch, kit: RestaurantKit, w: number, h: number, m: THREE.Matr
   for (let j = 0; j <= 8; j++) bars.push(box(w, 0.026, 0.035).translate(0, -h / 2 + (j * h) / 8, 0.02));
   bars.push(box(w + frame, frame, 0.07).translate(0, h / 2, 0.03), box(w + frame, frame * 1.6, 0.07).translate(0, -h / 2, 0.03));
   bars.push(box(frame, h, 0.07).translate(-w / 2, 0, 0.03), box(frame, h, 0.07).translate(w / 2, 0, 0.03));
-  bars.push(box(w, 0.6, 0.03).translate(0, -h / 2 + 0.36, 0.015));
+  // Kick panel, deep enough to hide the kumiko behind it: bars poking through shimmer as broken dashes.
+  bars.push(box(w, 0.6, 0.05).translate(0, -h / 2 + 0.36, 0.025));
   const merged = mergeGeometries(bars);
   bars.forEach((g) => g.dispose());
   if (merged) b.add(merged, kit.mat('hinoki'), m, { uv: { scale: 3, grain: 1 } });
@@ -1918,14 +1919,17 @@ function buildIsland(b: Batch, kit: RestaurantKit): void {
   b.add(capsuleGeometry(0.035, 0.18), K('wasabiRoot'), tf(0.78, work + 0.04, 0.12, 0, 0.6, Math.PI / 2));
   // Hangiri rice tub with paddle, tezu water bowl, plate stacks in the dish family colours.
   const tub = lathe([[0, 0], [0.62, 0], [0.66, 0.05], [0.68, 0.3], [0.62, 0.3], [0.6, 0.06], [0, 0.06]], 40);
-  b.add(tub, K('hinoki'), tf(1.42, work, 0, 0, 0, 0, 0.62, 0.55, 0.62), { cast: true });
-  for (const y of [0.06, 0.13]) b.add(new THREE.TorusGeometry(0.678, 0.018, 6, 40).rotateX(Math.PI / 2), K('brass'), tf(1.42, work + y, 0, 0, 0, 0, 0.62));
-  b.add(new THREE.SphereGeometry(0.6, 32, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.2, 1), K('rice'), tf(1.42, work + 0.14, 0, 0, 0, 0, 0.62));
-  b.add(rbox(0.12, 0.025, 0.5, 0.01), K('hinoki'), tf(1.52, work + 0.2, 0.08, 0.45, 0.5, 0.15));
+  const tubX = 1.32;
+  b.add(tub, K('hinoki'), tf(tubX, work, 0, 0, 0, 0, 0.62, 0.55, 0.62), { cast: true });
+  for (const y of [0.06, 0.13]) b.add(new THREE.TorusGeometry(0.678, 0.018, 6, 40).rotateX(Math.PI / 2), K('brass'), tf(tubX, work + y, 0, 0, 0, 0, 0.62));
+  b.add(new THREE.SphereGeometry(0.6, 32, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.2, 1), K('rice'), tf(tubX, work + 0.14, 0, 0, 0, 0, 0.62));
+  b.add(rbox(0.12, 0.025, 0.5, 0.01), K('hinoki'), tf(tubX + 0.1, work + 0.2, 0.08, 0.45, 0.5, 0.15));
   const tezu = lathe([[0, 0], [0.1, 0], [0.16, 0.08], [0.155, 0.085], [0.1, 0.03], [0, 0.025]], 24);
   b.add(tezu, K('celadon'), tf(0.62, work, -0.22));
+  // Stacks stay over 0.6 apart and clear of the tub (rim radius 0.42): overlapping stacks would share their plates'
+  // top faces and z-fight.
   const plate = new THREE.CylinderGeometry(0.3, 0.24, 0.05, 28);
-  const stacks: [number, number, MaterialName][] = [[-2.45, -0.15, 'ivory'], [-1.88, 0.14, 'coral'], [2.05, -0.12, 'emerald'], [2.5, 0.16, 'ochre']];
+  const stacks: [number, number, MaterialName][] = [[-2.45, -0.15, 'ivory'], [-1.88, 0.14, 'coral'], [2.04, -0.2, 'emerald'], [2.5, 0.2, 'ochre']];
   for (const [x, z, mat] of stacks) for (let i = 0; i < 4; i++) b.add(plate, K(mat), tf(x, work + 0.03 + i * 0.055, z), { cast: true });
   // Low moribana in a shallow celadon basin (keeps sightlines to far seats clear).
   const basin = lathe([[0, 0], [0.2, 0], [0.26, 0.04], [0.34, 0.08], [0.32, 0.09], [0.24, 0.05], [0, 0.05]], 32);
@@ -1982,7 +1986,8 @@ function netaCase(b: Batch, kit: RestaurantKit, x: number, z: number, yaw: numbe
   const glass = K('glass');
   const frontH = Math.hypot(H - 0.12, 0.16);
   b.add(new THREE.PlaneGeometry(L - 0.04, frontH), glass, at(0, y0 + 0.12 + (H - 0.12) / 2, D / 2 - 0.08, -Math.atan2(0.16, H - 0.12), 0, 0), { cast: false, receive: false });
-  b.add(new THREE.PlaneGeometry(L - 0.04, D - 0.2).rotateX(-Math.PI / 2), glass, at(0, y0 + H, -0.06), { cast: false, receive: false });
+  // The top pane ends at the end frames' inner faces: running over their tops (also at y0 + H) it would z-fight.
+  b.add(new THREE.PlaneGeometry(L - 0.06, D - 0.2).rotateX(-Math.PI / 2), glass, at(0, y0 + H, -0.06), { cast: false, receive: false });
   for (const s of [-1, 1]) {
     b.add(rbox(0.03, H - 0.1, D - 0.04, 0.008), K('steel'), at(s * (L / 2 - 0.015), y0 + 0.1 + (H - 0.1) / 2, 0));
   }
