@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { renderSound, Sfx, SFX_NAMES, unlockOnFirstGesture, type AudioLike } from './sfx';
+
+interface Param {
+  value: number;
+  cancelScheduledValues(t: number): void;
+  setValueAtTime(v: number, t: number): void;
+  linearRampToValueAtTime(v: number, t: number): void;
+  exponentialRampToValueAtTime(v: number, t: number): void;
+}
+
+class FakeAudio {
+  currentTime = 1;
+  sampleRate = 8000;
+  state = 'running';
+  destination = {};
+  sources: { kind: string; start: number; stop: number; node?: { loop?: boolean } }[] = [];
+  peaks: number[] = [];
+  freqs: number[] = [];
+
+  private param(onValue?: (v: number) => void): Param {
+    const record = (v: number): void => onValue?.(v);
+    return {
+      value: 0,
+      cancelScheduledValues: () => undefined,
+      setValueAtTime: (v) => record(v),
+      linearRampToValueAtTime: (v) => record(v),
+      exponentialRampToValueAtTime: (v) => record(v),
+    };
+  }
+
+  private node<T extends object>(extra: T): T & { connect(n: unknown): unknown } {
+    return { connect: (n: unknown) => n, ...extra };
+  }
+
+  private source(kind: string, extra: object) {
+    const entry = { kind, start: NaN, stop: NaN };
+    this.sources.push(entry);
+    const node = this.node({
+      ...extra,
+      start: (t: number) => (entry.start = t),
+      stop: (t: number) => (entry.stop = t),
+      addEventListener: () => undefined,
+    });
+    Object.assign(entry, { node });
+    return node;
+  }
+
+  createOscillator() {
+    return this.source('osc', { type: 'sine', frequency: this.param((v) => this.freqs.push(v)) });
+  }
+  createBufferSource() {
+    return this.source('noise', { buffer: null, loop: false });
+  }
+  gains: { value: number }[] = [];
+  createGain() {
+    const gain = this.param((v) => this.peaks.push(v));
+    this.gains.push(gain);
+    return this.node({ gain });
+  }
+  createBiquadFilter() {
+    return this.node({ type: 'lowpass', Q: { value: 0 }, frequency: this.param((v) => this.freqs.push(v)) });
+  }
+  createDynamicsCompressor() {
+    return this.node({ threshold: { value: 0 }, ratio: { value: 0 } });
+  }
+  createBuffer(_channels: number, length: number) {
+    const data = new Float32Array(length);
+    return { getChannelData: () => data };
+  }
+  resume() {
+    return Promise.resolve();
+  }
+  masterGain(): number {
+    return this.gains[0]?.value ?? NaN;
+  }
+}
+
+const asAudio = (fake: FakeAudio): AudioLike => fake as unknown as AudioLike;
+
+function engine(fake: FakeAudio, stored: Record<string, string> = {}, clock = { now: 1000 }) {
+  const storage = { getItem: (k: string) => stored[k] ?? null, setItem: (k: string, v: string) => void (stored[k] = v) };
+  const sfx = new Sfx({ createContext: () => fake as unknown as AudioContext, now: () => clock.now, hidden: () => false, storage });
+  return { sfx, clock, stored };
+}
+
+describe('sound recipes', () => {
+  for (const name of SFX_NAMES) {
+    it(`${name} schedules finite, bounded, audible nodes`, () => {
+      const fake = new FakeAudio();
+      renderSound(asAudio(fake), fake.destination as AudioNode, name, { pitch: 2 });
+      assert.ok(fake.sources.length > 0, 'no sources scheduled');
+      for (const s of fake.sources) {
+        assert.ok(Number.isFinite(s.start) && Number.isFinite(s.stop), 'non-finite time');
+        assert.ok(s.start >= fake.currentTime && s.stop > s.start, 'bad window');
+        assert.ok(s.stop - fake.currentTime < 3.2, 'sound runs too long');
+      }
+      for (const s of fake.sources) if (s.kind === 'noise') assert.equal(s.node?.loop, true, 'noise must loop so long sounds never run dry');
+      assert.ok(fake.freqs.every((f) => Number.isFinite(f) && f > 0 && f < 20000), 'bad frequency');
+      assert.ok(fake.peaks.every((g) => Number.isFinite(g) && g > 0 && g <= 0.4), 'gain out of range');
+      assert.ok(fake.peaks.some((g) => g >= 0.04), 'inaudible');
+    });
+  }
+
+  it('applies the gain multiplier and delay', () => {
+    const quiet = new FakeAudio();
+    const loud = new FakeAudio();
+    renderSound(asAudio(quiet), quiet.destination as AudioNode, 'select', { gain: 0.5, delay: 0.25 });
+    renderSound(asAudio(loud), loud.destination as AudioNode, 'select');
+    assert.ok(Math.max(...quiet.peaks) < Math.max(...loud.peaks));
+    assert.ok(Math.min(...quiet.sources.map((s) => s.start)) >= quiet.currentTime + 0.25);
+  });
+
+  it('raises tally pitch with the step', () => {
+    const low = new FakeAudio();
+    const high = new FakeAudio();
+    renderSound(asAudio(low), low.destination as AudioNode, 'tally', { pitch: 0 });
+    renderSound(asAudio(high), high.destination as AudioNode, 'tally', { pitch: 4 });
+    assert.ok(Math.max(...high.freqs) > Math.max(...low.freqs));
+  });
+});
+
+describe('engine', () => {
+  it('stays silent until unlocked and while muted', () => {
+    const fake = new FakeAudio();
+    const { sfx } = engine(fake);
+    sfx.play('click');
+    assert.equal(fake.sources.length, 0);
+    sfx.unlock();
+    sfx.play('click');
+    assert.ok(fake.sources.length > 0);
+    const before = fake.sources.length;
+    sfx.setMuted(true);
+    assert.equal(fake.masterGain(), 0, 'scheduled sounds must go silent too');
+    sfx.play('confirm');
+    assert.equal(fake.sources.length, before);
+  });
+
+  it('remembers the mute choice', () => {
+    const stored: Record<string, string> = {};
+    engine(new FakeAudio(), stored).sfx.setMuted(true);
+    assert.equal(engine(new FakeAudio(), stored).sfx.muted, true);
+    engine(new FakeAudio(), stored).sfx.setMuted(false);
+    assert.equal(engine(new FakeAudio(), stored).sfx.muted, false);
+  });
+
+  it('throttles bursts of one sound but keeps spaced delays', () => {
+    const fake = new FakeAudio();
+    const { sfx } = engine(fake);
+    sfx.unlock();
+    sfx.play('clack');
+    const one = fake.sources.length;
+    sfx.play('clack');
+    assert.equal(fake.sources.length, one, 'immediate repeat should drop');
+    sfx.play('reveal', { delay: 0 });
+    const afterFirst = fake.sources.length;
+    sfx.play('reveal', { delay: 0.08 });
+    assert.ok(fake.sources.length > afterFirst, 'delayed repeat should play');
+  });
+
+  it('plays nothing inside quietly()', () => {
+    const fake = new FakeAudio();
+    const { sfx } = engine(fake);
+    sfx.unlock();
+    sfx.quietly(() => sfx.play('settle'));
+    assert.equal(fake.sources.length, 0);
+    sfx.play('settle');
+    assert.ok(fake.sources.length > 0);
+  });
+
+  it('hush retires queued table sounds and drops new ones until it expires', () => {
+    const fake = new FakeAudio();
+    const { sfx, clock } = engine(fake);
+    sfx.unlock();
+    sfx.play('reveal', { delay: 0.5 });
+    sfx.play('offline', { delay: 0.5 });
+    const queued = fake.sources.filter((s) => s.stop > 0.5);
+    sfx.hush(5000);
+    const retired = fake.sources.filter((s) => s.stop === 0);
+    assert.ok(retired.length > 0 && retired.length < queued.length, 'table cues stopped, connection cue kept');
+    const before = fake.sources.length;
+    sfx.play('settle');
+    assert.equal(fake.sources.length, before);
+    sfx.play('error');
+    assert.ok(fake.sources.length > before, 'connection and error cues are never hushed');
+    clock.now += 5001;
+    const afterHush = fake.sources.length;
+    sfx.play('settle');
+    assert.ok(fake.sources.length > afterHush, 'plays again once the hush expires');
+  });
+
+  it('hush also retires cues queued before a mute', () => {
+    const fake = new FakeAudio();
+    const { sfx } = engine(fake);
+    sfx.unlock();
+    sfx.play('reveal', { delay: 0.5 });
+    sfx.setMuted(true);
+    sfx.hush(5000);
+    assert.ok(fake.sources.every((s) => s.stop === 0));
+  });
+
+  it('drops sounds while the context is suspended', () => {
+    const fake = new FakeAudio();
+    const { sfx } = engine(fake);
+    sfx.unlock();
+    fake.state = 'suspended';
+    sfx.play('click');
+    assert.equal(fake.sources.length, 0);
+  });
+});
+
+describe('unlockOnFirstGesture', () => {
+  it('keeps listening until the context is really running (touch pointerdown may not activate)', () => {
+    const target = new EventTarget();
+    let running = false;
+    let unlocks = 0;
+    unlockOnFirstGesture(target, { get running() { return running; }, unlock: () => void unlocks++ });
+    target.dispatchEvent(new Event('pointerdown'));
+    assert.equal(unlocks, 1);
+    target.dispatchEvent(new Event('touchend'));
+    assert.equal(unlocks, 2, 'still trying after a gesture that did not unlock');
+    running = true;
+    target.dispatchEvent(new Event('click'));
+    target.dispatchEvent(new Event('keydown'));
+    assert.equal(unlocks, 2, 'stops once running');
+  });
+});

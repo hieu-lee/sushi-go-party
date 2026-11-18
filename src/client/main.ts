@@ -32,6 +32,8 @@ import type { RoomView } from "../shared/protocol";
 import { RequestError, RoomConnection } from "./connection";
 import type { ConnectionState } from "./connection";
 import { SushiScene } from "./scene";
+import { sfx, unlockOnFirstGesture } from "./sfx";
+import type { SfxName } from "./sfx";
 import {
   ScoreShow,
   TableFx,
@@ -58,6 +60,8 @@ import type { VoiceState } from "./voice";
  * ---------------------------------------------------------------------------------------------- */
 
 const TOTAL_ROUNDS_FALLBACK = 3;
+/** After a reconnect or reload the table replays missed motion; its sounds are held back this long. */
+const RECOVERY_HUSH_MS = 5000;
 const NAME_KEY = "sushi:name";
 
 type Handler = (el: HTMLElement) => void | Promise<void>;
@@ -190,6 +194,13 @@ interface UiState {
   revealMark: RevealMark | null;
   seen: Seen;
   focusAfterReveal: boolean;
+  /** Seats already ready this turn, so only a new one chimes. */
+  readyOthers: number;
+  /** Lobby seat count last seen live, for join and leave sounds. */
+  rosterCount: number | null;
+  lastLink: ConnectionState["link"];
+  /** The link dropped since the last online cue (it reconnects through "connecting"). */
+  wasOffline: boolean;
 }
 
 const ui: UiState = {
@@ -222,6 +233,10 @@ const ui: UiState = {
   revealMark: null,
   seen: { kind: "none" },
   focusAfterReveal: false,
+  readyOthers: 0,
+  rosterCount: null,
+  lastLink: "connecting",
+  wasOffline: false,
 };
 
 /* ------------------------------------------------------------------------------------------------
@@ -242,6 +257,7 @@ const uiEl = requireEl("ui");
 const toastEl = requireEl("toast");
 const announcerEl = requireEl("announcer");
 const loadingEl = requireEl("loading");
+unlockOnFirstGesture();
 const fx = new TableFx(requireEl("overlay"));
 const scoreShow = new ScoreShow({
   settle: () => render(),
@@ -274,6 +290,7 @@ try {
 
 let toastTimer: number | undefined;
 function toast(message: string, kind: "info" | "error" = "info"): void {
+  if (kind === "error") sfx.play("error");
   toastEl.textContent = message;
   toastEl.className = `toast show${kind === "error" ? " error" : ""}`;
   window.clearTimeout(toastTimer);
@@ -424,8 +441,10 @@ function reconcileGameState(
 ): void {
   const trayKey =
     game.phase === "draft" ? `${game.round}:${game.turn}` : ui.trayKey;
-  if (trayKey !== ui.trayKey) {
+  const trayChanged = trayKey !== ui.trayKey;
+  if (trayChanged) {
     ui.trayKey = trayKey;
+    ui.readyOthers = 0;
     ui.covered =
       game.turn === 1 && game.myPick === null && game.hand.length > 0;
     ui.selected = null;
@@ -453,12 +472,21 @@ function reconcileGameState(
   }
 
   const seen: Seen = fresh ? ui.seen : { kind: "none" };
+  if (seen.kind === "none") sfx.hush(RECOVERY_HUSH_MS);
   const watchedPlay =
     seen.kind === "game" && (seen.phase === "draft" || seen.phase === "actions");
+  const readyOthers =
+    game.phase === "draft"
+      ? game.players.filter((p) => p.ready && p.id !== room.selfId).length
+      : 0;
+  if (watchedPlay && !trayChanged && readyOthers > ui.readyOthers)
+    sfx.play("ready", { pitch: readyOthers });
+  ui.readyOthers = readyOthers;
   const scoreKey =
     game.phase === "round-end" || game.phase === "finished"
       ? `${game.phase}:${game.round}`
       : "";
+  const prevScoreKey = ui.scoreKey;
   if (scoreKey !== ui.scoreKey) {
     ui.scoreKey = scoreKey;
     ui.scoresOpen = scoreKey !== "";
@@ -468,16 +496,21 @@ function reconcileGameState(
     scoreKey,
     planTally(game),
     watchedPlay && !prefersReducedMotion(),
+    watchedPlay,
   );
+  if (seen.kind === "none") scoreShow.silence();
+  if (scoreKey !== "" && scoreKey !== prevScoreKey && watchedPlay)
+    sfx.play("scoreOpen");
 
   const newRound =
     game.phase === "draft" &&
     (seen.kind === "lobby" ||
       (seen.kind === "game" && seen.round !== game.round));
   if (newRound)
-    afterRender.push(() =>
-      fx.roundBanner(game.round, game.totalRounds || TOTAL_ROUNDS_FALLBACK),
-    );
+    afterRender.push(() => {
+      sfx.play("gong");
+      fx.roundBanner(game.round, game.totalRounds || TOTAL_ROUNDS_FALLBACK);
+    });
   ui.seen = fresh
     ? { kind: "game", round: game.round, phase: game.phase }
     : { kind: "none" };
@@ -507,6 +540,28 @@ function markOf(room: RoomView, game: GameView): RevealMark {
     : { round: 0, turn: 0, plays: 0, events: 0, calls };
 }
 
+const EVENT_SOUND: Record<RevealEvent["kind"], SfxName> = {
+  chopsticks: "chopsticks",
+  spoon: "spoon",
+  menu: "menu",
+  takeout: "takeout",
+  "special-order": "specialOrder",
+  "miso-discard": "miso",
+  uramaki: "uramaki",
+};
+
+/** Dishes flip over one after another, then each bonus action that fired gets its own cue. */
+function playRevealSounds(plays: number, events: readonly RevealEvent[]): void {
+  const flips = Math.min(plays, 8);
+  for (let i = 0; i < flips; i += 1)
+    sfx.play("reveal", { delay: i * 0.08, pitch: i % 3 });
+  const after = flips * 0.08 + 0.15;
+  if (events.length === 0 && plays > 0) sfx.play("ding", { delay: after });
+  events.slice(0, 6).forEach((event, i) => {
+    sfx.play(EVENT_SOUND[event.kind], { delay: after + i * 0.4 });
+  });
+}
+
 /** Narrates only the part of the public reveal this page has not shown yet. */
 function narrateReveal(room: RoomView, game: GameView): void {
   const reveal = game.lastReveal;
@@ -519,6 +574,7 @@ function narrateReveal(room: RoomView, game: GameView): void {
   const events = reveal.events.slice(sameTurn ? prev.events : 0);
   const called = mark.calls.filter((text) => !sameTurn || !prev.calls.includes(text));
   const eventLines = events.map((event) => eventText(room, event));
+  playRevealSounds(plays.length, events);
   if (eventLines.length > 0) toast(eventLines.join(". "));
   if (called.length + eventLines.length > 0)
     announce([...called, ...eventLines].join(". "));
@@ -592,10 +648,21 @@ function micButton(state: Readonly<VoiceState>): string {
   });
 }
 
+function soundToggle(cls: string, label = false): string {
+  const off = sfx.muted;
+  return button({
+    action: "toggle-sound",
+    label: "Sound effects",
+    cls,
+    body: `${icon(off ? "speaker-off" : "speaker")}${label ? `<span>${off ? "Sound on" : "Sound off"}</span>` : ""}`,
+    pressed: !off,
+  });
+}
+
 function moreMenu(voiceState: Readonly<VoiceState>): string {
   const toggle = `<button type="button" class="round-button tip" data-action="toggle-more" aria-label="Table options" aria-expanded="${ui.moreOpen}" aria-controls="more-panel">${icon("more")}</button>`;
   const panel = ui.moreOpen
-    ? `<div class="more-panel" id="more-panel" role="group" aria-label="Table options">${voiceState.status === "on" ? button({ action: "voice-leave", label: "Leave voice chat", body: `${icon("sound")}<span>Leave voice</span>` }) : ""}${button({ action: "leave", label: "Leave table", body: `${icon("exit")}<span>Leave table</span>` })}</div>`
+    ? `<div class="more-panel" id="more-panel" role="group" aria-label="Table options">${soundToggle("", true)}${voiceState.status === "on" ? button({ action: "voice-leave", label: "Leave voice chat", body: `${icon("sound")}<span>Leave voice</span>` }) : ""}${button({ action: "leave", label: "Leave table", body: `${icon("exit")}<span>Leave table</span>` })}</div>`
     : "";
   return `<div class="more">${toggle}${panel}</div>`;
 }
@@ -619,7 +686,7 @@ function topbar(
         cls: "round-button menu-button",
         body: `${icon("menu")}<span>MENU</span>`,
       });
-  return `<header class="topbar">${left}<div class="top-actions">${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState)}` : ""}</div></header>`;
+  return `<header class="topbar">${left}<div class="top-actions">${inTable ? "" : soundToggle("round-button tip")}${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState)}` : ""}</div></header>`;
 }
 
 function landing(connectionState: Readonly<ConnectionState>): string {
@@ -1118,6 +1185,17 @@ function activeDialog(room: RoomView | null): DialogId | null {
   return null;
 }
 
+/** Sound for a dialog appearing or going away. The menu, the tally's own opening and the voice prompt's end (allow gives voiceOn, cancel a click) have their own cues. */
+function dialogCue(from: DialogId | null, to: DialogId | null): SfxName | null {
+  if (from !== null && to !== null) return null;
+  const id = to ?? from;
+  if (id === "menu" || (id === "scores" && to !== null)) return null;
+  if (id === "voice" && to === null) return null;
+  if (to === "choice") return "prompt";
+  if (to !== null) return "open";
+  return id === "choice" ? null : "close";
+}
+
 function dialogHtml(id: DialogId | null, room: RoomView | null): string {
   if (!id) return "";
   switch (id) {
@@ -1211,13 +1289,19 @@ function render(): void {
   const voiceState = voice.state;
 
   const fresh = state.link === "online" && !state.resuming;
-  if (room && game) reconcileGameState(room, game, fresh);
-  else {
+  if (room && game) {
+    ui.rosterCount = null;
+    reconcileGameState(room, game, fresh);
+  } else {
     ui.inspectedPlayer = null;
     ui.trayKey = "";
     ui.scoreKey = "";
     ui.revealMark = null;
     ui.seen = room && fresh ? { kind: "lobby" } : { kind: "none" };
+    const roster = room && fresh ? room.players.length : null;
+    if (roster !== null && ui.rosterCount !== null && roster !== ui.rosterCount)
+      sfx.play(roster > ui.rosterCount ? "join" : "leave");
+    ui.rosterCount = roster;
     scoreShow.track("", null, false);
     fx.clear();
   }
@@ -1261,6 +1345,11 @@ function render(): void {
   uiEl.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
     el.dataset.fid ??= `${el.dataset.action ?? ""}:${el.dataset.key ?? ""}`;
   });
+
+  if (wasOpen !== dialog) {
+    const cue = dialogCue(wasOpen, dialog);
+    if (cue) sfx.play(cue);
+  }
 
   // Focus management: dialogs trap focus, closing returns it, everything else keeps its element.
   const dialogEl = uiEl.querySelector("[role=dialog]");
@@ -1370,6 +1459,7 @@ function syncMenuOverlay(): void {
 function closeMenu(): void {
   if (ui.menuClosing) return;
   ui.menuClosing = true;
+  sfx.play("paper", { pitch: -3 });
   render();
   window.clearTimeout(menuCloseTimer);
   menuCloseTimer = window.setTimeout(
@@ -1388,6 +1478,7 @@ function onScenePick(id: string): void {
     return;
   if (!game.hand.some((c) => c.id === id)) return;
   ui.selected = ui.selected === id ? null : id;
+  sfx.play(ui.selected ? "select" : "deselect");
   const card = game.hand.find((c) => c.id === id);
   if (card && ui.selected)
     announce(`${dishName(card.type, card.variant)} selected`);
@@ -1536,6 +1627,13 @@ function chooseCard(cardId: string): Promise<boolean> {
   }
 }
 
+/** Chimes once the table accepted the action. */
+async function confirmed(done: Promise<boolean>): Promise<boolean> {
+  const ok = await done;
+  if (ok) sfx.play("confirm");
+  return ok;
+}
+
 function toggleIn<T>(list: readonly T[], value: T): T[] {
   return list.includes(value)
     ? list.filter((v) => v !== value)
@@ -1565,6 +1663,7 @@ function toggleDish(
 function copyLink(code: string): void {
   const link = `${location.origin}/?room=${code}`;
   const done = () => {
+    sfx.play("copied");
     toast("Invite link copied");
     announce("Invite link copied");
   };
@@ -1589,6 +1688,7 @@ const handlers = {
     render();
   },
   "open-menu": () => {
+    sfx.play("paper");
     window.clearTimeout(menuCloseTimer);
     ui.menuClosing = false;
     ui.menuOpen = true;
@@ -1643,6 +1743,12 @@ const handlers = {
     if (room) copyLink(room.code);
   },
   start: () => void run(() => connection.start()),
+  "toggle-sound": () => {
+    sfx.setMuted(!sfx.muted);
+    announce(sfx.muted ? "Sound effects off" : "Sound effects on");
+    sfx.play("click");
+    render();
+  },
   "toggle-more": () => {
     ui.moreOpen = !ui.moreOpen;
     render();
@@ -1672,6 +1778,7 @@ const handlers = {
   mic: () => {
     if (voice.state.status === "on") {
       const live = voice.toggleMic();
+      sfx.play(live ? "micOn" : "micOff");
       announce(live ? "Microphone on" : "Microphone muted");
     } else {
       ui.voiceAsk = true;
@@ -1682,6 +1789,7 @@ const handlers = {
     ui.voiceAsk = false;
     render();
     await voice.enable();
+    if (voice.state.status === "on") sfx.play("voiceOn");
   },
   "voice-cancel": () => {
     ui.voiceAsk = false;
@@ -1690,11 +1798,13 @@ const handlers = {
   "voice-leave": () => {
     ui.moreOpen = false;
     voice.disable();
+    sfx.play("voiceOff");
     announce("Left voice chat");
     render();
     focusMoreToggle();
   },
   "reveal-tray": () => {
+    if (!scene) sfx.play("trayOpen");
     ui.covered = false;
     ui.focusAfterReveal = keyboardUser;
     announce("Tray open. Choose a dish.");
@@ -1705,6 +1815,7 @@ const handlers = {
     const card = game?.hand.find((c) => c.id === el.dataset.key);
     if (!card) return;
     ui.selected = ui.selected === card.id ? null : card.id;
+    sfx.play(ui.selected ? "select" : "deselect");
     announce(
       ui.selected
         ? `${dishName(card.type, card.variant)} selected`
@@ -1728,9 +1839,12 @@ const handlers = {
     ui.useWasabi = !ui.useWasabi;
     render();
   },
-  play: () => void submitPick(),
-  unpick: () => void run(() => connection.act({ type: "unpick" })),
-  choose: (el) => void chooseCard(el.dataset.key ?? ""),
+  play: () => void confirmed(submitPick()),
+  unpick: async () => {
+    if (await run(() => connection.act({ type: "unpick" })))
+      sfx.play("deselect");
+  },
+  choose: (el) => void confirmed(chooseCard(el.dataset.key ?? "")),
   "toggle-takeout": (el) => {
     const id = el.dataset.key;
     if (id === undefined) return;
@@ -1741,15 +1855,16 @@ const handlers = {
     const choice = currentGame()?.game.choice;
     if (choice?.kind !== "spoon") return;
     const ask = choice.asks[Number(el.dataset.key)];
-    if (ask) void run(() => connection.act({ type: "spoon", ask }));
+    if (ask) void confirmed(run(() => connection.act({ type: "spoon", ask })));
   },
   "confirm-choice": () => {
     const choice = currentGame()?.game.choice;
     const cardIds = [...ui.choiceSel];
     if (choice?.kind === "takeout")
-      void run(() => connection.act({ type: "takeout", cardIds }));
+      void confirmed(run(() => connection.act({ type: "takeout", cardIds })));
   },
   "open-scores": () => {
+    sfx.play("open");
     ui.scoresOpen = true;
     render();
   },
@@ -1769,6 +1884,36 @@ type ActionName = keyof typeof handlers;
 const isAction = (name: string | undefined): name is ActionName =>
   name !== undefined && Object.hasOwn(handlers, name);
 
+/** Actions whose own handler or dialog change plays the cue, so the generic click stays quiet. */
+const SOUND_OWNED = new Set<ActionName>([
+  "open-menu",
+  "close-menu",
+  "select-card",
+  "reveal-tray",
+  "play",
+  "unpick",
+  "choose",
+  "choose-ask",
+  "confirm-choice",
+  "mic",
+  "voice-leave",
+  "voice-allow",
+  "copy-link",
+  "toggle-sound",
+  "inspect-plate",
+  "close-plate",
+  "open-custom",
+  "close-custom",
+  "apply-custom",
+  "open-scores",
+  "close-scores",
+  "leave",
+  "cancel-leave",
+  "confirm-leave",
+  "next-round",
+  "back-lobby",
+]);
+
 let keyboardUser = false;
 document.addEventListener("keydown", () => (keyboardUser = true), true);
 document.addEventListener("pointerdown", () => (keyboardUser = false), true);
@@ -1787,6 +1932,7 @@ uiEl.addEventListener("click", (event) => {
   if (target.classList.contains("modal-shade") && event.target !== target)
     return;
   const name = target.dataset.action;
+  if (isAction(name) && !SOUND_OWNED.has(name)) sfx.play("click");
   if (isAction(name)) void handlers[name](target);
 });
 
@@ -1805,7 +1951,10 @@ uiEl.addEventListener("submit", (event) => {
     codeInput.type !== "hidden" &&
     codeInput.value.trim() !== "";
   const name = joinTyped ? "join" : submit?.dataset.action;
-  if (isAction(name) && submit) void handlers[name](submit);
+  if (isAction(name) && submit) {
+    sfx.play("click");
+    void handlers[name](submit);
+  }
 });
 
 uiEl.addEventListener("input", (event) => {
@@ -1861,7 +2010,10 @@ document.addEventListener("keydown", (event) => {
       return;
     } else if (id === "plate") ui.inspectedPlayer = null;
     else if (id === "custom") ui.customOpen = false;
-    else if (id === "voice") ui.voiceAsk = false;
+    else if (id === "voice") {
+      ui.voiceAsk = false;
+      sfx.play("close");
+    }
     else if (id === "leave") ui.leaveAsk = false;
     else if (id === "scores") ui.scoresOpen = false;
     else return;
@@ -1902,6 +2054,16 @@ const endedMessages: Record<NonNullable<ConnectionState["ended"]>, string> = {
 };
 
 connection.subscribe((state) => {
+  if (state.view && state.link !== ui.lastLink) {
+    if (state.link === "offline") {
+      sfx.play("offline");
+      ui.wasOffline = true;
+    } else if (state.link === "online" && ui.wasOffline) {
+      ui.wasOffline = false;
+      sfx.play("online");
+    }
+  }
+  ui.lastLink = state.link;
   voice.update(state.view, state.iceServers);
   if (state.view) setUrlRoom(state.view.code);
   if (state.ended !== ui.lastEnded) {

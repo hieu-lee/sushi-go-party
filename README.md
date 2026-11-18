@@ -28,6 +28,8 @@ Keep the terminal open. Open the printed HTTPS link, set a table, and share its 
 
 Open your covered tray, choose a dish, and confirm. Everyone reveals together, then the remaining trays pass to the left. Dishes you keep stay on your plate; desserts stay for the whole game. Play three rounds. The menu in the upper corner explains the current dishes. Special utensils and dishes expose their extra choices when available.
 
+Sound effects are synthesized in the browser (no audio files): trays lifting, dishes landing, the belt passing, reveals, special actions, the score tally and the winner fanfare. They start after your first click or key press. Use the speaker button on the home screen, or the ⋯ menu at a table, to turn them off; the choice is remembered.
+
 Keyboard users can tab through the available dishes and controls. Escape closes the menu. The app respects reduced-motion preferences.
 
 ## Development checks
@@ -35,6 +37,7 @@ Keyboard users can tab through the available dishes and controls. Escape closes 
 ```sh
 pnpm test:rules
 pnpm test:rooms
+pnpm test:client
 pnpm build
 ```
 

@@ -17,13 +17,14 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DISHES, isDishKey } from '../game/catalog';
 import { createFood, disposeFoodResources, foodBounds, foodOutlines, normalizeFoodKey, OUTLINE_STEPS, releaseFood, type FoodOutline } from './food';
+import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
   canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, createEnvironment, HERO_PLATEAU, PALETTE, PERIMETER, RestaurantKit, rng, seigaiha, woodGrain,
 } from './restaurant';
 import {
   ChopstickRig, copyPose, ease, FoodFx, HAND_GAP, lerpPose, makePose, STICK_LEN, STICK_R1, stickRadius, TIP_R1, traitsOf,
-  type DishTraits, type StickPose,
+  type DishTraits, type Landing, type StickPose,
 } from './scene-motion';
 
 export interface SceneCard {
@@ -333,6 +334,8 @@ interface Layout {
   /** Yaw of the resting chopsticks: 0 runs them along the counter edge (portrait), 0.25 angles them back (desktop). */
   restYaw: number;
 }
+
+const LANDING_SOUND: Readonly<Record<Landing, SfxName>> = { steam: 'steam', jiggle: 'jiggle', settle: 'settle', clack: 'clack' };
 
 export class SushiScene {
   private readonly renderer: THREE.WebGLRenderer;
@@ -658,7 +661,10 @@ export class SushiScene {
     if (this.pendingPlates || this.pendingHand) this.reconcile();
     this.runSteps(dt);
     const own = this.ownTray();
-    if (own && this.steps.length === 0 && own.domeTarget !== (this.covered ? 0 : 1)) this.setTrayDome(own, this.covered ? 0 : 1);
+    if (own && this.steps.length === 0 && own.domeTarget !== (this.covered ? 0 : 1)) {
+      sfx.play(this.covered ? 'trayClose' : 'trayOpen');
+      this.setTrayDome(own, this.covered ? 0 : 1);
+    }
     // Reduced motion: everything that eases towards a target converges ten times faster, so the loop can stop soon.
     const settle = this.reducedMotion.matches ? dt * REDUCED_SPEED : dt;
     // The camera first: the sticks reach for a hand placed relative to it.
@@ -688,10 +694,12 @@ export class SushiScene {
     let backlog = pending();
     let guard = 0;
     if (backlog > MAX_LAG * 2) {
-      while (backlog > MAX_LAG && this.steps.length > 1 && guard++ < 200) {
-        this.advance(Infinity);
-        backlog = pending();
-      }
+      sfx.quietly(() => {
+        while (backlog > MAX_LAG && this.steps.length > 1 && guard++ < 200) {
+          this.advance(Infinity);
+          backlog = pending();
+        }
+      });
     }
     const speed = (this.reducedMotion.matches ? REDUCED_SPEED : 1) * THREE.MathUtils.clamp(backlog / MAX_LAG, 1, 3);
     this.advance(dt * speed);
@@ -2084,6 +2092,7 @@ export class SushiScene {
         target = to();
         from = own?.domeOpen ?? target;
         beat.duration = from === target ? 0 : target > from ? DOME_OPEN : DOME_CLOSE;
+        if (from !== target) sfx.play(target > from ? 'trayOpen' : 'trayClose');
         if (own) {
           this.setTrayDome(own, from, true);
           own.domeTarget = target;
@@ -2146,6 +2155,7 @@ export class SushiScene {
       {
         duration: 1.3,
         start: () => {
+          sfx.play('belt');
           this.passBase = this.beltOffset;
         },
         update: (t) => {
@@ -2224,7 +2234,10 @@ export class SushiScene {
       } }),
       this.stickMove(0.16, this.gripGoal(id, true, 0)),
       this.stickMove(0.12, this.gripGoal(id, false, 0), { end: () => {
-        if (dish()) this.heldId = id;
+        if (dish()) {
+          this.heldId = id;
+          sfx.play('grasp');
+        }
       } }),
       this.liftMove(id, lift, lift > 0 ? 0.24 : 0),
     ];
@@ -2257,6 +2270,7 @@ export class SushiScene {
           if (!d) return;
           from = d.lift;
           d.scaleTarget = 0;
+          sfx.play('dissolve');
           if (d.traits.landing === 'steam' && !this.reducedMotion.matches && this.fxVisible(d)) this.steamFrom(d, () => this.fxVisible(d));
         },
         update: (t) => {
@@ -2372,6 +2386,7 @@ export class SushiScene {
         // Lift the model off its kaiten plate into the world; the empty plate clears from the tray.
         this.scene.attach(source.food);
         this.carried.add(source.food);
+        sfx.play('carry');
         source.food.getWorldPosition(from);
         source.food.getWorldQuaternion(fromQ);
         fromS = source.food.getWorldScale(p).x;
@@ -2435,7 +2450,9 @@ export class SushiScene {
   /** Run every queued beat to its end now (state jump). */
   private flushSteps(): void {
     let guard = 0;
-    while (this.steps.length > 0 && guard++ < 50) this.advance(Infinity, 200);
+    sfx.quietly(() => {
+      while (this.steps.length > 0 && guard++ < 50) this.advance(Infinity, 200);
+    });
   }
 
   /* ---------------------------------------------------------------------------------------------
@@ -2532,7 +2549,9 @@ export class SushiScene {
   /** A dish was set down: start its landing response (wobble, settle, clack) and, for soups, a ripple and steam. */
   private land(d: Dish): void {
     d.impact = 0;
-    if (d.traits.landing !== 'steam' || this.reducedMotion.matches || !this.fxVisible(d)) return;
+    if (!this.fxVisible(d)) return;
+    sfx.play(LANDING_SOUND[d.traits.landing], { pitch: (Math.random() - 0.5) * 2 });
+    if (d.traits.landing !== 'steam' || this.reducedMotion.matches) return;
     const b = d.bounds;
     const liquid = b.min.y + (b.max.y - b.min.y) * (d.traits.liquid ?? 0.9);
     const radius = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
@@ -3222,6 +3241,7 @@ export class SushiScene {
     const nextHover = hit && hit !== 'dome' ? hit : null;
     const dome = hit === 'dome';
     if (nextHover !== this.hovered || dome !== this.domeHover) {
+      if (nextHover !== null && nextHover !== this.hovered) sfx.play('hover');
       this.hovered = nextHover;
       this.domeHover = dome;
       this.updateCursor();

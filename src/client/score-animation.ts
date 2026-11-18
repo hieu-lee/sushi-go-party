@@ -8,6 +8,7 @@ import {
 } from "../game/catalog";
 import type { GameView, ScoreItem } from "../game/types";
 import { avatar, dishImage, escape, icon, seatColors } from "./ui";
+import { sfx } from "./sfx";
 
 /*
  * Score presentation. Everything shown here is derived from the authoritative GameView: the tally
@@ -83,6 +84,9 @@ const ROLL = 340;
 const REORDER = 720;
 const CROWN = 950;
 const STEP_BUDGET = 5200;
+/** Reduced motion skips the tally show; a watched final still gets its fanfare after this pause. */
+const CALM_CELEBRATE = 500;
+const STALE_CUE_MS = 400;
 const STEP_MIN = 430;
 const STEP_MAX = 720;
 /** Token counts above which a row tightens its gaps (tokens also shrink to fit). */
@@ -423,20 +427,29 @@ export class ScoreShow {
   private frame = 0;
   private timer: number | undefined;
   private celebrated = false;
+  private beats: number[] = [];
+  private silent = false;
 
   constructor(private readonly hooks: ScoreShowHooks) {}
 
-  track(key: string, plan: TallyPlan | null, animate: boolean): void {
+  /** `live`: the phase change was witnessed. `animate`: also play the tally motion (false under reduced motion). */
+  track(key: string, plan: TallyPlan | null, animate: boolean, live = animate): void {
     if (key !== this.key) {
       this.stop();
       this.key = key;
+      this.silent = false;
       this.celebrated = false;
       this.startedAt = animate && plan ? performance.now() : null;
-      if (this.startedAt !== null && plan?.final)
-        this.timer = window.setTimeout(
-          () => this.celebrate(),
-          plan.celebrateAt,
-        );
+      if (this.startedAt !== null && plan) {
+        this.scheduleSounds(plan);
+        if (plan.final)
+          this.timer = window.setTimeout(
+            () => this.celebrate(),
+            plan.celebrateAt,
+          );
+      } else if (live && plan?.final) {
+        this.timer = window.setTimeout(() => this.celebrate(), CALM_CELEBRATE);
+      }
     }
     this.current = plan;
   }
@@ -453,9 +466,16 @@ export class ScoreShow {
       : performance.now() - this.startedAt;
   }
 
+  /** The page lost track of the table (reconnect): the pending tally still plays out, but without its cues. */
+  silence(): void {
+    this.silent = true;
+    this.clearSounds();
+  }
+
   skip(): void {
     if (this.startedAt === null) return;
     this.startedAt = null;
+    this.clearSounds();
     this.stopFrames();
     this.celebrate();
   }
@@ -463,6 +483,7 @@ export class ScoreShow {
   /** Call after each render: keeps the paint loop running only while a live tally is on screen. */
   attach(root: ParentNode): void {
     this.root = root;
+    if (root.querySelector("[data-tally]") === null) this.clearSounds();
     const live =
       this.current !== null &&
       this.elapsed() < this.current.end &&
@@ -497,6 +518,7 @@ export class ScoreShow {
     this.timer = undefined;
     if (this.celebrated || !this.current?.final) return;
     this.celebrated = true;
+    if (!this.silent) sfx.play("fanfare");
     this.hooks.celebrate(this.current);
   }
 
@@ -505,7 +527,37 @@ export class ScoreShow {
     this.frame = 0;
   }
 
+  /** One bell per tallied dish, climbing a scale so a long tally reads as a tune, then a swoosh for the reorder. */
+  private scheduleSounds(plan: TallyPlan): void {
+    this.clearSounds();
+    const later = (at: number, play: () => void): void => {
+      this.beats.push(
+        window.setTimeout(() => {
+          // A frozen tab delivers timers late: a cue that missed its beat is dropped, not stacked on the rest.
+          if (this.elapsed() <= at + STALE_CUE_MS) play();
+        }, at),
+      );
+    };
+    plan.steps.forEach((step, index) => {
+      const loss = plan.rows.some((row) =>
+        row.tokens.some((token) => token.step === index && token.points < 0),
+      );
+      later(step.at + POP_TO_LAND, () =>
+        sfx.play(loss ? "penalty" : step.dessert ? "dessertTally" : "tally", {
+          pitch: Math.min(index, 14),
+        }),
+      );
+    });
+    later(plan.reorderAt, () => sfx.play("swoosh"));
+  }
+
+  private clearSounds(): void {
+    for (const beat of this.beats) window.clearTimeout(beat);
+    this.beats = [];
+  }
+
   private stop(): void {
+    this.clearSounds();
     this.stopFrames();
     window.clearTimeout(this.timer);
     this.timer = undefined;
