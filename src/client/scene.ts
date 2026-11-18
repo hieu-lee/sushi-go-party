@@ -17,6 +17,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DISHES, isDishKey } from '../game/catalog';
 import { createFood, disposeFoodResources, foodBounds, foodOutlines, normalizeFoodKey, OUTLINE_STEPS, releaseFood, type FoodOutline } from './food';
+import { lookFromCursor } from './look';
 import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
@@ -195,6 +196,9 @@ function pathAt(sIn: number, offset = 0): PathPoint {
 /* ------------------------------------------------------------------------------------------------
  * Small helpers
  * ---------------------------------------------------------------------------------------------- */
+
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+const AXIS_Y = new THREE.Vector3(0, 1, 0);
 
 const damp = (current: number, target: number, lambda: number, dt: number): number => THREE.MathUtils.damp(current, target, lambda, dt);
 
@@ -422,6 +426,13 @@ export class SushiScene {
   private readonly camPos = new THREE.Vector3(0, 2.5, 9);
   private readonly camLook = new THREE.Vector3(0, 0, 4);
   private readonly parallax = new THREE.Vector2();
+  /** Where the cursor asks the player to look (see look.ts) and the view now; radians. */
+  private readonly lookGoal = { yaw: 0, pitch: 0 };
+  private readonly look = { yaw: 0, pitch: 0 };
+  /** The camera's pose before the look turn: the hand holding the sticks stays at the seat while the view turns. */
+  private readonly seatCamera = new THREE.Matrix4();
+  private readonly lookQ = new THREE.Quaternion();
+  private readonly lookP = new THREE.Quaternion();
 
   /** The DOM paper menu is open over the table: nothing on it can be picked or hovered. */
   private menuOpen = false;
@@ -2918,7 +2929,7 @@ export class SushiScene {
 
   /** Where the hand holding the sticks is: low and right, just in front of the camera. */
   private handPoint(): THREE.Vector3 {
-    const m = this.camera.matrixWorld.elements;
+    const m = this.seatCamera.elements;
     const right = this.handR3.set(m[0] ?? 1, m[1] ?? 0, m[2] ?? 0);
     const up = this.handU3.set(m[4] ?? 0, m[5] ?? 1, m[6] ?? 0);
     const back = this.handB3.set(m[8] ?? 0, m[9] ?? 0, m[10] ?? 1);
@@ -3089,6 +3100,13 @@ export class SushiScene {
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
     this.camera.updateMatrixWorld();
+    this.seatCamera.copy(this.camera.matrixWorld);
+    if (this.look.yaw !== 0 || this.look.pitch !== 0) {
+      this.lookQ.setFromAxisAngle(AXIS_Y, this.look.yaw);
+      this.lookP.setFromAxisAngle(AXIS_X, this.look.pitch);
+      this.camera.quaternion.premultiply(this.lookQ).multiply(this.lookP);
+      this.camera.updateMatrixWorld();
+    }
   }
 
   /**
@@ -3141,6 +3159,19 @@ export class SushiScene {
     }
     const targetPx = this.parallaxTarget.clone().multiplyScalar(motion * (idleNow ? 1 : 0.35));
     this.parallax.lerp(targetPx, 1 - Math.exp(-3 * dt));
+    // Mouse look: the view turns from the seat. The idle hero shot keeps its fixed framing and a table that has just
+    // started does not inherit the cursor's place from the home screen. Reduced motion keeps the view still.
+    const looking = !idleNow && motion > 0;
+    if (!looking) {
+      this.lookGoal.yaw = this.look.yaw = 0;
+      this.lookGoal.pitch = this.look.pitch = 0;
+    }
+    this.look.yaw = damp(this.look.yaw, this.lookGoal.yaw, 9, dt);
+    this.look.pitch = damp(this.look.pitch, this.lookGoal.pitch, 9, dt);
+    if (Math.abs(this.look.yaw - this.lookGoal.yaw) < 1e-4 && Math.abs(this.look.pitch - this.lookGoal.pitch) < 1e-4) {
+      this.look.yaw = this.lookGoal.yaw;
+      this.look.pitch = this.lookGoal.pitch;
+    } else this.cameraMoving = true;
     const sway = idleNow ? Math.sin(this.time * 0.25) * 0.08 * motion : 0;
     this.parallax.x += sway * dt;
     this.applyCamera(1 - Math.exp(-(motion ? 2.6 : 30) * dt));
@@ -3191,10 +3222,20 @@ export class SushiScene {
     // motion (no parallax) or when the renderer is too slow for ambient motion (see needsContinuous), where the camera
     // takes the latest target on the next frame something else asks for.
     const onWindowMove = (e: PointerEvent): void => {
-      this.parallaxTarget.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+      const x = (e.clientX / window.innerWidth) * 2 - 1, y = -(e.clientY / window.innerHeight) * 2 + 1;
+      this.parallaxTarget.set(x, y);
+      // Looking around follows the mouse over the table only: moving on to the dock or a panel keeps the view where it is.
+      if (e.pointerType === 'touch' || e.target !== el) return;
+      this.turnTo(x, y);
     };
     window.addEventListener('pointermove', onWindowMove, { passive: true });
     this.disposers.push(() => window.removeEventListener('pointermove', onWindowMove));
+    // The mouse left the window: face the table again rather than stay turned to the edge it left by.
+    const onLeave = (e: MouseEvent): void => {
+      if (!e.relatedTarget) this.turnTo(0, 0);
+    };
+    document.documentElement.addEventListener('mouseleave', onLeave);
+    this.disposers.push(() => document.documentElement.removeEventListener('mouseleave', onLeave));
     const onVisibility = (): void => {
       if (document.hidden) {
         this.running = false;
@@ -3213,6 +3254,15 @@ export class SushiScene {
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(this.container);
     this.disposers.push(() => ro.disconnect());
+  }
+
+  private turnTo(x: number, y: number): void {
+    if (this.idle() || this.reducedMotion.matches) return;
+    const next = lookFromCursor(x, y);
+    if (next.yaw === this.lookGoal.yaw && next.pitch === this.lookGoal.pitch) return;
+    this.lookGoal.yaw = next.yaw;
+    this.lookGoal.pitch = next.pitch;
+    this.requestFrame();
   }
 
   private pick(): string | 'dome' | null {

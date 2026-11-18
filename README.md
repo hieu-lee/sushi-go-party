@@ -30,6 +30,8 @@ Open your covered tray, choose a dish, and confirm. Everyone reveals together, t
 
 Sound effects are synthesized in the browser (no audio files): trays lifting, dishes landing, the belt passing, reveals, special actions, the score tally and the winner fanfare. They start after your first click or key press. Use the speaker button on the home screen, or the ⋯ menu at a table, to turn them off; the choice is remembered.
 
+Move the mouse to look around from your seat: toward a window edge to turn to your neighbours, across the belt or up at the lanterns, and the middle of the window to face your tray. The view stays put while the pointer is over the dock or a panel. Touch screens and reduced-motion settings keep the fixed view.
+
 Keyboard users can tab through the available dishes and controls. Escape closes the menu. The app respects reduced-motion preferences.
 
 ## Development checks
