@@ -277,7 +277,7 @@ export async function verifyChangePickBeforeReveal({ turn = 2 } = {}) {
  * their own RoomConnection (a real socket each, in-memory identity). Run it on the host's lobby page.
  * Checks, with the table size changing under the host:
  *  * presets that need more or fewer seats are disabled (a lone host cannot pick Master Menu);
- *  * a custom menu is built from the custom dialog, shown as the dish strip, and "Custom menu" is selected;
+ *  * a custom menu is built in the menu planner, shown dish by dish with each dish's effect, and named "House special";
  *  * a seat leaving makes the spoon menu illegal: the reason shows, Start is disabled, Apply is disabled,
  *    the now-illegal dish can still be deselected, then the menu becomes legal and startable again;
  *  * 7 seats make Menu / Special Order illegal and the preset list reflects 6- and 8-seat limits.
@@ -323,18 +323,35 @@ export async function verifyLobbyMenuRules() {
     while (guests.length > n) await retire(guests.pop());
     await until(() => q(".lobby-players")?.getAttribute("aria-label")?.startsWith(`Players, ${n + 1} of`), `lobby shows ${n + 1} seats`);
   };
-  const presets = () => Object.fromEntries([...q("#preset-select").options].filter((o) => o.value !== "custom").map((o) => [o.text.split(" ·")[0], !o.disabled]));
-  const strip = () => [...root.querySelectorAll(".menu-strip li")].map((li) => li.textContent);
+  const dlg = () => q('[data-dialog="custom"]');
+  const openPlanner = async () => {
+    if (!dlg()) q('[data-action="open-custom"]').click();
+    return until(dlg, "menu planner");
+  };
+  const closePlanner = async () => {
+    dlg()?.querySelector('[data-action="close-custom"]').click();
+    await until(() => !dlg(), "menu planner closed");
+  };
+  // The planner's set menus, by name: whether each can be picked at this table size.
+  const presets = async () => {
+    await openPlanner();
+    const fits = Object.fromEntries([...dlg().querySelectorAll('[data-action="pick-preset"]')].map((b) => [b.querySelector(".preset-head b").textContent, !b.disabled]));
+    await closePlanner();
+    return fits;
+  };
+  // Tonight's menu in the lobby: every dish name, each shown with its effect.
+  const strip = () => [...root.querySelectorAll(".menu-dish")].map((li) => li.querySelector("b").textContent);
+  const explained = () => [...root.querySelectorAll(".menu-dish")].every((li) => li.querySelector(".menu-dish-rule")?.textContent && li.querySelector(".dish-tag")?.textContent);
   const notes = () => [...root.querySelectorAll(".lobby-note")].map((n) => n.textContent);
   const start = () => q('[data-action="start"]');
-  const selected = () => q("#preset-select").selectedOptions[0].text;
+  const selected = () => q(".tonights-menu h3").textContent;
   const choosePreset = async (name) => {
-    const select = q("#preset-select");
-    select.value = [...select.options].find((o) => o.text.startsWith(name)).value;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    await until(() => selected().startsWith(name) && !root.classList.contains("connecting"), `preset ${name} applied`);
+    await openPlanner();
+    [...dlg().querySelectorAll('[data-action="pick-preset"]')].find((b) => b.querySelector(".preset-head b").textContent === name).click();
+    await until(() => dlg().querySelector('.preset-card[aria-pressed="true"] .preset-head b')?.textContent === name, `preset ${name} chosen`);
+    dlg().querySelector('[data-action="apply-custom"]').click();
+    await until(() => !dlg() && selected() === name && !root.classList.contains("connecting"), `preset ${name} applied`);
   };
-  const dlg = () => q('[data-dialog="custom"]');
   const dish = (action, key) => dlg().querySelector(`[data-action="${action}"][data-key="${key}"]`);
   const result = {};
   const checks = [];
@@ -342,18 +359,19 @@ export async function verifyLobbyMenuRules() {
 
   try {
     await seat(0);
-    result.alone = presets();
+    result.alone = await presets();
     check("lone host cannot pick spoon presets", !result.alone["Master Menu"] && !result.alone["Big Banquet"] && result.alone["My First Meal"], result.alone);
 
     await seat(2);
-    result.three = presets();
+    result.three = await presets();
     check("three seats enable spoon presets", result.three["Master Menu"] && result.three["Points Platter"], result.three);
     await choosePreset("Master Menu");
     check("preset menu strip shows spoon and takeout", strip().includes("Spoon") && strip().includes("Takeout Box"), strip());
+    check("every dish on tonight's menu says what it does", strip().length === 8 && explained(), strip());
     check("start enabled for a legal menu", !start().disabled, notes());
 
-    q('[data-action="open-custom"]').click();
-    await until(dlg, "custom dialog");
+    await openPlanner();
+    check("every planner dish tile shows its effect", [...dlg().querySelectorAll(".dish-tile")].every((t) => t.querySelector(".dish-tile-rule")?.textContent && t.querySelector(".dish-tag")?.textContent));
     check("custom dialog opens on the current menu", dish("dish-roll", "temaki").getAttribute("aria-pressed") === "true");
     dish("dish-roll", "uramaki").click();
     await sleep(40);
@@ -365,16 +383,30 @@ export async function verifyLobbyMenuRules() {
     await sleep(40);
     const applyBox = dlg().querySelector('[data-action="apply-custom"]').getBoundingClientRect();
     check("apply control is on screen without scrolling", applyBox.bottom <= innerHeight && applyBox.top >= 0, applyBox.toJSON());
-    check("category counts shown", [...dlg().querySelectorAll(".custom-section span:last-child")].map((s) => s.textContent).join("|") === "pick 1 · 1/1|pick 3 · 3/3|pick 2 · 2/2|pick 1 · 1/1");
+    {
+      // A pick redraws the planner: it must stay where the host scrolled to.
+      const body = dlg().querySelector(".planner-body");
+      body.scrollTop = body.scrollHeight;
+      const scrolled = body.scrollTop;
+      const nodes = dlg().querySelector(".planner-body");
+      dish("dish-dessert", "green-tea-ice-cream").click();
+      await sleep(40);
+      const after = dlg().querySelector(".planner-body").scrollTop;
+      const redrawn = dlg().querySelector(".planner-body") !== nodes;
+      dish("dish-dessert", "pudding").click();
+      await sleep(40);
+      check("a pick keeps the planner's scroll position", scrolled > 0 && redrawn && Math.abs(after - scrolled) < 2, { scrolled, after, redrawn });
+    }
+    check("category counts shown", [...dlg().querySelectorAll(".course-count")].map((s) => s.textContent).join("|") === "1/1|3/3|2/2|1/1");
+    check("an edited menu is no longer a set menu", !dlg().querySelector('.preset-card[aria-pressed="true"]'));
     dlg().querySelector('[data-action="apply-custom"]').click();
-    await until(() => !dlg() && selected() === "Custom menu", "custom applied");
+    await until(() => !dlg() && selected() === "House special", "custom applied");
     check("custom menu strip", ["Nigiri", "Uramaki", "Edamame", "Spoon", "Menu", "Pudding"].every((name) => strip().includes(name)), strip());
 
     await seat(1);
     result.twoSeats = { notes: notes(), startDisabled: start().disabled };
     check("illegal menu after a seat leaves explains why", notes().some((n) => /Spoon|Edamame/.test(n)) && start().disabled, result.twoSeats);
-    q('[data-action="open-custom"]').click();
-    await until(dlg, "custom dialog again");
+    await openPlanner();
     const spoon = dish("dish-special", "spoon");
     check("illegal selected dish stays deselectable", spoon.getAttribute("aria-pressed") === "true" && !spoon.disabled);
     check("apply disabled with reason while illegal", dlg().querySelector('[data-action="apply-custom"]').disabled && dlg().querySelector(".choice-error"), dlg().innerText);
@@ -393,12 +425,13 @@ export async function verifyLobbyMenuRules() {
     check("legal menu is startable again", !start().disabled && notes().length === 0, notes());
 
     await seat(6);
-    result.seven = presets();
+    result.seven = await presets();
     check("seven seats block menu and special order presets", !result.seven["Party Sampler"] && !result.seven["Dinner for Two"] && !result.seven["Points Platter"] && result.seven["Big Banquet"], result.seven);
     await choosePreset("Big Banquet");
     check("six-to-eight menu is startable at seven", !start().disabled, notes());
     await seat(1);
-    check("back to two seats re-enables the small presets", presets()["Dinner for Two"] === true && presets()["Big Banquet"] === false, presets());
+    const two = await presets();
+    check("back to two seats re-enables the small presets", two["Dinner for Two"] === true && two["Big Banquet"] === false, two);
   } catch (error) {
     check("lobby flow completed", false, String(error?.message ?? error));
   } finally {

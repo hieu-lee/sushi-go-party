@@ -5,10 +5,12 @@ import {
   PRESET_MENUS,
   DEFAULT_MENU,
   dishName,
+  handSizeFor,
   menuDishKeys,
+  TOTAL_ROUNDS,
   validateMenu,
 } from "../game/catalog";
-import type { DishCategory, DishKey, Menu, PresetMenu } from "../game/catalog";
+import type { DishKey, Menu } from "../game/catalog";
 import type { PickAction } from "../game/actions";
 import type {
   BonusCall,
@@ -55,6 +57,7 @@ import {
   paperMenu,
 } from "./ui";
 import type { MenuDish } from "./ui";
+import { menuPlanner, tonightsMenu } from "./menu-planner";
 import { VoiceChat } from "./voice";
 import type { VoiceState } from "./voice";
 
@@ -82,20 +85,6 @@ function menuDishes(menu: Menu): MenuDish[] {
     description: DISHES[type].scoring,
     color: DISHES[type].color,
   }));
-}
-
-function menuKey(menu: Menu): string {
-  return JSON.stringify([
-    menu.roll,
-    [...menu.appetizers].sort(),
-    [...menu.specials].sort(),
-    menu.dessert,
-  ]);
-}
-
-function presetFor(menu: Menu): PresetMenu | undefined {
-  const key = menuKey(menu);
-  return PRESET_MENUS.find((preset) => menuKey(preset.menu) === key);
 }
 
 function normalizeCode(raw: string): string {
@@ -777,16 +766,6 @@ function landing(connectionState: Readonly<ConnectionState>): string {
   );
 }
 
-function menuStrip(menu: Menu): string {
-  const dishes = menuDishKeys(menu)
-    .map(
-      (type) =>
-        `<li title="${escape(DISHES[type].name)}">${dishChip(type)}<span class="sr-only">${escape(DISHES[type].name)}</span></li>`,
-    )
-    .join("");
-  return `<ul class="menu-strip" aria-label="Tonight's dishes">${dishes}</ul>`;
-}
-
 function lobby(room: RoomView): string {
   const isHost = room.hostId === room.selfId;
   const count = room.players.length;
@@ -796,34 +775,27 @@ function lobby(room: RoomView): string {
     count < MIN_PLAYERS
       ? "Waiting for at least one more friend."
       : validateMenu(room.menu, count);
-  const preset = presetFor(room.menu);
   const seats = room.players
     .map((p, i) => {
       const host = p.id === room.hostId;
       const label = `${p.name}${p.id === room.selfId ? " (you)" : ""}${host ? ", host" : ""}${p.connected ? "" : ", offline"}`;
-      return `<span role="listitem" aria-label="${escape(label)}" title="${escape(label)}"${p.connected ? "" : ' class="offline"'}>${avatar(p.name, i, host ? "host" : "", p.avatar)}</span>`;
+      return `<li aria-label="${escape(label)}" class="lobby-seat${p.connected ? "" : " offline"}">${avatar(p.name, i, host ? "host" : "", p.avatar)}<span class="lobby-name">${escape(p.name)}</span>${p.id === room.selfId ? `<small>you</small>` : ""}${p.connected ? "" : `<small class="offline-tag">offline</small>`}${host ? `<span class="lobby-host" title="Host">${icon("crown")}</span>` : ""}</li>`;
     })
     .join("");
-  const vacant = Array.from(
-    { length: MAX_PLAYERS - count },
-    () => `<span class="avatar vacant" aria-hidden="true">+</span>`,
-  ).join("");
-  const presetOptions = PRESET_MENUS.map((p) => {
-    const fits = seatCount >= p.players.min && seatCount <= p.players.max;
-    return `<option value="${escape(p.id)}"${preset?.id === p.id ? " selected" : ""}${fits ? "" : " disabled"}>${escape(p.name)}${fits ? "" : ` · ${p.players.min}–${p.players.max}`}</option>`;
-  }).join("");
-  const picker = isHost
-    ? `<div class="preset-picker"><label for="preset-select">Menu</label><div class="lobby-menu-name"><select id="preset-select" data-change="preset"><option value="custom"${preset ? "" : " selected"} disabled>Custom menu</option>${presetOptions}</select>${button({ action: "open-custom", label: "Build a custom menu", cls: "icon-button tip", body: icon("menu") })}</div></div>`
-    : `<div class="preset-picker"><label>Menu</label><div class="lobby-menu-name"><strong>${escape(preset?.name ?? "Custom menu")}</strong>${button({ action: "open-menu", label: "Show the menu", cls: "icon-button tip", body: icon("menu") })}</div></div>`;
+  const open = MAX_PLAYERS - count;
+  const vacant = open > 0 ? `<p class="lobby-open">${open} ${open === 1 ? "seat" : "seats"} open · share the invite link</p>` : "";
+  const change = isHost
+    ? button({ action: "open-custom", label: "Change the menu", cls: "secondary change-menu", body: `${icon("menu")} Change menu` })
+    : `<p class="menu-host-note">${icon("crown")} ${escape(nameOf(room, room.hostId))} chooses the menu</p>`;
   const notes = [problem, startProblem !== problem ? startProblem : ""].filter(
     Boolean,
   );
   const startButton = isHost
     ? `<button class="primary coral" type="button" data-action="start"${startProblem ? " disabled" : ""}>${icon("arrow")} Start dinner</button>`
     : `<p class="room-meta" role="status">${icon("crown")} Waiting for ${escape(nameOf(room, room.hostId))} to start</p>`;
-  return `<section class="host-panel lobby" aria-label="Table ${escape(room.code)}"><div class="room-code" aria-label="Table code ${escape(room.code.split("").join(" "))}"><small>Table</small>${escape(room.code)}</div><div class="lobby-players" role="list" aria-label="Players, ${count} of ${MAX_PLAYERS}">${seats}${vacant}</div>
-  <div class="copy-row">${button({ action: "copy-link", label: "Copy invite link", cls: "secondary", body: `${icon("link")} Invite link` })}</div>${picker}${menuStrip(room.menu)}
-  ${notes.map((n) => `<p class="lobby-note" role="status">${escape(n)}</p>`).join("")}<div class="lobby-start">${startButton}</div></section>`;
+  return `<section class="host-panel lobby" data-scroll-key="lobby" aria-label="Table ${escape(room.code)}"><div class="lobby-side" data-scroll-key="lobby-side"><div class="room-code" aria-label="Table code ${escape(room.code.split("").join(" "))}"><small>Table</small>${escape(room.code)}</div><ul class="lobby-players" aria-label="Players, ${count} of ${MAX_PLAYERS}">${seats}</ul>${vacant}
+  <div class="copy-row">${button({ action: "copy-link", label: "Copy invite link", cls: "secondary", body: `${icon("link")} Invite link` })}</div>
+  ${notes.map((n) => `<p class="lobby-note" role="status">${escape(n)}</p>`).join("")}<div class="lobby-start"><p class="lobby-facts">${TOTAL_ROUNDS} rounds · ${handSizeFor(seatCount)} cards dealt each round · desserts count at the end</p>${startButton}</div></div>${tonightsMenu(room.menu, change)}</section>`;
 }
 
 function seatbar(room: RoomView, game: GameView): Region {
@@ -1214,33 +1186,6 @@ function scoreDialog(room: RoomView, game: GameView): Region {
   return tally.settled ? region(html) : { html, key: card(at(0)) };
 }
 
-function customDialog(room: RoomView): string {
-  const draft = ui.customDraft;
-  const count = playerCountForMenu(room);
-  const group = (
-    title: string,
-    size: number,
-    category: DishCategory,
-    selected: readonly string[],
-    action: string,
-  ) => {
-    const buttons = DISH_KEYS.filter((key) => DISHES[key].category === category)
-      .map((key) => {
-        const info = DISHES[key];
-        const on = selected.includes(key);
-        const blocked = (count < info.minPlayers || count > info.maxPlayers) && !on;
-        const illegal = count < info.minPlayers || count > info.maxPlayers;
-        return `<button type="button" data-action="${action}" data-key="${key}" aria-pressed="${on}" class="${on ? "selected" : ""}"${blocked ? " disabled" : ""} title="${escape(illegal ? `${info.minPlayers}–${info.maxPlayers} players only` : info.scoring)}">${escape(info.name)}</button>`;
-      })
-      .join("");
-    return `<div class="custom-section"><span>${title}</span><span>pick ${size} · ${selected.length}/${size}</span></div><div class="custom-grid" role="group" aria-label="${title}">${buttons}</div>`;
-  };
-  const problem = validateMenu(draft, count);
-  const groups = `${group("Rolls", 1, "roll", [draft.roll], "dish-roll")}${group("Appetizers", 3, "appetizer", draft.appetizers, "dish-appetizer")}${group("Specials", 2, "special", draft.specials, "dish-special")}${group("Dessert", 1, "dessert", [draft.dessert], "dish-dessert")}`;
-  const body = `<div class="scroll-content">${groups}</div>${problem ? `<p class="choice-error" role="status">${escape(problem)}</p>` : ""}<div class="actions"><button class="secondary" type="button" data-action="close-custom">Cancel</button><button class="primary coral" type="button" data-action="apply-custom"${problem ? " disabled" : ""}>${icon("check")} Use this menu</button></div>`;
-  return `<div class="modal-shade"><section class="choice-card" style="width:520px" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="custom" data-panel><h2 id="dlg-title" tabindex="-1">${icon("menu")} Build the menu</h2>${body}</section></div>`;
-}
-
 function leaveDialog(room: RoomView): string {
   const inGame = room.game !== null && room.game.phase !== "finished";
   return dialogShell(
@@ -1299,7 +1244,7 @@ function dialogRegion(id: DialogId | null, room: RoomView | null): Region {
     case "voice":
       return region(voiceDialog());
     case "custom":
-      return region(room ? customDialog(room) : "");
+      return region(room ? menuPlanner(ui.customDraft, playerCountForMenu(room)) : "");
     case "menu":
       return region(
         paperMenu(menuDishes(room?.game?.menu ?? room?.menu ?? DEFAULT_MENU)),
@@ -1438,6 +1383,25 @@ function patchUi(next: readonly Region[]): void {
   shown = out;
 }
 
+/**
+ * Scroll offsets of the scroll areas marked data-scroll-key (the lobby's columns, the menu planner's body and set
+ * menus): a region parsed again would otherwise jump back to the top (or the first set menu) on every pick or join.
+ */
+function captureScrolls(): Map<string, { el: Element; top: number; left: number }> {
+  const out = new Map<string, { el: Element; top: number; left: number }>();
+  for (const el of uiEl.querySelectorAll<HTMLElement>("[data-scroll-key]")) out.set(el.dataset.scrollKey ?? "", { el, top: el.scrollTop, left: el.scrollLeft });
+  return out;
+}
+
+function restoreScrolls(before: Map<string, { el: Element; top: number; left: number }>): void {
+  for (const el of uiEl.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
+    const was = before.get(el.dataset.scrollKey ?? "");
+    if (!was || was.el === el) continue;
+    el.scrollTop = was.top;
+    el.scrollLeft = was.left;
+  }
+}
+
 /** Same rail and seat count: only the seats whose markup changed are parsed and swapped in place. */
 function patchSeats(was: ShownRegion, want: Region): boolean {
   const rail = was.nodes[0];
@@ -1532,7 +1496,9 @@ function render(): void {
       : "";
   const screenClassName = `${screenClass}${ui.busy ? " connecting" : ""}`;
   if (uiEl.className !== screenClassName) uiEl.className = screenClassName;
+  const scrolls = captureScrolls();
   patchUi([...screen, region(banner), dialogRegion(dialog, room)]);
+  restoreScrolls(scrolls);
   const seatRail = uiEl.querySelector(".seatbar");
   if (seatRail && seatRail !== railBefore) seatRail.scrollLeft = seatScroll;
   if (dialog !== null && wasOpen === dialog)
@@ -1970,6 +1936,12 @@ const handlers = {
     ui.customOpen = false;
     render();
   },
+  "pick-preset": (el) => {
+    const preset = PRESET_MENUS.find((p) => p.id === el.dataset.key);
+    if (!preset) return;
+    ui.customDraft = structuredClone(preset.menu);
+    render();
+  },
   "dish-roll": (el) => {
     toggleDish("roll", el.dataset.key ?? "");
     render();
@@ -2162,6 +2134,7 @@ const SOUND_OWNED = new Set<ActionName>([
   "inspect-plate",
   "close-plate",
   "open-custom",
+  "pick-preset",
   "close-custom",
   "apply-custom",
   "open-scores",
@@ -2239,10 +2212,7 @@ uiEl.addEventListener("change", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLSelectElement)) return;
   const kind = target.dataset.change;
-  if (kind === "preset") {
-    const preset = PRESET_MENUS.find((p) => p.id === target.value);
-    if (preset) void run(() => connection.setMenu(preset.menu));
-  } else if (kind === "copy-target") {
+  if (kind === "copy-target") {
     ui.copyId = target.value;
     render();
   }
