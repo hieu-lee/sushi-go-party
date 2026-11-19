@@ -30,6 +30,10 @@ export const COUNTER_INNER = BELT_W / 2 + 0.14;
 export const COUNTER_OUTER = COUNTER_INNER + COUNTER_DEPTH;
 const FLOOR_Y = -1.6;
 const BACK_Z = -12;
+/** The wall behind the guests (front of house). */
+export const FRONT_Z = 17;
+/** Underside of the ceiling boards. */
+export const CEILING_Y = 7.45;
 const ISLAND_TOP = COUNTER_Y + 0.02;
 export const PALETTE = { emerald: '#1f5e4f', ivory: '#f5eedd', coral: '#d9603f', wood: '#d9b48a', cream: '#efe4cc' } as const;
 
@@ -910,6 +914,16 @@ const MATERIALS = {
   straw: () => new THREE.MeshStandardMaterial({ map: canvasTex(128, 128, strawDraw), roughness: 0.9 }),
   towel: () => new THREE.MeshStandardMaterial({ color: '#f7f3ea', roughness: 0.95 }),
   cushion: () => new THREE.MeshStandardMaterial({ map: canvasTex(128, 128, cushionDraw), roughness: 0.9 }),
+  runner: () => new THREE.MeshStandardMaterial({ map: canvasTex(192, 512, runnerDraw), roughness: 0.95 }),
+  tatami: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, tatamiDraw), roughness: 0.85 }),
+  tataki: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, tatakiDraw), roughness: 0.9 }),
+  street: () => new THREE.MeshBasicMaterial({ map: canvasTex(512, 256, streetDraw), toneMapped: false, fog: false }),
+  fuda: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, fudaDraw), roughness: 0.75 }),
+  kanban: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, kanbanDraw), roughness: 0.55 }),
+  norenFront: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, norenDraw), roughness: 0.9, side: THREE.DoubleSide }),
+  chochinIvory: () => chochinMaterial(PALETTE.ivory, 0.7),
+  chochinCoral: () => chochinMaterial(PALETTE.coral, 0.9),
+  neko: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, nekoDraw), roughness: 0.24 }),
 } satisfies Record<string, () => THREE.Material>;
 
 export type MaterialName = keyof typeof MATERIALS;
@@ -1105,6 +1119,211 @@ function strawDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
 
 function cushionDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   seigaiha(ctx, 0, 0, w, h, 16, '#2a7262', PALETTE.emerald);
+}
+
+/** One tile holds two tatami mats side by side: rush weave along the mat, dark cloth borders on the long edges. */
+function tatamiDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const r = rng(151);
+  for (let m = 0; m < 2; m++) {
+    const x0 = (m * w) / 2, mw = w / 2;
+    ctx.fillStyle = m ? '#cdc185' : '#c7bd80';
+    ctx.fillRect(x0, 0, mw, h);
+    for (let x = x0; x < x0 + mw; x += 2) {
+      ctx.fillStyle = r() > 0.5 ? 'rgba(120,108,52,0.2)' : 'rgba(252,242,196,0.18)';
+      ctx.fillRect(x, 0, 1, h);
+    }
+    ctx.fillStyle = 'rgba(110,98,48,0.12)';
+    for (let y = 0; y < h; y += 4) ctx.fillRect(x0, y, mw, 1);
+    ctx.fillStyle = '#22382f';
+    ctx.fillRect(x0, 0, 6, h);
+    ctx.fillRect(x0 + mw - 6, 0, 6, h);
+  }
+  ctx.fillStyle = 'rgba(80,62,30,0.4)';
+  ctx.fillRect(0, 0, w, 1);
+}
+
+/** Woven runner from the entrance to the counter: emerald field, ivory and coral borders, wave bands at both ends. */
+function runnerDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.fillStyle = PALETTE.emerald;
+  ctx.fillRect(0, 0, w, h);
+  const r = rng(197);
+  for (let y = 0; y < h; y += 2) {
+    ctx.fillStyle = r() > 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.05)';
+    ctx.fillRect(0, y, w, 1);
+  }
+  for (const y of [0, h - 44]) seigaiha(ctx, 10, y + 6, w - 20, 32, 10, '#2a7262', PALETTE.ivory);
+  ctx.strokeStyle = PALETTE.ivory;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 4, w - 12, h - 8);
+  ctx.strokeStyle = PALETTE.coral;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(13, 46, w - 26, h - 92);
+}
+
+/** Genkan paving: rounded granite setts in dark mortar. */
+function tatakiDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.fillStyle = '#57524b';
+  ctx.fillRect(0, 0, w, h);
+  const r = rng(157);
+  const n = 4, s = w / n;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const t = 0.82 + r() * 0.26;
+      ctx.fillStyle = `rgb(${Math.round(160 * t)},${Math.round(152 * t)},${Math.round(138 * t)})`;
+      ctx.beginPath();
+      ctx.roundRect(i * s + 3 + r() * 3, j * s + 3 + r() * 3, s - 8 - r() * 3, s - 8 - r() * 3, 8 + r() * 10);
+      ctx.fill();
+    }
+  }
+  for (let i = 0; i < 900; i++) {
+    ctx.fillStyle = r() > 0.5 ? 'rgba(40,36,32,0.25)' : 'rgba(255,250,240,0.18)';
+    ctx.fillRect(r() * w, r() * h, 1.5, 1.5);
+  }
+}
+
+/**
+ * The lane outside at night, as one picture plane behind every front opening: world x in [-8, 8] maps to
+ * u = (8 - x) / 16 (the view faces +z) and world y in [FLOOR_Y, FLOOR_Y + 8] to v. Deep blue-black: rooflines against
+ * a faintly moonlit sky, shuttered houses across the lane with a few distant warm specks, a dim sheen on the paving.
+ */
+function streetDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.3);
+  sky.addColorStop(0, '#060912');
+  sky.addColorStop(1, '#111a2b');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h * 0.3);
+  const r = rng(163);
+  for (let i = 0; i < 18; i++) {
+    ctx.fillStyle = `rgba(170,185,215,${0.15 + r() * 0.25})`;
+    ctx.fillRect(r() * w, r() * h * 0.16, 1, 1);
+  }
+  const base = h * 0.8;
+  for (let x = -24; x < w; ) {
+    const bw = 104 + r() * 64;
+    const roof = h * (0.12 + r() * 0.09);
+    ctx.fillStyle = r() > 0.5 ? '#0b0d15' : '#0e1019';
+    ctx.fillRect(x, roof, bw, base - roof);
+    ctx.fillStyle = '#05060b';
+    ctx.fillRect(x - 6, roof - 5, bw + 12, 9);
+    ctx.fillRect(x - 4, h * 0.45, bw + 8, 6);
+    ctx.fillStyle = 'rgba(120,140,175,0.12)';
+    ctx.fillRect(x - 6, roof - 6, bw + 12, 1.5);
+    // Shuttered lattice fronts: just a hint of slats.
+    ctx.fillStyle = 'rgba(70,80,105,0.18)';
+    for (let lx = x + bw * 0.1; lx < x + bw * 0.6; lx += 4) ctx.fillRect(lx, h * 0.52, 1.5, h * 0.2);
+    if (r() > 0.55) {
+      ctx.fillStyle = 'rgba(200,140,70,0.55)';
+      ctx.fillRect(x + bw * (0.25 + r() * 0.5), roof + 14 + r() * 20, 3, 2);
+    }
+    x += bw;
+  }
+  const lane = ctx.createLinearGradient(0, base, 0, h);
+  lane.addColorStop(0, '#07080e');
+  lane.addColorStop(1, '#10131c');
+  ctx.fillStyle = lane;
+  ctx.fillRect(0, base, w, h - base);
+  ctx.fillStyle = 'rgba(120,140,180,0.06)';
+  for (let i = 0; i < 10; i++) {
+    ctx.beginPath();
+    ctx.ellipse(r() * w, base + 8 + r() * (h - base - 16), 16 + r() * 24, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** A loose brushed character: a few horizontal, vertical, sweeping and dot strokes around (cx, cy). */
+function brushGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, r: () => number, ink: string): void {
+  ctx.strokeStyle = ink;
+  ctx.lineCap = 'round';
+  const strokes = 3 + Math.floor(r() * 3);
+  for (let i = 0; i < strokes; i++) {
+    const kind = Math.floor(r() * 4);
+    ctx.lineWidth = s * (0.08 + r() * 0.06);
+    ctx.beginPath();
+    if (kind === 0) {
+      const y = cy + (r() - 0.5) * s * 0.8;
+      ctx.moveTo(cx - s * 0.42 * (0.5 + r() * 0.5), y);
+      ctx.quadraticCurveTo(cx, y - s * 0.08, cx + s * 0.42 * (0.5 + r() * 0.5), y + s * 0.04);
+    } else if (kind === 1) {
+      const x = cx + (r() - 0.5) * s * 0.6;
+      ctx.moveTo(x, cy - s * 0.45);
+      ctx.lineTo(x + s * 0.03, cy + s * 0.45 * (0.4 + r() * 0.6));
+    } else if (kind === 2) {
+      ctx.moveTo(cx + (r() - 0.3) * s * 0.3, cy - s * 0.3);
+      ctx.quadraticCurveTo(cx - s * 0.1, cy + s * 0.1, cx - s * 0.42, cy + s * 0.4);
+    } else {
+      const x = cx + (r() - 0.5) * s * 0.6, y = cy + (r() - 0.5) * s * 0.6;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + s * 0.1, y + s * 0.12);
+    }
+    ctx.stroke();
+  }
+}
+
+/** Eight hinoki menu tags (o-shinagaki fuda) side by side: brushed dish names and a vermilion price. */
+function fudaDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const r = rng(167);
+  const n = 8, tw = w / n;
+  for (let i = 0; i < n; i++) {
+    const x0 = i * tw;
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#f1dfb8');
+    g.addColorStop(1, '#ddc190');
+    ctx.fillStyle = g;
+    ctx.fillRect(x0, 0, tw, h);
+    ctx.strokeStyle = 'rgba(120,84,48,0.6)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x0 + 2, 2, tw - 4, h - 4);
+    const count = 2 + Math.floor(r() * 2);
+    for (let k = 0; k < count; k++) brushGlyph(ctx, x0 + tw / 2, h * (0.13 + (k * 0.6) / count), tw * 0.6, r, '#1d1512');
+    ctx.fillStyle = PALETTE.coral;
+    for (let k = 0; k < 2; k++) ctx.fillRect(x0 + tw * 0.34, h * (0.84 + k * 0.05), tw * 0.32, 5);
+  }
+}
+
+/** Shop sign over the entrance: dark walnut, gilt border, ivory and vermilion crest between brushed characters. */
+function kanbanDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  woodGrain('#4a2c1a', '#2e1a0f', '#5e3a24', 173)(ctx, w, h);
+  ctx.strokeStyle = '#c9a25b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(8, 8, w - 16, h - 16);
+  ctx.fillStyle = PALETTE.ivory;
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, 34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = PALETTE.coral;
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, 22, 0, Math.PI * 2);
+  ctx.fill();
+  const r = rng(179);
+  for (const x of [0.17, 0.32, 0.68, 0.83]) brushGlyph(ctx, x * w, h / 2, 64, r, '#ecd6a2');
+}
+
+/** Entrance noren: cream cloth, vermilion crest and an emerald wave hem (three strips share the picture). */
+function norenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.fillStyle = '#f2e7cf';
+  ctx.fillRect(0, 0, w, h);
+  seigaiha(ctx, 0, h * 0.64, w, h * 0.36, 14, '#2a7262', PALETTE.emerald);
+  ctx.fillStyle = PALETTE.emerald;
+  ctx.fillRect(0, 0, w, 8);
+  ctx.fillStyle = PALETTE.coral;
+  ctx.beginPath();
+  ctx.arc(w / 2, h * 0.36, 24, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Paper lantern: ribbed washi that glows in its own colour. */
+function chochinMaterial(color: string, glow: number): THREE.MeshStandardMaterial {
+  const t = canvasTex(64, 128, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#ffe6c0');
+    g.addColorStop(0.5, '#ffffff');
+    g.addColorStop(1, '#ffdcae');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#a47648';
+    for (let i = 0; i < 12; i++) ctx.fillRect(0, (i + 0.5) * (h / 12), w, 2);
+  });
+  return new THREE.MeshStandardMaterial({ map: t, color, emissive: color, emissiveMap: t, emissiveIntensity: glow, roughness: 0.8 });
 }
 
 type CacheKey = 'heroFigure' | 'ownMaster' | 'seatPlatter' | 'figureRest' | 'knob' | 'torsoVase' | 'tokkuri' | 'slat';
@@ -1369,6 +1588,8 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
 export interface RoomHandles {
   lanterns: THREE.Object3D[];
   norenStrips: THREE.Object3D[];
+  /** The beckoning cat's raised paw, pivoting at the shoulder about x. */
+  beckoning: THREE.Object3D[];
 }
 
 type LoadTexture = (path: string, onLoad: (texture: THREE.Texture) => void) => void;
@@ -1382,26 +1603,28 @@ const BACK_POSTS = [-11, -7.6, -4.75, 4.75, 7.6, 11];
 export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: LoadTexture): RoomHandles {
   const b = new Batch(false);
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const wallH = 7.45 - FLOOR_Y;
-  const midY = (7.45 + FLOOR_Y) / 2;
+  const wallH = CEILING_Y - FLOOR_Y;
+  const midY = (CEILING_Y + FLOOR_Y) / 2;
+  // Side walls and ceiling run from just behind the back wall to the front wall.
+  const roomD = FRONT_Z - (BACK_Z - 1), roomZ = (FRONT_Z + BACK_Z - 1) / 2;
   // Floor, ceiling, walls
   b.add(new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), K('floor'), tf(0, FLOOR_Y, 0), { uv: { scale: 4, grain: 0 }, cast: false });
   b.add(new THREE.PlaneGeometry(26, wallH), K('plaster'), tf(0, midY, BACK_Z), { uv: { scale: 5, grain: 0 }, cast: false });
   for (const side of [-1, 1]) {
-    b.add(new THREE.PlaneGeometry(30, wallH), K('plaster'), tf(side * 13, midY, 2, 0, -side * Math.PI / 2), { uv: { scale: 5, grain: 2 }, cast: false });
-    b.add(new THREE.PlaneGeometry(30, 2.5), K('boards'), tf(side * 12.98, FLOOR_Y + 1.25, 2, 0, -side * Math.PI / 2), { uv: { scale: 2.4, grain: 1 }, cast: false });
-    b.add(box(0.1, 0.12, 30), K('cedar'), tf(side * 12.95, FLOOR_Y + 2.52, 2), { uv: { scale: 3, grain: 2 } });
-    b.add(box(0.2, 0.26, 30), K('cedar'), tf(side * 12.9, 6.15, 2), { uv: { scale: 3, grain: 2 } });
+    b.add(new THREE.PlaneGeometry(roomD, wallH), K('plaster'), tf(side * 13, midY, roomZ, 0, -side * Math.PI / 2), { uv: { scale: 5, grain: 2 }, cast: false });
+    b.add(new THREE.PlaneGeometry(roomD, 2.5), K('boards'), tf(side * 12.98, FLOOR_Y + 1.25, roomZ, 0, -side * Math.PI / 2), { uv: { scale: 2.4, grain: 1 }, cast: false });
+    b.add(box(0.1, 0.12, roomD), K('cedar'), tf(side * 12.95, FLOOR_Y + 2.52, roomZ), { uv: { scale: 3, grain: 2 } });
+    b.add(box(0.2, 0.26, roomD), K('cedar'), tf(side * 12.9, 6.15, roomZ), { uv: { scale: 3, grain: 2 } });
     // Side posts start one bay out from the back corner.
     for (const z of [-5.2, 0.2, 5.6]) b.add(rbox(0.3, wallH, 0.32, 0.03), K('cedar'), tf(side * 12.85, midY, z), { uv: { scale: 3, grain: 1 } });
     for (const z of [-9.2, -6.6, -3.8, -1.2]) shoji(b, kit, 2.45, 3.6, tf(side * 12.93, 2.4, z, 0, -side * Math.PI / 2));
   }
   b.add(new THREE.PlaneGeometry(26, 2.5), K('boards'), tf(0, FLOOR_Y + 1.25, BACK_Z + 0.02), { uv: { scale: 2.4, grain: 1 }, cast: false });
   b.add(rbox(26, 0.12, 0.12, 0.02), K('cedar'), tf(0, FLOOR_Y + 2.52, BACK_Z + 0.08), { uv: { scale: 3, grain: 0 } });
-  b.add(new THREE.PlaneGeometry(26, 30).rotateX(Math.PI / 2), K('ceiling'), tf(0, 7.45, 2), { uv: { scale: 4, grain: 0 }, cast: false });
-  for (let i = 0; i < 6; i++) b.add(rbox(26, 0.36, 0.42, 0.03), K('cedar'), tf(0, 7.2, BACK_Z + 1 + i * 3.6), { uv: { scale: 3, grain: 0 } });
-  for (const x of [-11, -4.75, 4.75, 11]) b.add(rbox(0.3, 0.28, 30, 0.03), K('cedar'), tf(x, 7.05, 2), { uv: { scale: 3, grain: 2 } });
-  for (let z = BACK_Z + 0.4; z < 16; z += 0.6) b.add(box(26, 0.04, 0.05), K('walnut'), tf(0, 7.42, z), { uv: { scale: 3, grain: 0 }, cast: false });
+  b.add(new THREE.PlaneGeometry(26, roomD).rotateX(Math.PI / 2), K('ceiling'), tf(0, CEILING_Y, roomZ), { uv: { scale: 4, grain: 0 }, cast: false });
+  for (let z = BACK_Z + 1; z < FRONT_Z - 1; z += 3.6) b.add(rbox(26, 0.36, 0.42, 0.03), K('cedar'), tf(0, CEILING_Y - 0.25, z), { uv: { scale: 3, grain: 0 } });
+  for (const x of [-11, -4.75, 4.75, 11]) b.add(rbox(0.3, 0.28, roomD, 0.03), K('cedar'), tf(x, CEILING_Y - 0.4, roomZ), { uv: { scale: 3, grain: 2 } });
+  for (let z = BACK_Z + 0.4; z < FRONT_Z - 0.2; z += 0.6) b.add(box(26, 0.04, 0.05), K('walnut'), tf(0, CEILING_Y - 0.03, z), { uv: { scale: 3, grain: 0 }, cast: false });
   // Back wall posts, head rail (nageshi) with wedged joints, and kumiko transoms (ranma)
   for (const x of BACK_POSTS) b.add(rbox(0.32, wallH, 0.28, 0.03), K('cedar'), tf(x, midY, BACK_Z + 0.14), { uv: { scale: 3, grain: 1 } });
   b.add(rbox(26, 0.26, 0.24, 0.02), K('cedar'), tf(0, 6.15, BACK_Z + 0.2), { uv: { scale: 3, grain: 0 } });
@@ -1422,8 +1645,9 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   buildScreen(b, kit);
   // No planter in the back-left corner: that part of the room sits behind the DOM wordmark and must stay light.
   for (const [x, z] of [[12.1, -10.9], [-11.6, 5.5]] as const) bamboo(b, kit, x, z);
+  const beckoning = buildFrontOfHouse(scene, b, kit);
   b.flush(scene);
-  return { lanterns: buildLanterns(scene, kit), norenStrips };
+  return { lanterns: buildLanterns(scene, kit), norenStrips, beckoning };
 }
 
 function shoji(b: Batch, kit: RestaurantKit, w: number, h: number, m: THREE.Matrix4): void {
@@ -1747,6 +1971,551 @@ function screenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.fill();
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * Front of house: the wall behind the guests, entrance, windows and waiting area
+ * ---------------------------------------------------------------------------------------------- */
+
+const DOOR_HALF = 1.9;
+/** Front-wall posts; the inner pair frames the entrance, their inner faces on the jambs. */
+const FRONT_POSTS = [-11, -7.6, -(DOOR_HALF + 0.16), DOOR_HALF + 0.16, 7.6, 11];
+/** A door leaf overlaps the middle and its jamb a little, so the pair closes the opening. */
+const LEAF_W = DOOR_HALF + 0.08;
+const DOOR_TOP = FLOOR_Y + 4.2;
+
+/** A front-wall piece facing into the room (-z). */
+const facing = (x: number, y: number, z: number): THREE.Matrix4 => tf(x, y, z, 0, Math.PI);
+
+/** Street picture pane facing into the room, its UVs taken from its world position (see streetDraw). */
+function streetPane(w: number, h: number, cx: number, cy: number): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(w, h);
+  const p = g.getAttribute('position'), uv = g.getAttribute('uv');
+  for (let i = 0; i < p.count; i++) uv.setXY(i, (8 - cx + p.getX(i)) / 16, (cy + p.getY(i) - FLOOR_Y) / 8);
+  return g;
+}
+
+/**
+ * Front of house behind the guests: the closing wall with a lattice-door entrance onto the night lane, koshi windows,
+ * a register with a beckoning cat, a waiting bench, a raised tatami room, tables, menu tags and lanterns. Returns the
+ * cat's swinging paw.
+ */
+function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.Object3D[] {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  const wallH = CEILING_Y - FLOOR_Y, midY = (CEILING_Y + FLOOR_Y) / 2;
+  // The plaster stops at the outer edges of the door jambs and above the lintel: their front faces lie in its plane.
+  const jambX = DOOR_HALF + 0.22, lintelTop = DOOR_TOP + 0.2;
+  const sideW = 13 - jambX, sideX = (13 + jambX) / 2;
+  for (const s of [-1, 1]) {
+    b.add(new THREE.PlaneGeometry(sideW, wallH), K('plaster'), facing(s * sideX, midY, FRONT_Z), { uv: { scale: 5, grain: 0 } });
+    b.add(new THREE.PlaneGeometry(13 - DOOR_HALF - 0.02, 2.5), K('boards'), facing(s * ((13 + DOOR_HALF) / 2 - 0.01), FLOOR_Y + 1.25, FRONT_Z - 0.02), { uv: { scale: 2.4, grain: 1 } });
+    b.add(rbox(13 - DOOR_HALF - 0.1, 0.12, 0.12, 0.02), K('cedar'), tf(s * ((13 + DOOR_HALF) / 2 - 0.05), FLOOR_Y + 2.52, FRONT_Z - 0.08), { uv: { scale: 3, grain: 0 } });
+    // Corner posts, and the side walls' posts and shoji carried on to the front.
+    for (const z of [FRONT_Z - 6, FRONT_Z - 0.16]) b.add(rbox(0.3, wallH, 0.32, 0.03), K('cedar'), tf(s * 12.85, midY, z), { uv: { scale: 3, grain: 1 } });
+    for (const dz of [10, 7.4, 4.6, 2]) shoji(b, kit, 2.45, 3.6, tf(s * 12.93, 2.4, FRONT_Z - dz, 0, -s * Math.PI / 2));
+    frontWindow(b, kit, s * 4.83);
+  }
+  b.add(new THREE.PlaneGeometry(jambX * 2, CEILING_Y - lintelTop), K('plaster'), facing(0, (CEILING_Y + lintelTop) / 2, FRONT_Z), { uv: { scale: 5, grain: 0 } });
+  // Posts, head rail with wedged joints and kumiko transoms, as on the back wall.
+  for (const x of FRONT_POSTS) b.add(rbox(0.32, wallH, 0.28, 0.03), K('cedar'), tf(x, midY, FRONT_Z - 0.14), { uv: { scale: 3, grain: 1 } });
+  // The rail stops at the corner posts' inner faces: running into them would put its front face in their front plane.
+  b.add(rbox(25.4, 0.26, 0.24, 0.02), K('cedar'), tf(0, 6.15, FRONT_Z - 0.2), { uv: { scale: 3, grain: 0 } });
+  for (const x of FRONT_POSTS) {
+    b.add(rbox(0.12, 0.1, 0.08, 0.01), K('walnut'), tf(x, 6.15, FRONT_Z - 0.36));
+    b.add(rbox(0.36, 0.06, 0.06, 0.01), K('walnut'), tf(x, 6.33, FRONT_Z - 0.32));
+  }
+  b.add(new THREE.PlaneGeometry(26, 1.08), K('shade'), facing(0, 6.82, FRONT_Z - 0.04));
+  for (let i = 0; i < FRONT_POSTS.length - 1; i++) ranma(b, kit, (FRONT_POSTS[i] ?? 0) + 0.16, (FRONT_POSTS[i + 1] ?? 0) - 0.16, 6.28, 7.02, FRONT_Z - 0.12);
+  buildEntrance(b, kit);
+  const paw = buildRegister(scene, b, kit, 3.7, FRONT_Z - 0.65);
+  niwaki(b, kit, 6.65, FRONT_Z - 0.75, 13);
+  umbrellaStand(b, kit, -2.95, FRONT_Z - 0.6);
+  bench(b, kit, -5.1, FRONT_Z - 0.62);
+  buildZashiki(b, kit);
+  diningTable(b, kit, -9.4, FRONT_Z - 3.6, 2);
+  for (const x of [-4.9, 4.9]) diningTable(b, kit, x, FRONT_Z - 4.5, 1);
+  bamboo(b, kit, -11.9, FRONT_Z - 1.1);
+  menuTags(b, kit, -10.75, -7.85, 2.45, 3);
+  menuTags(b, kit, 7.85, 10.75, 2.45, 0);
+  const lantern = chochinParts();
+  for (const [x, y, dz, mat] of [[-9.4, 3.9, 3.6, 'chochinIvory'], [10.4, 3.9, 2.85, 'chochinIvory'], [4.85, 4.5, 2.6, 'chochinCoral'], [-4.85, 4.5, 2.6, 'chochinCoral']] as const) {
+    chochin(b, kit, lantern, x, y, FRONT_Z - dz, K(mat));
+  }
+  return [paw];
+}
+
+/** Entrance: cedar reveals through the wall, lintel and threshold, two koshi doors (one slid open onto the lane), noren and sign. */
+function buildEntrance(b: Batch, kit: RestaurantKit): void {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  const doorH = DOOR_TOP - FLOOR_Y;
+  for (const s of [-1, 1]) b.add(box(0.22, doorH + 0.2, 0.64), K('cedar'), tf(s * (DOOR_HALF + 0.11), FLOOR_Y + (doorH + 0.2) / 2, FRONT_Z + 0.32), { uv: { scale: 3, grain: 1 } });
+  b.add(box(DOOR_HALF * 2, 0.2, 0.64), K('cedar'), tf(0, DOOR_TOP + 0.1, FRONT_Z + 0.32), { uv: { scale: 3, grain: 0 } });
+  b.add(rbox(DOOR_HALF * 2 + 0.6, 0.3, 0.3, 0.02), K('cedar'), tf(0, DOOR_TOP + 0.15, FRONT_Z - 0.15), { uv: { scale: 3, grain: 0 } });
+  b.add(box(DOOR_HALF * 2, 0.06, 0.64), K('walnut'), tf(0, FLOOR_Y + 0.03, FRONT_Z + 0.32), { uv: { scale: 2, grain: 0 } });
+  // The right leaf closed (its edge just inside the jamb), the left one slid open behind the wall.
+  slidingDoor(b, kit, DOOR_HALF + 0.04 - LEAF_W / 2, FRONT_Z + 0.44);
+  slidingDoor(b, kit, -(DOOR_HALF + 0.05), FRONT_Z + 0.22);
+  // The lane beyond: paving through the doorway and the night picture plane.
+  b.add(box(7.4, 0.06, 1.5), K('tataki'), tf(0, FLOOR_Y + 0.01, FRONT_Z + 0.75), { uv: { scale: 1.6, grain: 0 } });
+  b.add(streetPane(7.4, 6.4, 0, FLOOR_Y + 3.2), K('street'), facing(0, FLOOR_Y + 3.2, FRONT_Z + 1.5));
+  b.add(box(DOOR_HALF * 2 + 0.4, 0.05, 1.7), K('tataki'), tf(0, FLOOR_Y + 0.015, FRONT_Z - 0.85), { uv: { scale: 1.6, grain: 0 } });
+  b.add(box(2.0, 0.02, 5.2), K('runner'), tf(0, FLOOR_Y + 0.01, FRONT_Z - 4.4));
+  // Noren on a lacquered rod just inside the lintel, its ends set into the door posts (front faces at FRONT_Z - 0.28).
+  const strips = 3, nw = (DOOR_HALF * 2 + 0.2) / strips, len = 1.0;
+  b.add(new THREE.CylinderGeometry(0.035, 0.035, DOOR_HALF * 2 + 0.5, 10).rotateZ(Math.PI / 2), K('lacquerBlack'), tf(0, DOOR_TOP - 0.06, FRONT_Z - 0.27));
+  for (let i = 0; i < strips; i++) {
+    const g = new THREE.PlaneGeometry(nw - 0.05, len).translate(0, -len / 2, 0);
+    const uv = g.getAttribute('uv');
+    for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / strips);
+    b.add(g, K('norenFront'), facing((nw * strips) / 2 - (i + 0.5) * nw, DOOR_TOP - 0.08, FRONT_Z - 0.3));
+  }
+  const ky = DOOR_TOP + 1.25;
+  b.add(rbox(3.3, 0.95, 0.1, 0.02), K('walnut'), tf(0, ky, FRONT_Z - 0.06));
+  b.add(new THREE.PlaneGeometry(3.1, 0.78), K('kanban'), facing(0, ky, FRONT_Z - 0.114));
+}
+
+/** Koshi door leaf on a track at z: cedar frame and kick board, fine vertical bars open onto the night lane. */
+function slidingDoor(b: Batch, kit: RestaurantKit, x: number, z: number): void {
+  const w = LEAF_W, h = DOOR_TOP - FLOOR_Y - 0.08, y = FLOOR_Y + 0.06 + h / 2;
+  const bars: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) bars.push(box(0.1, h, 0.08).translate(s * (w / 2 - 0.05), 0, 0));
+  bars.push(box(w, 0.1, 0.08).translate(0, h / 2 - 0.05, 0), box(w, 0.9, 0.06).translate(0, -h / 2 + 0.45, 0.01));
+  for (let i = 1; i < 14; i++) bars.push(box(0.03, h - 1, 0.04).translate(-w / 2 + (i * w) / 14, 0.4, 0.04));
+  for (const dy of [0.35, -0.8]) bars.push(box(w - 0.1, 0.04, 0.03).translate(0, dy, 0.03));
+  const merged = mergeGeometries(bars);
+  bars.forEach((g) => g.dispose());
+  if (merged) b.add(merged, kit.mat('cedar'), facing(x, y, z), { uv: { scale: 2, grain: 1 } });
+}
+
+/** Front window onto the night lane: walnut frame and koshi lattice over the street picture. */
+function frontWindow(b: Batch, kit: RestaurantKit, cx: number): void {
+  const w = 4.4, y0 = FLOOR_Y + 2.62, y1 = FLOOR_Y + 6.4, h = y1 - y0, cy = (y0 + y1) / 2;
+  b.add(streetPane(w, h, cx, cy), kit.mat('street'), facing(cx, cy, FRONT_Z - 0.02));
+  const bars: THREE.BufferGeometry[] = [];
+  const add = (bw: number, bh: number, x: number, y: number, d = 0.22, z = 0.07): void => {
+    bars.push(box(bw, bh, d).translate(x, y, z));
+  };
+  add(w + 0.5, 0.26, 0, h / 2 + 0.1);
+  add(w + 0.7, 0.14, 0, -h / 2 - 0.06, 0.24, 0.1);
+  for (const s of [-1, 1]) add(0.26, h + 0.4, s * (w / 2 + 0.12), 0);
+  for (let i = 1; i < 28; i++) add(0.035, h, -w / 2 + (i * w) / 28, 0, 0.05, 0.1);
+  for (const y of [-h / 6, h / 3]) add(w, 0.04, 0, y, 0.04, 0.12);
+  const merged = mergeGeometries(bars);
+  bars.forEach((g) => g.dispose());
+  if (merged) b.add(merged, kit.mat('walnut'), facing(cx, cy, FRONT_Z), { uv: { scale: 2.5, grain: 0 } });
+}
+
+/** Register counter (choba) by the door: walnut with emerald glazed panels, a beckoning cat, a bowl of candies and a desk bell. */
+function buildRegister(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: number, z: number): THREE.Object3D {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  const top = FLOOR_Y + 2;
+  b.add(rbox(2.4, 1.92, 0.9, 0.03), K('walnut'), tf(x, FLOOR_Y + 0.96, z), { uv: { scale: 2, grain: 0 } });
+  for (const dx of [-0.58, 0.58]) {
+    b.add(new THREE.PlaneGeometry(1.0, 1.3), K('emerald'), facing(x + dx, FLOOR_Y + 1.05, z - 0.455));
+    for (const fx of [-0.52, 0.52]) b.add(box(0.05, 1.4, 0.03), K('hinoki'), tf(x + dx + fx, FLOOR_Y + 1.05, z - 0.465), { uv: { scale: 1.5, grain: 1 } });
+    // Rails fit between the stiles: overlapping them would leave coplanar faces with crossing grain.
+    for (const fy of [-0.67, 0.67]) b.add(box(0.99, 0.05, 0.03), K('hinoki'), tf(x + dx, FLOOR_Y + 1.05 + fy, z - 0.465), { uv: { scale: 1.5, grain: 0 } });
+  }
+  b.add(rbox(2.6, 0.08, 1.1, 0.025), K('hinoki'), tf(x, top - 0.04, z - 0.04), { uv: { scale: 2, grain: 0 } });
+  const paw = manekiNeko(scene, b, kit, x + 0.72, top, z - 0.05);
+  const bowl = lathe([[0, 0], [0.12, 0], [0.14, 0.02], [0.27, 0.13], [0.26, 0.14], [0.12, 0.045], [0, 0.04]], 24);
+  b.add(bowl, K('celadon'), tf(x - 0.6, top, z - 0.1));
+  const candy = new THREE.IcosahedronGeometry(0.045, 1);
+  const colours: MaterialName[] = ['coral', 'ivory', 'emerald', 'ochre'];
+  const r = rng(181);
+  for (let i = 0; i < 14; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.16;
+    b.add(candy, K(colours[i % colours.length] ?? 'coral'), tf(x - 0.6 + Math.cos(a) * d, top + 0.08 + (0.16 - d) * 0.3 + r() * 0.03, z - 0.1 + Math.sin(a) * d));
+  }
+  const bell = lathe([[0, 0], [0.09, 0], [0.09, 0.012], [0.07, 0.05], [0.03, 0.08], [0.014, 0.1], [0, 0.1]], 20);
+  b.add(bell, K('brass'), tf(x + 0.05, top, z - 0.3));
+  return paw;
+}
+
+/** Flat-colour swatches along the bottom edge of the cat atlas's head band (hidden inside the collar). */
+const NEKO_SWATCH = { white: 0, pink: 1, red: 2, orange: 3, black: 4, gold: 5 } as const;
+const NEKO_SWATCH_COLOURS = ['#f7f1e3', '#f2a0a0', '#c8322a', '#e58a3a', '#221a17', '#e0b040'];
+
+/** Point every UV of `g` at one swatch of the cat atlas: a flat glaze colour (constant UVs sample the top mip). */
+function nekoSwatch(g: THREE.BufferGeometry, name: keyof typeof NEKO_SWATCH): THREE.BufferGeometry {
+  const uv = g.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (16 + 32 * NEKO_SWATCH[name]) / 512, 1 - 250 / 512);
+  return g;
+}
+
+/** Squeeze the UVs of `g` into the atlas rectangle starting at (u0, v0). */
+function nekoRegion(g: THREE.BufferGeometry, u0: number, v0: number, du: number, dv: number): THREE.BufferGeometry {
+  const uv = g.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * du, v0 + uv.getY(i) * dv);
+  return g;
+}
+
+/**
+ * Painted glaze of the beckoning cat, one 512 atlas: the top half wraps the head sphere (face at u = 0.75, the front),
+ * the bottom quarters hold the body lathe (front at its u = 0.5), the raised paw sphere and the koban coin face.
+ */
+function nekoDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.fillStyle = NEKO_SWATCH_COLOURS[0] ?? '#fff';
+  ctx.fillRect(0, 0, w, h);
+  const blob = (x: number, y: number, rx: number, ry: number, colour: string, seed: number): void => {
+    const r = rng(seed);
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    for (let i = 0; i <= 12; i++) {
+      const a = (i / 12) * Math.PI * 2, k = 0.8 + r() * 0.35;
+      const px = x + Math.cos(a) * rx * k, py = y + Math.sin(a) * ry * k;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.quadraticCurveTo(x + Math.cos(a - 0.26) * rx * 1.12 * k, y + Math.sin(a - 0.26) * ry * 1.12 * k, px, py);
+    }
+    ctx.fill();
+  };
+  // Head: calico patches on the crown, then the face.
+  const fx = 384, fy = 124;
+  blob(322, 66, 30, 24, '#221a17', 3);
+  blob(446, 58, 26, 20, '#e58a3a', 5);
+  blob(150, 70, 40, 30, '#e58a3a', 7);
+  blob(214, 50, 22, 18, '#221a17', 9);
+  for (const s of [-1, 1]) {
+    const blush = ctx.createRadialGradient(fx + s * 50, fy + 24, 0, fx + s * 50, fy + 24, 15);
+    blush.addColorStop(0, 'rgba(240,130,130,0.55)');
+    blush.addColorStop(1, 'rgba(240,130,130,0)');
+    ctx.fillStyle = blush;
+    ctx.fillRect(fx + s * 50 - 15, fy + 9, 30, 30);
+    ctx.save();
+    ctx.translate(fx + s * 30, fy - 8);
+    ctx.rotate(s * 0.18);
+    ctx.fillStyle = '#221a17';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 14, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e9b52c';
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 11, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#7a9a3a';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 8, 8, 0, 0, Math.PI);
+    ctx.fill();
+    ctx.fillStyle = '#16100d';
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 3.5, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-4, -5, 3.2, 0, Math.PI * 2);
+    ctx.arc(4, 6, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#221a17';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(fx + s * 20, fy - 34);
+    ctx.quadraticCurveTo(fx + s * 30, fy - 40, fx + s * 40, fy - 35);
+    ctx.stroke();
+    ctx.lineWidth = 1.6;
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.moveTo(fx + s * 18, fy + 18 + k * 4);
+      ctx.quadraticCurveTo(fx + s * 44, fy + 10 + k * 7, fx + s * 72, fy + 4 + k * 13);
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = '#c8322a';
+  ctx.beginPath();
+  ctx.ellipse(fx, fy + 30, 8, 6, 0, 0, Math.PI);
+  ctx.fill();
+  ctx.strokeStyle = '#221a17';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(fx, fy + 18);
+  ctx.lineTo(fx, fy + 24);
+  ctx.arc(fx - 6, fy + 24, 6, 0, Math.PI);
+  ctx.moveTo(fx + 12, fy + 24);
+  ctx.arc(fx + 6, fy + 24, 6, 0, Math.PI);
+  ctx.stroke();
+  NEKO_SWATCH_COLOURS.forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(i * 32, 244, 32, 12);
+  });
+  // Body (x 0-256, y 256-512): calico patches and the red bib with gold waves under the collar.
+  blob(52, 360, 30, 40, '#e58a3a', 11);
+  blob(196, 380, 24, 30, '#221a17', 13);
+  blob(232, 330, 12, 14, '#e58a3a', 15);
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(128, 314, 42, 78, 0, 0, Math.PI);
+  ctx.closePath();
+  ctx.clip();
+  ctx.fillStyle = '#c8322a';
+  ctx.fillRect(80, 300, 96, 100);
+  ctx.strokeStyle = '#e0b040';
+  ctx.lineWidth = 2;
+  for (let row = 0; row < 5; row++) {
+    for (let col = -1; col < 6; col++) {
+      ctx.beginPath();
+      ctx.arc(86 + col * 18 + (row % 2) * 9, 330 + row * 14, 7, Math.PI, 0);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  ctx.strokeStyle = '#e0b040';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(128, 314, 42, 78, 0, 0, Math.PI);
+  ctx.stroke();
+  // Raised paw (x 256-384): pink pads on the palm, which faces the front (u = 0.75 of its sphere).
+  ctx.fillStyle = '#f2a0a0';
+  ctx.beginPath();
+  ctx.ellipse(352, 398, 12, 9, 0, 0, Math.PI * 2);
+  for (const [px, py] of [[339, 377], [352, 371], [365, 377]] as const) {
+    ctx.moveTo(px + 5.5, py);
+    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  // Koban face (x 384-512): gold oval with ridges, a brushed inscription and a vermilion seal.
+  const gold = ctx.createLinearGradient(384, 256, 512, 512);
+  gold.addColorStop(0, '#f7da6a');
+  gold.addColorStop(1, '#c48f26');
+  ctx.fillStyle = gold;
+  ctx.fillRect(384, 256, 128, 256);
+  ctx.strokeStyle = 'rgba(140,96,20,0.6)';
+  ctx.lineWidth = 2;
+  for (let y = 270; y < 500; y += 12) {
+    ctx.beginPath();
+    ctx.moveTo(392, y);
+    ctx.lineTo(504, y);
+    ctx.stroke();
+  }
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#a87418';
+  ctx.beginPath();
+  ctx.ellipse(448, 384, 58, 122, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  const r = rng(199);
+  for (let k = 0; k < 3; k++) brushGlyph(ctx, 448, 318 + k * 52, 42, r, '#3a2410');
+  ctx.fillStyle = '#c8322a';
+  ctx.fillRect(436, 470, 24, 18);
+}
+
+/**
+ * Beckoning cat (maneki-neko) in painted ceramic, facing the room on a red cushion: calico patches, gold-eyed face,
+ * ears, bib, collar and bell, a koban held to its chest and a curled tail. Its raised right paw is a separate mesh on
+ * a shoulder pivot, returned for the scene to swing.
+ */
+function manekiNeko(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: number, y: number, z: number): THREE.Object3D {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  const glaze = K('neko');
+  const at = (lx: number, ly: number, lz: number, sx = 1, sy = sx, sz = sx, rx = 0, rz = 0): THREE.Matrix4 => tf(x + lx, y + ly, z + lz, rx, 0, rz, sx, sy, sz);
+  const ball = (name: keyof typeof NEKO_SWATCH): THREE.BufferGeometry => nekoSwatch(new THREE.SphereGeometry(1, 16, 12), name);
+  // Cushion with gold tassels.
+  b.add(rbox(0.62, 0.07, 0.56, 0.03), K('lacquerRed'), at(0, 0.035, 0));
+  const tassel = new THREE.ConeGeometry(0.022, 0.07, 8).translate(0, -0.035, 0);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      b.add(new THREE.SphereGeometry(0.018, 8, 6), K('brass'), at(sx * 0.3, 0.05, sz * 0.27));
+      b.add(tassel, K('brass'), at(sx * 0.31, 0.04, sz * 0.28));
+    }
+  }
+  // Body, haunches, front feet and the koban arm.
+  const body = lathe([[0, 0.07], [0.17, 0.07], [0.2, 0.1], [0.21, 0.16], [0.2, 0.24], [0.17, 0.32], [0.13, 0.38], [0.1, 0.42], [0, 0.43]], 32);
+  b.add(nekoRegion(body, 0, 0, 0.5, 0.5), glaze, at(0, 0, 0, 1, 1, 0.85));
+  const white = ball('white');
+  // Claw marks are a few pixels at most: a coarse sphere does.
+  const claw = nekoSwatch(new THREE.SphereGeometry(1, 6, 4), 'black');
+  for (const s of [-1, 1]) {
+    b.add(white, glaze, at(s * 0.14, 0.14, 0.03, 0.085, 0.08, 0.13));
+    b.add(white, glaze, at(s * 0.075, 0.1, -0.14, 0.055, 0.04, 0.075));
+    for (const t of [-1, 0, 1]) b.add(claw, glaze, at(s * 0.075 + t * 0.018, 0.115, -0.208 + Math.abs(t) * 0.006, 0.003, 0.012, 0.004));
+  }
+  b.add(white, glaze, at(0.13, 0.36, -0.03, 0.065));
+  b.add(white, glaze, at(-0.13, 0.27, -0.1, 0.05, 0.095, 0.055, 0.4, 0.35));
+  b.add(white, glaze, at(-0.085, 0.2, -0.165, 0.05, 0.045, 0.045));
+  const koban = tf(x, y + 0.215, z - 0.17, -0.12);
+  b.add(new THREE.CylinderGeometry(1, 1, 1, 28).rotateX(Math.PI / 2), K('brass'), koban.clone().scale(new THREE.Vector3(0.068, 0.095, 0.022)));
+  b.add(nekoRegion(new THREE.CircleGeometry(1, 28), 0.75, 0, 0.25, 0.5), glaze, koban.clone().multiply(tf(0, 0, -0.0125, 0, Math.PI, 0, 0.062, 0.088, 1)));
+  // Collar, bell with its slot, ring and bow.
+  b.add(nekoSwatch(new THREE.TorusGeometry(0.135, 0.02, 8, 32), 'red').rotateX(Math.PI / 2), glaze, at(0, 0.385, 0, 1, 1, 0.85));
+  b.add(new THREE.SphereGeometry(0.042, 16, 12), K('brass'), at(0, 0.35, -0.135));
+  b.add(nekoSwatch(box(0.05, 0.007, 0.01), 'black'), glaze, at(0, 0.335, -0.174, 1, 1, 1, -0.45));
+  b.add(new THREE.TorusGeometry(0.012, 0.004, 6, 12), K('brass'), at(0, 0.395, -0.128));
+  for (const s of [-1, 1]) b.add(ball('red'), glaze, at(s * 0.03, 0.388, -0.13, 0.026, 0.014, 0.01, 0, s * 0.4));
+  // Head with ears and nose.
+  const head = nekoRegion(new THREE.SphereGeometry(1, 40, 24), 0, 0.5, 1, 0.5);
+  b.add(head, glaze, at(0, 0.53, -0.01, 0.2, 0.17, 0.17));
+  const ear = nekoSwatch(new THREE.ConeGeometry(0.07, 0.13, 16), 'white');
+  const inner = nekoSwatch(new THREE.ConeGeometry(0.048, 0.09, 16), 'pink');
+  for (const s of [-1, 1]) {
+    b.add(ear, glaze, at(s * 0.12, 0.67, -0.01, 1, 1, 0.55, 0, -s * 0.38));
+    b.add(inner, glaze, at(s * 0.117, 0.658, -0.037, 1, 1, 0.35, 0, -s * 0.38));
+  }
+  b.add(ball('pink'), glaze, at(0, 0.513, -0.176, 0.02, 0.013, 0.011));
+  // Tail curled round the left haunch, black tipped.
+  const tail = new THREE.CatmullRomCurve3([[-0.02, 0.1, 0.19], [-0.17, 0.1, 0.16], [-0.25, 0.11, 0.05], [-0.25, 0.13, -0.05]].map(([a, bb, c]) => new THREE.Vector3(x + (a ?? 0), y + (bb ?? 0), z + (c ?? 0))));
+  b.add(nekoSwatch(new THREE.TubeGeometry(tail, 20, 0.03, 8), 'orange'), glaze);
+  const tip = tail.getPointAt(1);
+  b.add(ball('black'), glaze, tf(tip.x, tip.y, tip.z, 0, 0, 0, 0.032));
+  // Raised right paw (the cat's right is +x): upper arm and padded paw on a shoulder pivot, swung about x.
+  const lean = 0.35;
+  const upper = nekoSwatch(new THREE.CapsuleGeometry(0.05, 0.13, 4, 12), 'white').rotateZ(-lean).translate(Math.sin(lean) * 0.1, Math.cos(lean) * 0.1, -0.01);
+  const paw = nekoRegion(new THREE.SphereGeometry(0.068, 20, 14), 0.5, 0, 0.25, 0.5).scale(1, 0.92, 0.8).rotateZ(-0.15).translate(Math.sin(lean) * 0.21, Math.cos(lean) * 0.21, -0.03);
+  const arm = mergeGeometries([upper, paw]);
+  upper.dispose();
+  paw.dispose();
+  const pivot = new THREE.Group();
+  pivot.position.set(x + 0.15, y + 0.38, z - 0.03);
+  if (arm) pivot.add(new THREE.Mesh(kit.own(arm), glaze));
+  scene.add(pivot);
+  return pivot;
+}
+
+/** Ceramic umbrella stand with three closed wagasa. */
+function umbrellaStand(b: Batch, kit: RestaurantKit, x: number, z: number): void {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  b.add(lathe([[0, 0], [0.28, 0], [0.3, 0.04], [0.3, 0.9], [0.32, 0.93], [0.27, 0.95], [0.25, 0.9], [0.25, 0.1], [0, 0.1]], 20), K('inkGlaze'), tf(x, FLOOR_Y, z));
+  const canopy = new THREE.CylinderGeometry(0.1, 0.025, 1.2, 10).translate(0, 0.6, 0);
+  const cap = new THREE.CylinderGeometry(0.06, 0.105, 0.05, 10).translate(0, 1.22, 0);
+  const handle = new THREE.CylinderGeometry(0.016, 0.016, 0.4, 6).translate(0, 1.44, 0);
+  for (const [dx, dz, rx, rz, mat] of [[0.08, 0.02, 0.06, -0.12, 'coral'], [-0.09, 0.04, 0.08, 0.1, 'emerald'], [0, -0.09, -0.12, 0.02, 'ochre']] as const) {
+    const m = tf(x + dx, FLOOR_Y + 0.35, z + dz, rx, 0, rz);
+    b.add(canopy, K(mat), m);
+    b.add(cap, K('lacquerBlack'), m);
+    b.add(handle, K('hinoki'), m);
+  }
+}
+
+/** Hinoki waiting bench with two seigaiha cushions. */
+function bench(b: Batch, kit: RestaurantKit, x: number, z: number): void {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  b.add(rbox(3.4, 0.1, 0.8, 0.02), K('hinoki'), tf(x, FLOOR_Y + 0.88, z), { uv: { scale: 2, grain: 0 } });
+  for (const s of [-1, 1]) b.add(rbox(0.12, 0.83, 0.68, 0.02), K('walnut'), tf(x + s * 1.45, FLOOR_Y + 0.415, z), { uv: { scale: 1.5, grain: 1 } });
+  b.add(box(2.8, 0.1, 0.06), K('walnut'), tf(x, FLOOR_Y + 0.3, z), { uv: { scale: 1.5, grain: 0 } });
+  for (const dx of [-0.8, 0.8]) b.add(rbox(1.0, 0.12, 0.7, 0.05), K('cushion'), tf(x + dx, FLOOR_Y + 0.985, z - 0.02, 0, dx * 0.04), { uv: { scale: 1, grain: 0 } });
+}
+
+/** Walnut dining chair, seat at origin facing -z (back towards +z) before `yaw`. */
+function chair(b: Batch, kit: RestaurantKit, x: number, z: number, yaw: number): void {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  const base = tf(x, FLOOR_Y, z, 0, yaw);
+  const at = (lx: number, ly: number, lz: number): THREE.Matrix4 => base.clone().multiply(tf(lx, ly, lz));
+  const seat = 0.9;
+  b.add(rbox(0.8, 0.07, 0.76, 0.02), K('walnut'), at(0, seat - 0.035, 0), { uv: { scale: 1.5, grain: 0 } });
+  b.add(rbox(0.7, 0.06, 0.64, 0.03), K('cushion'), at(0, seat + 0.03, -0.03), { uv: { scale: 1, grain: 0 } });
+  for (const sx of [-1, 1]) {
+    b.add(box(0.07, seat - 0.07, 0.07), K('walnut'), at(sx * 0.34, (seat - 0.07) / 2, -0.32), { uv: { scale: 1.5, grain: 1 } });
+    b.add(box(0.07, seat + 0.81, 0.07), K('walnut'), at(sx * 0.34, (seat + 0.81) / 2, 0.32), { uv: { scale: 1.5, grain: 1 } });
+  }
+  b.add(rbox(0.76, 0.16, 0.06, 0.02), K('walnut'), at(0, seat + 0.74, 0.33), { uv: { scale: 1.5, grain: 0 } });
+  b.add(rbox(0.66, 0.07, 0.04, 0.015), K('walnut'), at(0, seat + 0.42, 0.33), { uv: { scale: 1.5, grain: 0 } });
+  for (const sz of [-0.32, 0.32]) b.add(box(0.62, 0.04, 0.04), K('walnut'), at(0, 0.25, sz));
+}
+
+/** Hinoki table on walnut legs with `cols` chairs along each long side, cups, plates and a chopstick box. */
+function diningTable(b: Batch, kit: RestaurantKit, x: number, z: number, cols: 1 | 2): void {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  const top = FLOOR_Y + 1.45, w = cols === 2 ? 2.5 : 1.5, lx = w / 2 - 0.15;
+  b.add(rbox(w, 0.08, 1.4, 0.025), K('hinoki'), tf(x, top - 0.04, z), { uv: { scale: 2, grain: 0 } });
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) b.add(rbox(0.1, 1.37, 0.1, 0.02), K('walnut'), tf(x + sx * lx, FLOOR_Y + 0.685, z + sz * 0.55), { uv: { scale: 1.5, grain: 1 } });
+    b.add(box(0.06, 0.12, 1.0), K('walnut'), tf(x + sx * lx, top - 0.14, z));
+  }
+  const seats = cols === 2 ? [-0.6, 0.6] : [0];
+  for (const dx of seats) for (const s of [-1, 1]) chair(b, kit, x + dx, z + s * 1.05, s > 0 ? 0 : Math.PI);
+  const cup = lathe([[0, 0], [0.07, 0], [0.08, 0.02], [0.085, 0.16], [0.078, 0.165], [0.07, 0.03], [0, 0.025]], 16);
+  const plate = lathe([[0, 0], [0.16, 0], [0.2, 0.02], [0.22, 0.035], [0, 0.03]], 20);
+  for (const s of [-1, 1]) {
+    b.add(plate, K(s > 0 ? 'ivory' : 'emerald'), tf(x + s * (lx - 0.35), top, z + s * 0.35));
+    b.add(cup, K('celadon'), tf(x + s * (lx - 0.05), top, z + s * 0.4));
+  }
+  b.add(rbox(0.5, 0.12, 0.16, 0.02), K('lacquerBlack'), tf(x, top + 0.06, z, 0, 0.1));
+  b.add(lathe([[0, 0], [0.06, 0], [0.065, 0.1], [0.04, 0.16], [0.02, 0.2], [0, 0.2]], 12), K('inkGlaze'), tf(x + 0.38, top, z - 0.05));
+}
+
+/** Raised tatami room (zashiki) in the left front corner: platform, low table, cushions, a step stone and slippers. */
+function buildZashiki(b: Batch, kit: RestaurantKit): void {
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
+  const x0 = 7.95, x1 = 12.9, z0 = FRONT_Z - 5.6, z1 = FRONT_Z - 0.1, top = FLOOR_Y + 0.8;
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  b.add(box(x1 - x0, 0.72, z1 - z0), K('cedar'), tf(cx, FLOOR_Y + 0.36, cz), { uv: { scale: 3, grain: 0 } });
+  b.add(box(x1 - x0 - 0.12, 0.08, z1 - z0 - 0.12), K('tatami'), tf(cx + 0.06, top - 0.04, cz + 0.06), { uv: { scale: 3.6, grain: 0 } });
+  b.add(rbox(x1 - x0 + 0.06, 0.16, 0.16, 0.02), K('walnut'), tf(cx - 0.03, top - 0.06, z0 + 0.05), { uv: { scale: 3, grain: 0 } });
+  // The side trim butts against the front trim instead of overlapping its top face.
+  const sideZ0 = z0 + 0.13;
+  b.add(rbox(0.16, 0.16, z1 - sideZ0, 0.02), K('walnut'), tf(x0 + 0.05, top - 0.06, (sideZ0 + z1) / 2), { uv: { scale: 3, grain: 2 } });
+  const tx = cx + 0.1, tz = cz;
+  b.add(rbox(2.4, 0.09, 1.3, 0.03), K('lacquerBlack'), tf(tx, top + 0.62, tz));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.add(rbox(0.12, 0.58, 0.12, 0.02), K('lacquerBlack'), tf(tx + sx * 0.95, top + 0.29, tz + sz * 0.45));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.add(rbox(1.0, 0.14, 1.0, 0.06), K('cushion'), tf(tx + sx * 0.6, top + 0.07, tz + sz * 1.15, 0, sx * sz * 0.05), { uv: { scale: 1, grain: 0 } });
+  const surface = top + 0.665;
+  b.add(kit.tokkuri().clone(), K('figure'), tf(tx + 0.25, surface, tz - 0.1, 0, 0.6, 0, 1.2));
+  const cup = lathe([[0, 0], [0.035, 0], [0.04, 0.01], [0.055, 0.06], [0.05, 0.062], [0.035, 0.02], [0, 0.018]], 16);
+  for (const [dx, dz] of [[-0.35, 0.3], [-0.2, -0.32], [0.65, 0.28]] as const) b.add(cup, K('celadon'), tf(tx + dx, surface, tz + dz));
+  b.add(lathe([[0, 0], [0.2, 0], [0.24, 0.02], [0.26, 0.04], [0, 0.035]], 20), K('coral'), tf(tx - 0.55, surface, tz));
+  b.add(rbox(1.3, 0.36, 0.75, 0.1), K('stone'), tf(tx, FLOOR_Y + 0.18, z0 - 0.48));
+  for (const s of [-1, 1]) b.add(rbox(0.2, 0.06, 0.5, 0.03), K('lacquerRed'), tf(tx + s * 0.16, FLOOR_Y + 0.39, z0 - 0.5, 0, s * 0.08));
+}
+
+/** Cloud-pruned pine in an emerald pot. */
+function niwaki(b: Batch, kit: RestaurantKit, x: number, z: number, seed: number): void {
+  const r = rng(seed);
+  b.add(lathe([[0, 0], [0.3, 0], [0.36, 0.08], [0.42, 0.62], [0.45, 0.66], [0.38, 0.68], [0, 0.6]], 20), kit.mat('emerald'), tf(x, FLOOR_Y, z));
+  const trunk = new THREE.CatmullRomCurve3([[0, 0.6], [0.12, 1.2], [-0.1, 1.8], [0.05, 2.5]].map(([dx, y]) => new THREE.Vector3(x + (dx ?? 0), FLOOR_Y + (y ?? 0), z)));
+  b.add(new THREE.TubeGeometry(trunk, 12, 0.06, 6), kit.mat('branch'));
+  const pad = new THREE.IcosahedronGeometry(1, 1);
+  for (const [t, dx, s] of [[0.35, 0.4, 0.42], [0.6, -0.42, 0.4], [0.82, 0.3, 0.36], [1, 0, 0.48]] as const) {
+    const p = trunk.getPointAt(t);
+    // A short branch from the trunk carries each side pad.
+    if (dx !== 0) b.add(new THREE.CylinderGeometry(0.03, 0.045, Math.abs(dx), 6).rotateZ(Math.PI / 2), kit.mat('branch'), tf(p.x + dx / 2, p.y, p.z));
+    b.add(pad, kit.mat('leaf'), tf(p.x + dx, p.y + 0.08, p.z + (r() - 0.5) * 0.2, 0, r() * 3, 0, s, s * 0.45, s * 0.85));
+  }
+}
+
+/** A rail of hanging menu tags between x0 and x1 on the front wall, the top at `y`; `seed` picks which tags. */
+function menuTags(b: Batch, kit: RestaurantKit, x0: number, x1: number, y: number, seed: number): void {
+  const n = Math.floor((x1 - x0) / 0.4);
+  const r = rng(191 + seed);
+  b.add(rbox(x1 - x0 + 0.2, 0.08, 0.08, 0.02), kit.mat('walnut'), tf((x0 + x1) / 2, y + 0.06, FRONT_Z - 0.08), { uv: { scale: 2, grain: 0 } });
+  for (let i = 0; i < n; i++) {
+    const col = (i + seed) % 8;
+    const g = new THREE.PlaneGeometry(0.3, 1.0).translate(0, -0.5, 0);
+    const uv = g.getAttribute('uv');
+    for (let k = 0; k < uv.count; k++) uv.setX(k, (col + uv.getX(k)) / 8);
+    const x = x1 - 0.2 - (i * (x1 - x0 - 0.4)) / Math.max(1, n - 1);
+    b.add(g, kit.mat('fuda'), tf(x, y + 0.02, FRONT_Z - 0.05 - (i % 2) * 0.004, 0, Math.PI, (r() - 0.5) * 0.04));
+  }
+}
+
+interface ChochinParts {
+  body: THREE.BufferGeometry;
+  cap: THREE.BufferGeometry;
+  cord: THREE.BufferGeometry;
+  tassel: THREE.BufferGeometry;
+}
+
+/** Low-poly paper lantern pieces (the room's swaying lanterns use finer ones). */
+function chochinParts(): ChochinParts {
+  const profile: THREE.Vector2[] = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    profile.push(new THREE.Vector2(0.48 * Math.pow(Math.sin(Math.PI * (0.08 + t * 0.84)), 0.7), -0.6 + t * 1.2));
+  }
+  return {
+    body: new THREE.LatheGeometry(profile, 16),
+    cap: lathe([[0, 0], [0.2, 0], [0.23, 0.02], [0.23, 0.08], [0.2, 0.1], [0, 0.1]], 16),
+    cord: new THREE.CylinderGeometry(0.008, 0.008, 1, 4).translate(0, 0.5, 0),
+    tassel: lathe([[0, 0], [0.03, 0], [0.045, 0.04], [0.04, 0.22], [0.02, 0.26], [0, 0.26]], 8),
+  };
+}
+
+/** Static paper lantern hanging from the ceiling at (x, y, z). */
+function chochin(b: Batch, kit: RestaurantKit, p: ChochinParts, x: number, y: number, z: number, paper: THREE.Material): void {
+  const ink = kit.mat('lacquerBlack');
+  b.add(p.body, paper, tf(x, y, z));
+  b.add(p.cap, ink, tf(x, y + 0.55, z));
+  b.add(p.cap, ink, tf(x, y - 0.55, z, Math.PI));
+  b.add(p.cord, ink, tf(x, y + 0.65, z, 0, 0, 0, 1, CEILING_Y - y - 0.65, 1));
+  // The tassel's top (0.26 up) meets the bottom cap's underside at y - 0.65.
+  b.add(p.tassel, kit.mat('rope'), tf(x, y - 0.91, z));
+}
+
 function bamboo(b: Batch, kit: RestaurantKit, x: number, z: number): void {
   b.add(rbox(1.6, 1.0, 1.2, 0.08), kit.mat('inkGlaze'), tf(x, -1.1, z));
   const r = rng(Math.round(x * 13 + z * 7) >>> 0);
@@ -1853,9 +2622,9 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit): THREE.Object3D[]
     bottom.rotation.x = Math.PI;
     const c = new THREE.Mesh(cord, capMat);
     c.position.y = 0.65;
-    c.scale.y = 7.45 - y - 0.6;
+    c.scale.y = CEILING_Y - y - 0.6;
     const t = new THREE.Mesh(tassel, kit.mat('rope'));
-    t.position.y = -0.92;
+    t.position.y = -0.91; // its top meets the bottom cap
     // The camera always looks down -z from the guest side, so a +z-facing glow card reads as a halo.
     const glow = new THREE.Mesh(haloPlane, halo);
     glow.renderOrder = 3;

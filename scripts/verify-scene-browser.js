@@ -29,6 +29,13 @@ const reduced = (on) => {
   return { motion, restore: () => { window.matchMedia = originalMedia; } };
 };
 
+/** Whether the renderer draws `o` as part of `root`: attached to it, shown all the way up, and its material shown. */
+function rendered(o, root) {
+  let p = o;
+  for (; p && p !== root; p = p.parent) if (!p.visible) return false;
+  return p === root && root.visible && (!o.material || [].concat(o.material).some((m) => m.visible));
+}
+
 /** A one-finger swipe across the table, as a touch screen sends it. */
 function swipe(canvas, dx, dy) {
   const at = (type, f) => canvas.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId: 41, isPrimary: true, button: 0, clientX: 200 + dx * f, clientY: 300 + dy * f, bubbles: true }));
@@ -987,6 +994,167 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       } finally {
         scene.clock.getDelta = getDelta;
       }
+    }
+
+    // The beckoning cat by the entrance waves while motion is on and holds its paw still once reduced motion is on.
+    try {
+      await quiet();
+      // A missing paw fails the check below (no geometry) rather than throwing.
+      const paw = scene.beckoning?.[0] ?? new THREE.Group();
+      let shape = 0;
+      // Paw geometry the player can see: rendered, and from the seat some of it is the first thing a ray meets.
+      const pawMeshes = [];
+      paw.traverse((o) => { if (o.isMesh && rendered(o, scene.scene)) { pawMeshes.push(o); shape += o.geometry.getAttribute('position').count; } });
+      let seenFromSeat = 0;
+      {
+        scene.scene.updateMatrixWorld(true);
+        const eye = scene.camera.getWorldPosition(new THREE.Vector3()), v = new THREE.Vector3(), cast = new THREE.Raycaster();
+        cast.camera = scene.camera;
+        for (const m of pawMeshes) {
+          const pos = m.geometry.getAttribute('position');
+          for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 24))) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+            cast.set(eye, v.clone().sub(eye).normalize());
+            const first = cast.intersectObject(scene.scene, true).find((h) => rendered(h.object, scene.scene));
+            if (first && pawMeshes.includes(first.object)) seenFromSeat++;
+          }
+        }
+      }
+      const getDelta = scene.clock.getDelta;
+      let frames = 0;
+      scene.clock.getDelta = function () { getDelta.call(this); frames++; return 1 / 60; };
+      try {
+        const angles = [];
+        // Thirty frames of 1/60 s (half a second of scene time, however slowly they render) cover half a wave from
+        // any phase.
+        const deadline = performance.now() + 20000;
+        while (frames < 30 && performance.now() < deadline) {
+          scene.frameAvg = 1 / 60;
+          scene.requestFrame();
+          await new Promise((r) => requestAnimationFrame(r));
+          angles.push(paw.rotation.x);
+        }
+        setReduced(true);
+        scene.requestFrame();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const still = paw.rotation.x;
+        setReduced(false);
+        const swing = Math.max(...angles) - Math.min(...angles);
+        results.push({ name: 'the beckoning cat waves, and holds still under reduced motion', ok: shape > 0 && seenFromSeat > 0 && frames >= 30 && swing > 0.1 && still === 0, pawVertices: shape, seenFromSeat, frames, swing: +swing.toFixed(3), still });
+      } finally {
+        scene.clock.getDelta = getDelta;
+      }
+      await quiet();
+    } catch (e) {
+      // A scene without the front of house (or with it broken) fails this check; the later checks still run.
+      results.push({ name: 'the beckoning cat waves, and holds still under reduced motion', ok: false, error: String(e?.message ?? e) });
+    }
+
+    // Looking around from the seat (desktop, portrait, and a very narrow tall window that backs the camera far out),
+    // every direction the view can turn meets the room: nothing behind or beside the guests opens onto the void, and
+    // the entrance and the front windows show the lane outside. On the narrow window the camera also stays inside the
+    // room at home and all the way through the glide to the seat.
+    try {
+      // The room module next to the scene module under test (modulePath may carry a query or name a copy), resolved
+      // against this module as import() resolves modulePath itself.
+      const { FRONT_Z, CEILING_Y } = await import(/* @vite-ignore */ new URL('restaurant.ts', new URL(modulePath, import.meta.url)).pathname);
+      const ray = new THREE.Raycaster(), dir = new THREE.Vector3(), origin = new THREE.Vector3(), at = new THREE.Vector3();
+      // Geometry inside the near plane is clipped away, so it does not count.
+      ray.near = scene.camera.near;
+      ray.far = 40;
+      ray.camera = scene.camera; // sprites (seat badges) need it
+      const hits = () => ray.intersectObject(scene.scene, true).filter((h) => rendered(h.object, scene.scene));
+      const meets = () => hits().length > 0;
+      // The lane outside: its picture or, seen from high up through the doorway, its paving.
+      const lane = [scene.kit.mat('street'), scene.kit.mat('tataki')];
+      const seesLane = () => lane.includes(hits()[0]?.object.material);
+      // Points in the front wall's plane across each opening, spread off the lattice's pitch. The doorway's are just
+      // under the noren, so a ray through them runs on over the lane rather than down onto the floor outside. Lattice
+      // bars and the half-open door cover part of each opening; at least a third of an opening's rays must see the lane
+      // first. (Not from the narrow window's camera: a metre from the wall under the ceiling, it sees the openings
+      // almost edge-on behind their own lintel and frames.)
+      const noren = [];
+      scene.scene.traverse((o) => { if (o.isMesh && o.material === scene.kit.mat('norenFront')) noren.push(o); });
+      const hem = noren.reduce((low, o) => Math.min(low, new THREE.Box3().setFromObject(o).min.y), Infinity);
+      const across = (cx, half, n) => Array.from({ length: n }, (_, k) => cx - half + (2 * half * (k + 0.5)) / n + 0.013);
+      const openings = {
+        doorway: across(0, 1.8, 12).map((x) => [x, hem - 0.17]),
+        leftWindow: across(4.83, 2, 11).flatMap((x) => [1.6, 3, 4.4].map((y) => [x, y])),
+        rightWindow: across(-4.83, 2, 11).flatMap((x) => [1.6, 3, 4.4].map((y) => [x, y])),
+      };
+      const laneSeen = {};
+      const misses = {}, cameras = {};
+      let inside = null;
+      for (const [label, css] of [['desktop', 'position:fixed;left:0;top:0;width:1280px;height:800px'], ['portrait', 'position:fixed;left:0;top:0;width:390px;height:844px'], ['narrow', 'position:fixed;left:0;top:0;width:320px;height:1600px']]) {
+        container.style.cssText = css;
+        scene.resize();
+        await quiet();
+        if (label === 'narrow') {
+          // Home, then sit down again, following the camera every frame of both glides. The home view sways gently
+          // sideways for ever, so the glide home ends once height and depth stop changing.
+          let top = -Infinity, back = -Infinity;
+          const follow = () => { scene.camera.getWorldPosition(at); top = Math.max(top, at.y); back = Math.max(back, at.z); return at; };
+          scene.setPlates([], ''); scene.setHand([]);
+          let deadline = performance.now() + 20000, still = 0;
+          for (let y = follow().y, z = at.z; still < 5 && performance.now() < deadline; ) {
+            await new Promise((r) => requestAnimationFrame(r));
+            follow();
+            still = Math.abs(at.y - y) < 1e-4 && Math.abs(at.z - z) < 1e-4 ? still + 1 : 0;
+            y = at.y; z = at.z;
+          }
+          scene.setPlates(players([], 2), 'p0'); scene.setHand([]);
+          deadline = performance.now() + 20000;
+          do {
+            await new Promise((r) => requestAnimationFrame(r));
+            follow();
+          } while ((scene.cameraMoving || scene.steps.length > 0) && performance.now() < deadline);
+          // Under the ceiling beams (they hang 0.43 below the boards), and in front of the wall.
+          inside = { ok: top < CEILING_Y - 0.45 && back < FRONT_Z, highest: +top.toFixed(2), furthestBack: +back.toFixed(2) };
+        }
+        // The camera glides to its new framing: measure from where it comes to rest.
+        await quiet();
+        await wait(() => !scene.cameraMoving, 'camera at rest');
+        scene.camera.getWorldPosition(origin);
+        cameras[label] = +origin.z.toFixed(2);
+        const out = [];
+        for (let yawDeg = 0; yawDeg < 360; yawDeg += 20) {
+          for (const pitchDeg of [-50, -20, 0, 25, 50]) {
+            const yaw = (yawDeg * Math.PI) / 180, pitch = (pitchDeg * Math.PI) / 180;
+            dir.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+            ray.set(origin, dir);
+            if (!meets()) out.push([yawDeg, pitchDeg]);
+          }
+        }
+        // And a finer net over the whole wall behind the guests, floor to ceiling, side wall to side wall.
+        for (let x = -12; x <= 12; x += 1.5) {
+          for (let y = -1.2; y < CEILING_Y; y += 1.2) {
+            ray.set(origin, dir.set(x, y, FRONT_Z).sub(origin).normalize());
+            if (!meets()) out.push(['frontWall', x, +y.toFixed(1)]);
+          }
+        }
+        if (label !== 'narrow') laneSeen[label] = {};
+        for (const [name, points] of label === 'narrow' ? [] : Object.entries(openings)) {
+          let seen = 0;
+          for (const [x, y] of points) {
+            ray.set(origin, dir.set(x, y, FRONT_Z).sub(origin).normalize());
+            if (seesLane()) seen++;
+          }
+          laneSeen[label][name] = `${seen}/${points.length}`;
+          if (seen * 3 < points.length) out.push([name, laneSeen[label][name]]);
+        }
+        misses[label] = out;
+      }
+      container.style.cssText = 'position:fixed;inset:0';
+      scene.resize();
+      await quiet();
+      // Hand the next checks a camera at rest, as they found it before the trip home.
+      await wait(() => !scene.cameraMoving, 'camera at rest');
+      results.push({ name: 'every look direction from the seat meets the room, and the camera stays inside it', ok: Object.values(misses).every((m) => m.length === 0) && inside?.ok === true, misses, laneSeen, cameraZ: cameras, narrowGlide: inside });
+    } catch (e) {
+      // A scene without the front of house (or with it broken) fails this check; the later checks still run.
+      results.push({ name: 'every look direction from the seat meets the room, and the camera stays inside it', ok: false, error: String(e?.message ?? e) });
+      container.style.cssText = 'position:fixed;inset:0';
+      scene.resize();
     }
 
     // Holding a dish while looking around: the hand stays at the seat, so the held pair keeps its aim (it does not swing

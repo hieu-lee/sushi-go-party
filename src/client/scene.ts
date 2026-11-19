@@ -26,7 +26,7 @@ import { halfFloatTargets, pickQuality, PostChain, TONE_MAPPING, type Quality } 
 import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
-  canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, createEnvironment, HERO_PLATEAU, nightFill, PALETTE, PERIMETER, RestaurantKit, rng, seigaiha, woodGrain,
+  canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, CEILING_Y, createEnvironment, FRONT_Z, HERO_PLATEAU, nightFill, PALETTE, PERIMETER, RestaurantKit, rng, seigaiha, woodGrain,
 } from './restaurant';
 import {
   ChopstickRig, copyPose, ease, FoodFx, HAND_GAP, lerpPose, makePose, STICK_LEN, STICK_R1, stickRadius, TIP_R1, traitsOf,
@@ -492,6 +492,7 @@ export class SushiScene {
   private readonly heroItems: THREE.Group[] = [];
   private readonly lanterns: THREE.Object3D[] = [];
   private readonly norenStrips: THREE.Object3D[] = [];
+  private readonly beckoning: THREE.Object3D[] = [];
 
   // Camera
   private layout!: Layout;
@@ -559,6 +560,7 @@ export class SushiScene {
     const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
     this.lanterns.push(...room.lanterns);
     this.norenStrips.push(...room.norenStrips);
+    this.beckoning.push(...room.beckoning);
     this.fx = new FoodFx(this.scene, this.camera);
     this.buildCounterAndBelt();
     this.buildOwnSeat();
@@ -3240,6 +3242,8 @@ export class SushiScene {
     this.norenStrips.forEach((s, i) => {
       s.rotation.x = Math.sin(this.time * 0.9 + i * 0.7) * 0.05 * motion;
     });
+    // The beckoning cat's paw dips forward and back up, about once a second.
+    for (const p of this.beckoning) p.rotation.x = -0.36 * (1 - Math.cos(this.time * 6)) * motion;
     const game = this.idle() ? 0 : 1;
     const h0 = this.heroAmount;
     this.heroAmount = damp(this.heroAmount, 1 - game, 4, dt);
@@ -3316,7 +3320,11 @@ export class SushiScene {
     const aspect = this.camera.aspect || 1.6;
     const half = THREE.MathUtils.degToRad(L.fov / 2);
     const fitDist = L.halfWidth / (Math.tan(half) * aspect);
-    const dist = this.frameDistance(Math.max(L.dist, fitDist));
+    // On a very narrow, tall window the fit would back the camera out through the wall behind the guests or up through
+    // the ceiling: it stops a metre inside both (the own tray may then be cropped at the sides). Home and seat framings
+    // both stay inside the room, so the glide between them does too.
+    const inside = Math.min((FRONT_Z - 1 - L.target.z) / Math.cos(L.pitch), (CEILING_Y - 1 - L.target.y) / Math.sin(L.pitch));
+    const dist = Math.min(this.frameDistance(Math.max(L.dist, fitDist)), inside);
     const pos = new THREE.Vector3(L.target.x + this.parallax.x * 0.25, L.target.y + Math.sin(L.pitch) * dist + this.parallax.y * 0.12, L.target.z + Math.cos(L.pitch) * dist);
     if (this.camPos.distanceToSquared(pos) > 1e-7 || this.camLook.distanceToSquared(L.target) > 1e-7) this.cameraMoving = true;
     this.camPos.lerp(pos, blend);
