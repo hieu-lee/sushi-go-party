@@ -1,10 +1,12 @@
 /**
  * Post-processing for the restaurant on capable screens: the scene renders linear HDR into a multisampled half-float
  * target, then screen-space ambient occlusion (half resolution, normals rebuilt from depth), bloom on the lantern paper
- * and its brightest reflections, and a final pass that tone maps and encodes sRGB onto the canvas. Small or touch
- * screens, and renderers that cannot draw half floats, skip all of it and render straight to the canvas.
+ * and its brightest reflections, and a final pass that tone maps and encodes sRGB onto the canvas. Where the scene draw
+ * cannot be multisampled (slow GPU, huge window, driver), FXAA smooths the edges of that final image instead. Small or
+ * touch screens, and renderers that cannot draw half floats, skip all of it and render straight to a multisampled canvas.
  */
 import * as THREE from 'three';
+import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
@@ -26,15 +28,30 @@ export function halfFloatTargets(renderer: THREE.WebGLRenderer): boolean {
   return renderer.extensions.has('EXT_color_buffer_float');
 }
 
+/**
+ * The canvas's renderer. Wherever the scene draws straight to the canvas (low tier, no half floats) the canvas is
+ * multisampled; with a post chain it only takes full-screen quads, and the chain smooths edges itself.
+ */
+export function createRenderer(quality: Quality): THREE.WebGLRenderer {
+  const make = (antialias: boolean): THREE.WebGLRenderer => new THREE.WebGLRenderer({ antialias, powerPreference: 'high-performance' });
+  if (quality === 'low') return make(true);
+  const renderer = make(false);
+  if (halfFloatTargets(renderer)) return renderer;
+  // No post chain after all, and a context's multisampling is fixed when it is created: start over with it.
+  renderer.dispose();
+  renderer.forceContextLoss();
+  return make(true);
+}
+
 /** Linear HDR luminance above which a surface blooms: lantern paper and its brightest highlights, nothing else. */
 const BLOOM_THRESHOLD = 1.4;
 /** Multisampling of the scene draw, where its colour and depth formats both support it. */
-const MSAA_SAMPLES = 4;
+export const MSAA_SAMPLES = 4;
 /**
  * Largest scene buffer (device pixels) that is multisampled: beyond it (hi-DPI and 4K windows) the samples would cost
  * hundreds of MB, and that many pixels leave little aliasing to smooth.
  */
-const MSAA_MAX_PIXELS = 2560 * 1600;
+export const MSAA_MAX_PIXELS = 2560 * 1600;
 
 /**
  * The tone-mapping curve on both tiers: three's constant for the renderer (the low tier applies it when drawing to the
@@ -46,7 +63,7 @@ export const TONE_MAPPING = TONE_CURVE.constant;
 
 /**
  * Tone mapping (TONE_CURVE at the renderer's exposure) and sRGB encoding, written out whatever the pass draws into, so an
- * effect that wants display-referred input (anti-aliasing, say) can follow it in `passes`. The material is not
+ * effect that wants display-referred input (FXAA) can follow it in `passes`. The material is not
  * `toneMapped`, so the renderer adds nothing of its own when this pass draws to the canvas.
  */
 const OutputShader = {
@@ -65,6 +82,54 @@ const OutputShader = {
     }`,
 };
 
+/**
+ * Draw `material` so FXAA leaves what it covers alone: lettering (name tags, the menu card's printing) has the hard,
+ * high-contrast edges FXAA mistakes for aliasing, and comes out smeared. Colours come out as three draws them
+ * (NormalBlending for a transparent material, straight or premultiplied, replaced for an opaque one); the material's coverage is added to the
+ * alpha, 1 wherever the scene drew, so the half-float scene target holds up to 2 there and the FXAA pass keeps the
+ * sharp pixel in proportion to the excess. An 8-bit canvas (the last pass, or a scene drawn straight to it) clamps that
+ * alpha back to 1, so nothing else sees the mark. Decide `transparent` first: the colour factors follow it.
+ */
+export function keepSharp<M extends THREE.Material>(material: M): M {
+  // An opaque material loses three's OPAQUE define under custom blending: its alpha then reaches the output, which a
+  // cut-out or premultiplied texture would turn into darker colours and a partial mark.
+  if (!material.transparent && (material.alphaTest > 0 || material.premultipliedAlpha)) throw new Error('keepSharp: an opaque material must not use alphaTest or premultipliedAlpha');
+  material.blending = THREE.CustomBlending;
+  material.blendSrc = material.transparent && !material.premultipliedAlpha ? THREE.SrcAlphaFactor : THREE.OneFactor;
+  material.blendDst = material.transparent ? THREE.OneMinusSrcAlphaFactor : THREE.ZeroFactor;
+  material.blendSrcAlpha = THREE.OneFactor;
+  material.blendDstAlpha = THREE.OneFactor;
+  return material;
+}
+
+/**
+ * AdditiveBlending for `material`, except that the alpha under it stays as it was: three's additive blending adds the
+ * material's alpha too, which would mark what it covers for keepSharp (a lantern's halo, its outline).
+ */
+export function addLight<M extends THREE.Material>(material: M): M {
+  material.blending = THREE.CustomBlending;
+  material.blendSrc = material.premultipliedAlpha ? THREE.OneFactor : THREE.SrcAlphaFactor;
+  material.blendDst = THREE.OneFactor;
+  material.blendSrcAlpha = THREE.ZeroFactor;
+  material.blendDstAlpha = THREE.OneFactor;
+  return material;
+}
+
+/** three's FXAA, except where keepSharp marked the image (alpha above 1): it blends back to the sharp pixel there. */
+function sharpAwareFxaa(): FXAAPass {
+  const pass = new FXAAPass();
+  const shader = pass.material.fragmentShader;
+  const call = 'gl_FragColor = ApplyFXAA( tDiffuse, resolution.xy, vUv );';
+  // A three upgrade that renames this would silently smear the name tags again.
+  if (!shader.includes(call)) throw new Error('FXAAShader changed: update sharpAwareFxaa');
+  pass.material.fragmentShader = shader.replace(
+    call,
+    `vec4 sharp = texture2D( tDiffuse, vUv );
+    gl_FragColor = vec4( mix( ApplyFXAA( tDiffuse, resolution.xy, vUv ).rgb, sharp.rgb, clamp( sharp.a - 1.0, 0.0, 1.0 ) ), 1.0 );`,
+  );
+  return pass;
+}
+
 /** Every material a pass holds; a few only serve its debug outputs, but linking them too keeps any new pass covered. */
 function passMaterials(pass: Pass): THREE.Material[] {
   return Object.values(pass)
@@ -75,10 +140,10 @@ function passMaterials(pass: Pass): THREE.Material[] {
 /**
  * The effects run as an ordered list of three.js passes over two buffers: the scene's multisampled target (with the
  * depth the AO reads) and one single-sampled spare. Only the scene draw is multisampled, so the chain costs one MSAA
- * buffer, not two. The last enabled pass draws to the canvas; a further effect (anti-aliasing, say) goes into `passes`.
- * Buffers alternate on every pass that writes a new image (needsSwap): with the AO on, the second such pass (the output,
- * if an effect follows it) writes back into the multisampled scene target and costs another full resolve, so a chain
- * that grows past the output should get a second spare.
+ * buffer, not two. The last enabled pass draws to the canvas. Buffers alternate on every pass that writes a new image
+ * (needsSwap): with the AO on, the second such pass (the output, when FXAA follows it) writes back into the scene
+ * target. FXAA only runs while that target is single-sampled, so this costs no resolve; another effect after the
+ * output that runs alongside multisampling should get a second spare instead.
  */
 export class PostChain {
   /** Render target the scene draws into: materials must be compiled against it (see `compile`). */
@@ -87,6 +152,8 @@ export class PostChain {
   private readonly ao: GTAOPass;
   private readonly bloom: UnrealBloomPass;
   private readonly output = new ShaderPass(OutputShader);
+  /** Edge smoothing on the display-referred image, only while the scene draw is not multisampled (see applySamples). */
+  private readonly smooth = sharpAwareFxaa();
   private readonly passes: Pass[];
   /** Samples the GPU allows the scene draw (colour and depth alike), read from a live context. */
   private msaaSupported = 0;
@@ -103,6 +170,9 @@ export class PostChain {
     this.checkTarget = true;
     this.readLimits();
     this.setSize(...this.size);
+    // The restored context lost every program: link the passes' again now, so switching to FXAA later (degrade, a
+    // resize past the size cap) does not link one mid-frame.
+    this.compile();
   };
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene, private readonly camera: THREE.PerspectiveCamera) {
@@ -126,15 +196,17 @@ export class PostChain {
     // Their full-screen passes never test depth, but three gives every render target a depth buffer by default.
     const flat = [this.ao.gtaoRenderTarget, this.ao.pdRenderTarget, this.bloom.renderTargetBright, ...this.bloom.renderTargetsHorizontal, ...this.bloom.renderTargetsVertical];
     for (const t of flat) t.depthBuffer = false;
+    // The bloom composite has alpha everywhere: added as three does, it would mark the whole image (see keepSharp).
+    addLight(this.bloom.blendMaterial);
     this.output.material.toneMapped = false;
     // The AO reads the scene's depth, so it must stay first.
-    this.passes = [this.ao, this.bloom, this.output];
+    this.passes = [this.ao, this.bloom, this.output, this.smooth];
   }
 
   /**
    * Drop the costliest effect still on for good, for a renderer that cannot keep up: multisampling first (on an
-   * integrated GPU it costs several times all the passes together), then AO, then bloom. None of these changes a
-   * shader program. Returns false once nothing is left to drop.
+   * integrated GPU it costs several times all the passes together; FXAA, a small fraction of that, takes over), then AO,
+   * then bloom. None of these changes a shader program. Returns false once nothing is left to drop.
    */
   degrade(): boolean {
     // For good, not just the current samples: a resize below MSAA_MAX_PIXELS must not bring them back. If they were off
@@ -169,6 +241,7 @@ export class PostChain {
   private applySamples(): void {
     const allowed = this.msaaDropped ? 0 : this.msaaSupported;
     const samples = this.target.width * this.target.height <= MSAA_MAX_PIXELS ? allowed : 0;
+    this.smooth.enabled = samples === 0;
     if (samples === this.target.samples) return;
     this.target.samples = samples;
     this.target.dispose();
@@ -184,7 +257,8 @@ export class PostChain {
     // depth must get the same one: take the largest both list.
     const counts = (format: GLenum): number[] => [...((gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) as Int32Array | null) ?? [])];
     const depth = counts(gl.DEPTH_COMPONENT24);
-    this.msaaSupported = counts(gl.RGBA16F).find((n) => n <= MSAA_SAMPLES && depth.includes(n)) ?? 0;
+    // A single sample is listed by some drivers but smooths nothing: FXAA then.
+    this.msaaSupported = counts(gl.RGBA16F).find((n) => n >= 2 && n <= MSAA_SAMPLES && depth.includes(n)) ?? 0;
   }
 
   /** Size in CSS pixels; buffers follow the renderer's pixel ratio, the AO runs at half of that. */
@@ -252,11 +326,13 @@ export class PostChain {
         if (program) programs.push(program);
       }
     };
-    // Every pass may draw offscreen; the last one also draws to the canvas, which selects other programs.
+    // Every pass still in use but FXAA (always last when on) may draw offscreen (an effect degrade() dropped never comes
+    // back); the output and FXAA, which turns on and off with multisampling, may end the chain on the canvas, which
+    // selects other programs.
     this.renderer.setRenderTarget(this.target);
-    keep(this.renderer.compile(stage(this.passes.flatMap(passMaterials)), this.camera));
+    keep(this.renderer.compile(stage(this.passes.filter((p) => p.enabled && p !== this.smooth).flatMap(passMaterials)), this.camera));
     this.renderer.setRenderTarget(null);
-    keep(this.renderer.compile(stage(passMaterials(this.passes[this.passes.length - 1]!)), this.camera));
+    keep(this.renderer.compile(stage([this.output, this.smooth].flatMap(passMaterials)), this.camera));
     quad.dispose();
     return () => programs.every((p) => p.isReady?.() !== false);
   }

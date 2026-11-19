@@ -1789,6 +1789,167 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
         atMeDeg: +((atMe * 180) / Math.PI).toFixed(1), atKaiDeg: +((atKai * 180) / Math.PI).toFixed(1), aimedReport, trayReport,
       });
     }
+
+    // Without multisampling (a slow GPU sheds it first) the post chain smooths edges with FXAA, but leaves lettering as
+    // it is: the buddies' name tags and the menu card's printing would smear. The canvas stays opaque either way. High
+    // tier only, in a fresh scene that never sheds effects, so every pass before FXAA runs. Which renderer a device gets
+    // (tier, chain, canvas multisampling) is fixed, so the scene at hand answers the first two checks.
+    // A high-tier renderer that can draw half floats must have the chain: without it, it would draw with neither.
+    const chained = scene.quality !== 'high' || !scene.renderer.extensions.has('EXT_color_buffer_float') || scene.post !== null;
+    if (!chained) results.push({ name: 'a high-tier renderer with half floats post-processes (and smooths edges)', ok: false });
+    // Drawn straight to the canvas (low tier, no half floats), the scene relies on the canvas being multisampled.
+    if (!scene.post) {
+      const attributes = scene.renderer.getContext().getContextAttributes();
+      results.push({ name: 'a scene drawn straight to the canvas gets a multisampled canvas', ok: attributes?.antialias === true, antialias: attributes?.antialias });
+    }
+    if (scene.post) {
+      scene.dispose();
+      scene = make(true);
+      scene.slowFrames = -1;
+      // The tier is read from the window when a scene is built: one narrowed meanwhile gives a low-tier scene here.
+      if (!scene.post) results.push({ name: 'the FXAA check got a high-tier scene (keep the window wide while it runs)', ok: false, quality: scene.quality });
+      else {
+        await settled();
+        scene.setPlates([
+          { id: 'p0', name: 'Me', avatar: 'tofu', played: [] }, { id: 'p1', name: 'Mochi', avatar: 'miso', played: [] },
+          { id: 'p2', name: 'Kai', played: [] }, { id: 'p3', name: 'Rin', avatar: 'tea', played: [] },
+        ], 'p0');
+        scene.setHand([{ id: 'mn', type: 'menu' }]);
+        scene.setCovered(false);
+        await quiet();
+        await wait(() => scene.trayDishes.has('mn') && scene.ownTray().domeOpen > 0.99, 'menu on the open tray');
+        await quiet();
+        // Awaited before any state is read: from here to the result nothing awaits, so a resize cannot slip in between.
+        const { MSAA_MAX_PIXELS, MSAA_SAMPLES } = await import(/* @vite-ignore */ new URL('post.ts', new URL(modulePath, import.meta.url)).href);
+        const post = scene.post, r = scene.renderer, gl = r.getContext();
+        const before = { samples: post.target.samples, smoothing: post.smooth.enabled, effects: post.ao.enabled && post.bloom.enabled };
+        // Asked of the GPU here, not taken from the chain's own probe: a sample count from 2 up to the chain's cap that the
+        // scene target's colour (RGBA16F) and depth formats both list.
+        const listed = (format) => [...(gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) ?? [])];
+        // The largest (counts are listed largest first): the one the chain should pick.
+        const common = listed(gl.RGBA16F).find((n) => n >= 2 && n <= MSAA_SAMPLES && listed(gl.DEPTH_COMPONENT24).includes(n));
+        // And whether the driver takes such a target at this size (the chain falls back to FXAA when it does not): the
+        // chain's own target when it is multisampled, else a probe like it. Never above the size cap, where the chain
+        // rightly does without, and a probe would allocate hundreds of MB.
+        let msaaExpected = false;
+        if (common && post.target.width * post.target.height <= MSAA_MAX_PIXELS) {
+          const probe = before.samples > 0 ? null : new THREE.WebGLRenderTarget(post.target.width, post.target.height, { type: THREE.HalfFloatType, samples: common, depthTexture: new THREE.DepthTexture(post.target.width, post.target.height) });
+          r.setRenderTarget(probe ?? post.target);
+          msaaExpected = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+          r.setRenderTarget(null);
+          probe?.depthTexture?.dispose();
+          probe?.dispose();
+        }
+        // Shed multisampling as a slow GPU would, unless the size cap or the driver kept it off already (degrading then
+        // would drop the AO, whose handling of the mark this check covers too).
+        if (before.samples > 0) post.degrade();
+        const smoothing = post.smooth.enabled;
+        const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+        const canvas = (smooth) => {
+          post.smooth.enabled = smooth;
+          post.render(0);
+          const px = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          return px;
+        };
+        const sharp = canvas(false), smoothed = canvas(true);
+        post.smooth.enabled = smoothing;
+        // How the image FXAA just read marks each pixel: its alpha, 2 under fully covering lettering, after every pass
+        // before it had its say. RGBA/FLOAT is the readback EXT_color_buffer_float guarantees for a float target.
+        // The chain's buffers can be smaller than the canvas (GPU size limits): look marks up on their own grid.
+        const input = [post.target, post.spare].find((t) => t.texture === post.smooth.material.uniforms.tDiffuse.value);
+        const iw = input.width, ih = input.height;
+        const hdr = new Float32Array(iw * ih * 4);
+        r.setRenderTarget(input);
+        gl.readPixels(0, 0, iw, ih, gl.RGBA, gl.FLOAT, hdr);
+        r.setRenderTarget(null);
+        // FXAA samples the mark bilinearly at each canvas pixel: the lowest and highest of the texels it blends.
+        const footprint = (p, n, size) => {
+          const u = ((p + 0.5) * size) / n - 0.5, lo = Math.max(0, Math.floor(u));
+          return u > lo ? [lo, Math.min(size - 1, lo + 1)] : [lo];
+        };
+        const markAt = (i) => {
+          let lo = Infinity, hi = -Infinity;
+          for (const y of footprint(Math.floor(i / w), h, ih)) for (const x of footprint(i % w, w, iw)) {
+            const a = hdr[(y * iw + x) * 4 + 3];
+            lo = Math.min(lo, a);
+            hi = Math.max(hi, a);
+          }
+          return [lo, hi];
+        };
+        // Scaled buffers tone map before FXAA upsamples them, but after the FXAA-off output samples them: lettering edges
+        // then differ by that order alone (measured up to 12 levels; FXAA's smear changes hundreds of pixels by more).
+        const sameGrid = iw === w && ih === h;
+        const tolerance = sameGrid ? 8 : 24;
+        // Where the lettering is on screen: each visible sprite's projected corners (a sprite hangs off its position by
+        // its `center`, a tag sits on top of it), and the menu card's projected bounds.
+        const toScreen = (p, box) => { p.project(scene.camera); box.expandByPoint(new THREE.Vector2(((p.x + 1) / 2) * w, ((p.y + 1) / 2) * h)); };
+        const right = new THREE.Vector3().setFromMatrixColumn(scene.camera.matrixWorld, 0);
+        const up = new THREE.Vector3().setFromMatrixColumn(scene.camera.matrixWorld, 1);
+        const tags = [];
+        scene.scene.traverseVisible((o) => {
+          if (!o.isSprite) return;
+          const c = o.getWorldPosition(new THREE.Vector3()), s = o.getWorldScale(new THREE.Vector3());
+          const box = new THREE.Box2();
+          for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) toScreen(c.clone().addScaledVector(right, (x - o.center.x) * s.x).addScaledVector(up, (y - o.center.y) * s.y), box);
+          tags.push(box.expandByScalar(2));
+        });
+        const menu = new THREE.Box2();
+        const bounds = new THREE.Box3().setFromObject(scene.trayDishes.get('mn').root);
+        for (let k = 0; k < 8; k++) toScreen(new THREE.Vector3(k & 1 ? bounds.max.x : bounds.min.x, k & 2 ? bounds.max.y : bounds.min.y, k & 4 ? bounds.max.z : bounds.min.z), menu);
+        menu.expandByScalar(2);
+        // FXAA only blends a pixel with its neighbours across an edge: a change outside the range of the sharp 3x3 block
+        // around it (a brightness shift, a broken shader) is not smoothing. Only on the same grid: scaled buffers are
+        // resampled differently with FXAA on and off (see `tolerance`), so the canvas block is no reference there.
+        const inBlock = (i) => {
+          const x = i % w, y = Math.floor(i / w);
+          for (let c = 0; c < 3; c++) {
+            let lo = 255, hi = 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+              const v = sharp[((Math.min(h - 1, Math.max(0, y + dy)) * w) + Math.min(w - 1, Math.max(0, x + dx))) * 4 + c];
+              lo = Math.min(lo, v);
+              hi = Math.max(hi, v);
+            }
+            const v = smoothed[i * 4 + c];
+            if (v < lo - 2 || v > hi + 2) return false;
+          }
+          return true;
+        };
+        let marked = 0, strayMarks = 0, tagLettering = 0, menuLettering = 0, letteringChanged = 0, smoothedPixels = 0, notSmoothing = 0, opaque = true;
+        const at = new THREE.Vector2();
+        for (let i = 0; i < w * h; i++) {
+          const [a, most] = markAt(i);
+          at.set(i % w, Math.floor(i / w));
+          const onTag = tags.some((b) => b.containsPoint(at)), onMenu = menu.containsPoint(at);
+          if (most > 1.01) {
+            marked++;
+            if (!onTag && !onMenu) strayMarks++;
+          }
+          let d = 0;
+          for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(sharp[i * 4 + c] - smoothed[i * 4 + c]));
+          if (a >= 1.95) {
+            if (onTag) tagLettering++;
+            else if (onMenu) menuLettering++;
+            if (d > tolerance) letteringChanged++;
+          } else if (d > 8) {
+            smoothedPixels++;
+            if (sameGrid && !inBlock(i)) notSmoothing++;
+          }
+          if (sharp[i * 4 + 3] !== 255 || smoothed[i * 4 + 3] !== 255) opaque = false;
+        }
+        // One or the other from the start: multisampled with the expected count (the largest the GPU lists up to the cap)
+        // without FXAA wherever the GPU, the size cap and the driver allow it, else FXAA over a single-sampled draw.
+        const multisampled = before.samples >= 2;
+        const startedRight = before.samples === (msaaExpected ? common : 0) && before.smoothing === !multisampled;
+        // The chain does the smoothing: a multisampled canvas would only cost memory and a resolve every frame.
+        const canvasAntialias = gl.getContextAttributes()?.antialias;
+        results.push({
+          name: 'without multisampling FXAA smooths the room but not the name tags or the menu card, and the canvas stays opaque',
+          ok: canvasAntialias === false && startedRight && before.effects && post.ao.enabled && post.bloom.enabled && post.target.samples === 0 && smoothing && tags.length > 0 && tagLettering > 20 && menuLettering > 200 && strayMarks === 0 && letteringChanged === 0 && smoothedPixels > 1000 && notSmoothing <= smoothedPixels / 1000 && opaque,
+          canvasAntialias, before, msaaExpected, expectedSamples: msaaExpected ? common : 0, samples: post.target.samples, smoothing, tags: tags.length, marked, strayMarks, tagLettering, menuLettering, letteringChanged, smoothedPixels, notSmoothing, opaque,
+        });
+      }
+    }
     return { ok: results.every(r => r.ok), results };
   } finally { scene.dispose(); container.remove(); }
 }

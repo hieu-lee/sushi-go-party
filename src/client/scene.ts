@@ -22,7 +22,7 @@ import { DEFAULT_AVATAR, type Avatar, type SeatLook } from '../shared/avatars';
 import { hashString } from './food-core';
 import { mouseTurn, swipeTurn, type Look } from './look';
 import { buddyProgramKeepers, SeatAvatar, speakerTexture } from './seat-avatar';
-import { halfFloatTargets, pickQuality, PostChain, TONE_MAPPING, type Quality } from './post';
+import { createRenderer, halfFloatTargets, pickQuality, PostChain, TONE_MAPPING, type Quality } from './post';
 import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
@@ -417,7 +417,7 @@ export class SushiScene {
   private readonly quality: Quality = pickQuality();
   /**
    * Post-processing on the high tier, when the renderer can draw half floats; otherwise the scene renders straight to
-   * the canvas (without multisampling on the high tier, which leaves smoothing to the post chain).
+   * the (then multisampled) canvas.
    */
   private readonly post: PostChain | null;
   /** Consecutive frames over POST_BUDGET (see frame()); -1 once the post chain has nothing left to drop. */
@@ -522,8 +522,7 @@ export class SushiScene {
     private readonly onPick: (id: string) => void,
     private readonly options: SushiSceneOptions = {},
   ) {
-    // The high tier multisamples the scene in the post chain's target; the canvas then only takes a full-screen quad.
-    this.renderer = new THREE.WebGLRenderer({ antialias: this.quality !== 'high', powerPreference: 'high-performance' });
+    this.renderer = createRenderer(this.quality);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = TONE_MAPPING;
     this.renderer.toneMappingExposure = 1.1;

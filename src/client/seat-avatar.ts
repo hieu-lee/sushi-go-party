@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { Avatar, Look } from '../shared/avatars';
 import { AVATAR_LOOKS } from './avatars';
 import { createFood, foodBounds, releaseFood } from './food';
+import { keepSharp } from './post';
 import { canvasTex, PALETTE } from './restaurant';
 
 /** Footprint of a buddy (world units): the square root of its front area, capped in width so neighbours keep apart. */
@@ -63,8 +64,9 @@ function contactTexture(): THREE.Texture {
 
 const shadowGeometry = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
 
+// Lettering: FXAA would smear it (see keepSharp).
 const spriteMaterial = (map: THREE.Texture): THREE.SpriteMaterial =>
-  new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false, toneMapped: false });
+  keepSharp(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
 // Opacity is animated per buddy (its hop), so each has its own.
 const shadowMaterial = (): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false, fog: false });
 

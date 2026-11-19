@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { canvasTexture, glaze, std } from '../food-core';
 import type { Builder, Recipe } from '../food-core';
+import { keepSharp } from '../post';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -801,9 +802,10 @@ const pageArt = (): THREE.Texture =>
 const lacquer = (): THREE.MeshPhysicalMaterial =>
   glaze('menu-lacquer', '#d4112f', { roughness: 0.34, clearcoat: 0.6, clearcoatRoughness: 0.26 });
 
+// The printed sign and dish details: FXAA would smear them (see keepSharp).
 const artMaterial = (): THREE.MeshStandardMaterial => {
   const map = pageArt();
-  return std('menu-art', '#ffffff', 0.5, { map, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.32 });
+  return keepSharp(std('menu-art', '#ffffff', 0.5, { map, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.32 }));
 };
 
 function roundedRect(path: THREE.Path, hx: number, hy: number, r: number, cx = 0, cy = 0): void {

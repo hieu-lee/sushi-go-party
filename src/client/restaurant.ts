@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Quality } from './post';
+import { addLight, type Quality } from './post';
 
 /* ------------------------------------------------------------------------------------------------
  * World constants
@@ -2606,7 +2606,7 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit): THREE.Object3D[]
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   }));
-  const halo = kit.own(new THREE.MeshBasicMaterial({ map: haloTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  const halo = kit.own(addLight(new THREE.MeshBasicMaterial({ map: haloTex, depthWrite: false, transparent: true })));
   const haloPlane = kit.own(new THREE.PlaneGeometry(2.4, 2.4));
   const capMat = kit.mat('lacquerBlack');
   const out: THREE.Object3D[] = [];
