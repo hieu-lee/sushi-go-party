@@ -1068,6 +1068,32 @@ input::placeholder {
     bottom: 104px;
   }
 }
+/* The landing screen's narrowest windows: the wordmark's tagline gives way to the top bar's buttons (sound, music,
+   menu), and with a fourth (full screen, where offered) or below 315 px the wordmark itself, keeping the mark. */
+@media (max-width: 360px) {
+  .landing-screen .wordmark small {
+    display: none;
+  }
+  .landing-screen .top-actions {
+    gap: 6px;
+  }
+}
+@media (max-width: 420px) {
+  .landing-screen .topbar.with-fullscreen .wordmark small {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .landing-screen .topbar.with-fullscreen .wordmark {
+    display: none;
+  }
+}
+/* Below any phone's width (desktop zoom), even three buttons leave no room for the wordmark beside the mark. */
+@media (max-width: 314px) {
+  .landing-screen .wordmark {
+    display: none;
+  }
+}
 @media (max-width: 700px) {
   .topbar {
     top: 19px;

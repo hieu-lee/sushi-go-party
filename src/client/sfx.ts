@@ -1,5 +1,5 @@
 /**
- * Table sound effects, synthesized with Web Audio so the app ships no audio files.
+ * Table sound effects, synthesized with Web Audio: no audio files (the background music in music.ts is the only one).
  *
  * ```ts
  * sfx.play('select');            // fire and forget; silent until the first user gesture, or while muted

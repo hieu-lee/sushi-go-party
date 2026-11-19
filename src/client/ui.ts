@@ -36,6 +36,8 @@ export function icon(name: string): string {
     star: '<path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z"/>',
     sound: '<path d="m11 4-6 5H2v6h3l6 5zm4 4q4 4 0 8m3-11q7 7 0 14"/>',
     speaker: '<path d="m11 4-6 5H2v6h3l6 5zm4 4q4 4 0 8m3-11q7 7 0 14"/>',
+    music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    'music-off': '<path d="M9 18V5l11-2v8M3 3l18 18"/><circle cx="6" cy="18" r="3"/>',
     'speaker-off': '<path d="m11 4-6 5H2v6h3l6 5zm5 5 6 6m0-6-6 6"/>',
     exit: '<path d="M9 4H3v16h6m0-8h12m-5-5 5 5-5 5"/>',
     stop: '<rect x="5" y="5" width="14" height="14" rx="3"/>',
@@ -61,7 +63,8 @@ export const seatColors = [
   "#c99171",
   "#8d8776",
 ];
-export const brand = `<a class="brand" href="/" aria-label="Sushi Go Party home"><span class="brand-mark">${icon("sushi")}</span><span class="wordmark">Sushi Go!<small>PARTY AT THE TABLE</small></span></a>`;
+/** The home link (with an id, so a render that parses the header again keeps its focus). */
+export const brand = `<a class="brand" id="home-link" href="/" aria-label="Sushi Go Party home"><span class="brand-mark">${icon("sushi")}</span><span class="wordmark">Sushi Go!<small>PARTY AT THE TABLE</small></span></a>`;
 /** `typed`: a table code typed into the join row but not sent yet, kept across renders. */
 export function landingPanel(name: string, code: string, buddy: Avatar, typed = ""): string {
   return `<section class="hero-copy"><h1>Good food.<br><em>Great company.</em></h1></section>
@@ -86,12 +89,12 @@ export function avatar(name: string, index: number, extra = "", buddy?: Avatar):
   return `<span class="avatar${buddy ? " buddy" : ""} ${extra}" style="--seat-color:${seatColors[index % seatColors.length]}">${face}</span>`;
 }
 
-/** Seat buddy picker on the landing form: a radio group of the eight buddies. */
+/** Seat buddy picker on the landing form: a radio group of the eight buddies (each with an id, so a render keeps its focus). */
 export function avatarPicker(selected: Avatar): string {
   const options = AVATARS.map((id) => {
     const look = AVATAR_LOOKS[id];
     const checked = id === selected;
-    return `<label class="buddy-option" title="${escape(look.label)}"><input type="radio" name="avatar" value="${id}"${checked ? " checked" : ""}><span class="buddy-face"><img src="/avatars/${id}.png" width="256" height="256" alt="" decoding="async"></span><span class="sr-only">${escape(look.label)}</span></label>`;
+    return `<label class="buddy-option" title="${escape(look.label)}"><input type="radio" id="buddy-${id}" name="avatar" value="${id}"${checked ? " checked" : ""}><span class="buddy-face"><img src="/avatars/${id}.png" width="256" height="256" alt="" decoding="async"></span><span class="sr-only">${escape(look.label)}</span></label>`;
   }).join("");
   return `<fieldset class="buddy-picker"><legend>Sit as <b>${escape(AVATAR_LOOKS[selected].label)}</b></legend><div class="buddy-grid">${options}</div></fieldset>`;
 }

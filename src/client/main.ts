@@ -37,6 +37,7 @@ import type { ConnectionState } from "./connection";
 import { SushiScene } from "./scene";
 import { sharedLook } from "./look";
 import { AVATAR_LOOKS } from "./avatars";
+import { MUSIC_STORAGE_KEY, music, startMusicOnGesture } from "./music";
 import { sfx, unlockOnFirstGesture } from "./sfx";
 import type { SfxName } from "./sfx";
 import {
@@ -283,6 +284,13 @@ const toastEl = requireEl("toast");
 const announcerEl = requireEl("announcer");
 const loadingEl = requireEl("loading");
 unlockOnFirstGesture();
+// The music toggles, Table options that hold one at the table, and the sound-effects toggle decide on their own: a
+// player going to turn music or sound off does not hear music start on the way.
+startMusicOnGesture(
+  document,
+  music,
+  (event) => event.target instanceof Element && event.target.closest('[data-action="toggle-music"], [data-action="toggle-more"], [data-action="toggle-sound"]') !== null,
+);
 const fx = new TableFx(requireEl("overlay"));
 const scoreShow = new ScoreShow({
   settle: () => render(),
@@ -804,6 +812,18 @@ function soundToggle(cls: string, label = false): string {
   });
 }
 
+/** `label`: the Table options row, named by what it does ("Turn music off"); the round button is the "Music" switch. */
+function musicToggle(cls: string, label = false, off = music.muted): string {
+  const action = off ? "Turn music on" : "Turn music off";
+  return button({
+    action: "toggle-music",
+    label: label ? action : "Music",
+    cls,
+    body: `${icon(off ? "music-off" : "music")}${label ? `<span>${action}</span>` : ""}`,
+    pressed: label ? undefined : !off,
+  });
+}
+
 /** Full screen is offered on computers only: phones and tablets keep their own browser chrome. */
 const canFullscreen =
   document.fullscreenEnabled === true &&
@@ -841,7 +861,7 @@ async function toggleFullscreen(): Promise<void> {
 function moreMenu(voiceState: Readonly<VoiceState>, canEnd: boolean): string {
   const toggle = `<button type="button" class="round-button tip" data-action="toggle-more" aria-label="Table options" aria-expanded="${ui.moreOpen}" aria-controls="more-panel">${icon("more")}</button>`;
   const panel = ui.moreOpen
-    ? `<div class="more-panel" id="more-panel" role="group" aria-label="Table options" data-scroll-key="more-panel">${soundToggle("", true)}${voiceState.status === "on" ? button({ action: "voice-leave", label: "Leave voice chat", body: `${icon("sound")}<span>Leave voice</span>` }) : ""}${canEnd ? button({ action: "end-game", label: "End game for everyone", body: `${icon("stop")}<span>End game</span>`, disabled: !connection.isSeated }) : ""}${button({ action: "leave", label: "Leave table", body: `${icon("exit")}<span>Leave table</span>` })}</div>`
+    ? `<div class="more-panel" id="more-panel" role="group" aria-label="Table options" data-scroll-key="more-panel">${soundToggle("", true)}${musicToggle("", true)}${voiceState.status === "on" ? button({ action: "voice-leave", label: "Leave voice chat", body: `${icon("sound")}<span>Leave voice</span>` }) : ""}${canEnd ? button({ action: "end-game", label: "End game for everyone", body: `${icon("stop")}<span>End game</span>`, disabled: !connection.isSeated }) : ""}${button({ action: "leave", label: "Leave table", body: `${icon("exit")}<span>Leave table</span>` })}</div>`
     : "";
   return `<div class="more">${toggle}${panel}</div>`;
 }
@@ -866,7 +886,8 @@ function topbar(
         cls: "round-button menu-button",
         body: `${icon("menu")}<span>MENU</span>`,
       });
-  return `<header class="topbar">${left}<div class="top-actions">${inTable ? "" : soundToggle("round-button tip")}${fullscreenToggle()}${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState, canEnd)}` : ""}</div></header>`;
+  // `with-fullscreen`: a fourth button, which the landing header makes room for at its narrowest (see style.css).
+  return `<header class="topbar${canFullscreen ? " with-fullscreen" : ""}">${left}<div class="top-actions">${inTable ? "" : `${soundToggle("round-button tip")}${musicToggle("round-button tip")}`}${fullscreenToggle()}${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState, canEnd)}` : ""}</div></header>`;
 }
 
 function landing(connectionState: Readonly<ConnectionState>): string {
@@ -1532,6 +1553,23 @@ function pristine(nodes: readonly ChildNode[]): boolean {
   return true;
 }
 
+/**
+ * Markup changed outside render, in place, from `from` to `to` (see showMusicChange): the cached key follows (patchUi
+ * compares keys only), so the next render keeps those nodes. Says whether every region holding `el` had that markup.
+ */
+function rekeyRegions(el: Element, from: string, to: string): boolean {
+  let all = true;
+  for (const r of shown) {
+    if (!r.nodes.some((n) => n.contains(el))) continue;
+    if (r.key === null || !r.key.includes(from)) {
+      all = false;
+      continue;
+    }
+    r.key = r.key.split(from).join(to);
+  }
+  return all;
+}
+
 /** The DOM changed outside render (see the more-panel's outside click): the region holding `el` is parsed again. */
 function staleRegion(el: Element): void {
   for (const r of shown) if (r.nodes.some((n) => n.contains(el))) r.key = null;
@@ -1650,7 +1688,11 @@ function firstFocusIn(dialog: HTMLElement): HTMLElement | null {
       : null;
 }
 
+/** The music choice the toggles show (see showMusicChange). */
+let renderedMusicMuted = music.muted;
+
 function render(): void {
+  renderedMusicMuted = music.muted;
   const state = connection.state;
   const room = state.view;
   const game = room?.game ?? null;
@@ -2492,6 +2534,12 @@ const handlers = {
     sfx.play("click");
     render();
   },
+  "toggle-music": () => {
+    music.setMuted(!music.muted);
+    announce(music.muted ? "Music off" : "Music on");
+    sfx.play("click");
+    render();
+  },
   "toggle-more": () => {
     ui.moreOpen = !ui.moreOpen;
     render();
@@ -2737,6 +2785,7 @@ const SOUND_OWNED = new Set<ActionName>([
   "copy-link",
   "fullscreen",
   "toggle-sound",
+  "toggle-music",
   "inspect-plate",
   "close-plate",
   "open-custom",
@@ -2760,6 +2809,8 @@ document.addEventListener("keydown", () => (keyboardUser = true), true);
 document.addEventListener("pointerdown", () => (keyboardUser = false), true);
 
 uiEl.addEventListener("click", (event) => {
+  // Only the main button presses a control (older Safari also sends a middle press as a click).
+  if (event.button !== 0) return;
   const target =
     event.target instanceof Element
       ? event.target.closest<HTMLElement>("[data-action]")
@@ -3093,6 +3144,43 @@ voice.subscribe((state) => {
 });
 
 document.addEventListener("fullscreenchange", () => render());
+/**
+ * Shows a music choice changed outside the toggles (in another tab) on the toggles themselves, in place: a full render
+ * could rebuild the landing form and header, losing their focus, text selection, undo history or a press in progress.
+ * The render cache is brought along, so the next render keeps those nodes.
+ */
+function showMusicChange(): void {
+  const was = renderedMusicMuted;
+  if (music.muted === was) return;
+  renderedMusicMuted = music.muted;
+  const template = document.createElement("template");
+  for (const toggle of uiEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-music"]')) {
+    const labelled = !toggle.hasAttribute("aria-pressed");
+    const markup = musicToggle(toggle.className, labelled);
+    template.innerHTML = markup;
+    const fresh = template.content.firstElementChild;
+    if (!fresh) continue;
+    for (const name of ["aria-label", "aria-pressed"]) {
+      const value = fresh.getAttribute(name);
+      if (value !== null) toggle.setAttribute(name, value);
+    }
+    toggle.innerHTML = fresh.innerHTML;
+    // A region whose cached markup does not hold the toggle as rendered is parsed again at the next render instead.
+    if (!rekeyRegions(toggle, musicToggle(toggle.className, labelled, was), markup)) staleRegion(toggle);
+  }
+}
+// Music turned on or off in another tab of the game: this one follows, toggle included.
+window.addEventListener("storage", (event) => {
+  // A null key: the storage was cleared (the choice is back to its default).
+  if (event.key !== MUSIC_STORAGE_KEY && event.key !== null) return;
+  music.adoptStored();
+  showMusicChange();
+});
+// Back on this tab: music follows a choice made in another tab meanwhile at once (startMusicOnGesture's listener, added
+// first, runs before this one), even before that tab's storage event arrives; the toggle shows it in the same task.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) showMusicChange();
+});
 window.addEventListener("resize", () => {
   scene?.resize();
 });
@@ -3100,6 +3188,7 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
 window.addEventListener("pagehide", () => {
+  music.dispose();
   voice.dispose();
   scene?.dispose();
   scoreShow.dispose();

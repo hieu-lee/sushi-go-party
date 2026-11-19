@@ -8,7 +8,7 @@ import ts from 'typescript';
 const source = ts.createSourceFile('main.ts', fs.readFileSync('src/client/main.ts', 'utf8'), ts.ScriptTarget.Latest, true);
 const names = [
   'TOTAL_ROUNDS_FALLBACK', 'button', 'dishChip', 'playedLabel', 'cardLabel', 'askLabel', 'nameOf', 'copyTargets', 'emptyWasabiExists',
-  'canEndGame', 'micButton', 'soundToggle', 'canFullscreen', 'fullscreenToggle', 'moreMenu', 'topbar', 'statusPill', 'bonusToggles', 'copySelect', 'dockDraft', 'handList', 'gameScreen',
+  'canEndGame', 'micButton', 'soundToggle', 'musicToggle', 'canFullscreen', 'fullscreenToggle', 'moreMenu', 'topbar', 'statusPill', 'bonusToggles', 'copySelect', 'dockDraft', 'handList', 'gameScreen',
   'canConfirmEnd', 'endDialog', 'dialogShell', 'cardButton', 'choiceKeyOf', 'choiceIdentity', 'choiceDialog', 'FOCUSABLE', 'trapTab',
 ];
 const declares = (node, name) =>
@@ -27,13 +27,14 @@ process.stdout.write(`async () => {
   await import('/src/client/score-animation.css');
   await document.fonts.ready;
   const { DISHES, dishName } = await import('/src/game/catalog.ts');
-  const { escape, icon, dishImage } = await import('/src/client/ui.ts');
+  const { escape, icon, dishImage, brand } = await import('/src/client/ui.ts');
   const ui = { covered:false, selected:'so', chopsticks:'b1', spoon:null, copyId:'n0', useWasabi:true, choiceSel:[], moreOpen:true, busy:false };
   // The End game confirmation while its request is out.
   let ending = true;
   const connection = { isSeated: true };
   const scene = {};
   const sfx = { muted: false };
+  const music = { muted: false };
   // gameScreen's other regions are not under test here.
   const region = (html) => ({ html });
   const seatbar = () => region('');
@@ -96,7 +97,20 @@ process.stdout.write(`async () => {
     hidden, keyboard,
   };
 
-  // A 190 px tall window (a landscape phone): the host's four-row Table options scroll, and Leave table stays reachable.
+  // Seen by the player in doc: laid out, visible, and not faded out (opacity multiplies down the tree).
+  const seenIn = (doc, el) => {
+    let opacity = 1;
+    for (let node = el; node; node = node.parentElement) opacity *= Number(doc.defaultView.getComputedStyle(node).opacity);
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && doc.defaultView.getComputedStyle(el).visibility === 'visible' && opacity > 0.5;
+  };
+  // Usable: enabled, seen, and what a tap at its centre lands on (not covered).
+  const usableIn = (doc, el) => {
+    const r = el.getBoundingClientRect();
+    return !el.disabled && seenIn(doc, el) && el.contains(doc.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  };
+
+  // A 190 px tall window (a landscape phone): the host's five-row Table options scroll, and Leave table stays reachable.
   const short = document.createElement('iframe');
   short.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:190px;border:0';
   document.body.append(short);
@@ -104,15 +118,58 @@ process.stdout.write(`async () => {
   for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) sdoc.head.append(sheet.cloneNode(true));
   sdoc.body.innerHTML = '<div id="ui" class="game-screen">' + topbar(statusPill(game), true, voiceState, canEndGame(room, game)) + '</div>';
   await frame(); await frame();
+  // Measured as the player sees it once Table options have faded in.
+  await Promise.all(sdoc.getAnimations().map((a) => a.finished));
   const leaveRow = sdoc.querySelector('.more-panel [data-action="leave"]');
   leaveRow.scrollIntoView({ block: 'center' });
   const lr = leaveRow.getBoundingClientRect();
   // Scrollable by the player too (wheel and touch), not only by scrollIntoView: it overflows and allows scrolling.
   const shortPanel = sdoc.querySelector('.more-panel');
   const userScrolls = ['auto', 'scroll'].includes(sdoc.defaultView.getComputedStyle(shortPanel).overflowY) && shortPanel.scrollHeight > shortPanel.clientHeight;
-  dockResult.shortPanelReachesLeave = userScrolls && sdoc.querySelectorAll('.more-panel button').length === 4 && lr.bottom <= 190
-    && leaveRow.contains(sdoc.elementFromPoint(lr.left + lr.width / 2, lr.top + lr.height / 2));
+  const leaveReached = usableIn(sdoc, leaveRow);
+  // The Music row is usable there too.
+  const musicRow = sdoc.querySelector('.more-panel [data-action="toggle-music"]');
+  musicRow.scrollIntoView({ block: 'center' });
+  const musicReached = usableIn(sdoc, musicRow);
+  dockResult.shortPanelReachesLeave = userScrolls && sdoc.querySelectorAll('.more-panel button').length === 5 && lr.bottom <= 190
+    && leaveReached;
+  dockResult.shortPanelMusicUsable = musicReached;
   short.remove();
+
+  // The landing header (exactly sound, music, menu; full screen too where it is offered): at narrow widths
+  // every button is whole, inside the window, clear of the brand, and the brand mark keeps its size.
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const landingActions = canFullscreen ? 'toggle-sound toggle-music fullscreen open-menu' : 'toggle-sound toggle-music open-menu';
+  dockResult.landingHeaderFits = true;
+  for (const width of coarse ? [256, 320, 390] : [256, 320, 380, 381, 421]) {
+    const landing = document.createElement('iframe');
+    landing.style.cssText = 'position:fixed;left:0;top:0;width:' + width + 'px;height:200px;border:0';
+    document.body.append(landing);
+    const ldoc = landing.contentDocument;
+    for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) ldoc.head.append(sheet.cloneNode(true));
+    ldoc.body.innerHTML = '<div id="ui" class="landing-screen">' + topbar(brand, false, voiceState) + '</div>';
+    // The frame loads its own copy of the fonts: measured once the shipped ones are in, not the fallback.
+    await ldoc.fonts.ready;
+    await frame(); await frame();
+    const buttons = [...ldoc.querySelectorAll('.topbar button')];
+    const seen = (el) => seenIn(ldoc, el);
+    const brandBox = ldoc.querySelector('.brand').getBoundingClientRect();
+    const mark = ldoc.querySelector('.brand-mark');
+    const markWidth = seen(mark) ? mark.getBoundingClientRect().width : 0;
+    // The wordmark's tagline, when shown, stays on one line.
+    const tagline = ldoc.querySelector('.wordmark small');
+    const taglineOneLine = ldoc.defaultView.getComputedStyle(tagline).display === 'none' || tagline.getBoundingClientRect().height <= 12;
+    const actions = buttons.map((b) => b.dataset.action).join(' ');
+    // The wordmark itself only gives way to a fourth button at 380 px and below, or below any phone's width.
+    const wordmarkKept = (canFullscreen && width <= 380) || width < 315 || seen(ldoc.querySelector('.wordmark'));
+    const fits = actions === landingActions && markWidth >= 37 && taglineOneLine && wordmarkKept
+      && buttons.every((b) => {
+        const r = b.getBoundingClientRect();
+        return r.left >= brandBox.right && r.right <= width && usableIn(ldoc, b);
+      });
+    if (!fits) dockResult.landingHeaderFits = false;
+    landing.remove();
+  }
 
   root.innerHTML = choiceDialog(room, { kind:'copy', cardId:'so', targets:[...nigiri, ...extra, wasabi], emptyWasabi:true });
   await frame(); await frame();
