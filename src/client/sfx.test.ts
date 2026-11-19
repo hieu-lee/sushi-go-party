@@ -190,6 +190,24 @@ describe('engine', () => {
     assert.ok(fake.sources.length > afterHush, 'plays again once the hush expires');
   });
 
+  it('hush(0) at the end of a game stops the queued reveal but lets the player\'s own interface and voice cues finish', () => {
+    const fake = new FakeAudio();
+    const { sfx } = engine(fake);
+    sfx.unlock();
+    sfx.play('reveal', { delay: 0.5 });
+    const revealSources = fake.sources.length;
+    assert.ok(revealSources > 0);
+    for (const name of ['micOn', 'voiceOff', 'paper', 'click'] as const) {
+      const before = fake.sources.length;
+      sfx.play(name, { delay: 0.5 });
+      assert.ok(fake.sources.length > before, `${name} is scheduled`);
+    }
+    sfx.hush(0);
+    const stopped = fake.sources.map((s, i) => ({ i, stopped: s.stop === 0 }));
+    assert.ok(stopped.slice(0, revealSources).every((s) => s.stopped), 'the reveal is cut');
+    assert.ok(stopped.slice(revealSources).every((s) => !s.stopped), 'microphone, voice, menu paper and click cues play on');
+  });
+
   it('hush also retires cues queued before a mute', () => {
     const fake = new FakeAudio();
     const { sfx } = engine(fake);

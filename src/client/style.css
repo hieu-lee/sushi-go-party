@@ -915,6 +915,11 @@ input::placeholder {
   line-height: 1.7;
   color: #74806b;
 }
+/* What ending a game or leaving costs is read before confirming: normal-text contrast. */
+.choice-card #end-warning,
+.choice-card #leave-warning {
+  color: #4c5646;
+}
 .choice-card .primary {
   margin-top: 20px;
 }
@@ -1569,6 +1574,9 @@ svg {
   pointer-events: auto;
   z-index: 9;
   animation: fade-in 0.15s;
+  /* A short window (a landscape phone) still reaches every item. */
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
 }
 .more-panel button {
   display: flex;

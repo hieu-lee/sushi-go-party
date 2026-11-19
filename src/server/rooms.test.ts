@@ -9,6 +9,7 @@ import type { Card } from '../game/types';
 import type { VoiceSignal } from '../shared/protocol';
 import { iceConfigFromEnv, iceServersFor } from './ice';
 import { Client, closeAll, connect, startServer, table, takeClients, until } from './net-testkit';
+import { Room, type Seat } from './rooms';
 import { assertClientIsClean } from './view-oracle';
 
 // Everything every raw client received, rematch lobby views included, keeps to the published shapes.
@@ -160,6 +161,46 @@ describe('rooms over real sockets', () => {
     assert.deepEqual(await host!.ask('game:next', {}), { ok: false, error: 'The round is not over.', code: 'conflict' });
   });
 
+  it('lets only the host end a game, which takes every seat back to the lobby', async () => {
+    const { url } = await startServer();
+    const [host, guest] = await table(url, ['Host', 'Guest']);
+    assert.deepEqual(await host!.ask('game:end', { revision: host!.view.revision }), { ok: false, error: 'The game has not started.', code: 'conflict' });
+    const lobbyRevision = host!.view.revision;
+    assert.equal((await host!.ask('game:start', {})).ok, true);
+    await until(() => host!.view.game !== null && guest!.view.game !== null, 'game on both seats');
+    assert.equal(guest!.view.endedBy, null);
+    assert.deepEqual(await guest!.ask('game:end', { revision: guest!.view.revision }), { ok: false, error: 'Only the host can end the game.', code: 'forbidden' });
+    const missing = await host!.ask('game:end', {});
+    assert.equal(missing.ok === false && missing.code, 'invalid', 'the revision is required');
+    assert.deepEqual(await host!.ask('game:end', { revision: lobbyRevision }), { ok: false, error: 'The table changed. Try again.', code: 'stale' }, 'a confirmation from before this game cannot end it');
+    assert.deepEqual(await host!.ask('game:end', { revision: host!.view.revision + 1 }), { ok: false, error: 'The table changed. Try again.', code: 'stale' }, 'a revision the table has not reached is refused');
+    assert.ok(host!.view.game !== null && guest!.view.game !== null, 'refused ends leave the game running');
+    const card = guest!.view.game!.hand[0]!;
+    const revision = guest!.view.revision;
+    // The confirmation was opened before the turn moved on (the host had picked, then the guest's pick revealed the
+    // turn): it still ends this game.
+    assert.equal((await host!.pickFirst()).ok, true);
+    await until(() => host!.view.game!.myPick !== null, 'host pick seen');
+    const opened = host!.view.revision;
+    assert.equal((await guest!.pickFirst()).ok, true);
+    await until(() => host!.view.game!.turn === 2, 'the turn moved on');
+    assert.deepEqual(await host!.ask('game:end', { revision: opened }), { ok: true });
+    // The lobby view reaches the host before the answer: the client closes its confirmation on the answer, and a
+    // pending choice under it must not flash back meanwhile.
+    assert.equal(host!.view.game, null, 'lobby view before the acknowledgement');
+    await until(() => guest!.view.game === null, 'guest back in the lobby');
+    assert.deepEqual([host!.view.endedBy, guest!.view.endedBy], [host!.selfId, host!.selfId]);
+    assert.deepEqual(guest!.view.players.map((p) => p.name), ['Host', 'Guest'], 'both seats stay at the table');
+    assert.deepEqual(await guest!.ask('game:action', { action: { type: 'pick', cardIds: [card.id] }, revision }), { ok: false, error: 'The game has not started.', code: 'conflict' });
+    assert.equal((await host!.ask('room:menu', { menu: DEFAULT_MENU })).ok, true, 'the menu unlocks again');
+    assert.equal((await host!.ask('game:start', {})).ok, true, 'a new game can start');
+    await until(() => guest!.view.game?.round === 1 && guest!.view.game.players.every((p) => p.score === 0), 'fresh game');
+    assert.equal(guest!.view.endedBy, null, 'a new game clears the early end');
+    assert.deepEqual(await host!.ask('game:end', { revision: opened }), { ok: false, error: 'The table changed. Try again.', code: 'stale' }, 'a confirmation from the ended game cannot end the rematch');
+    await until(() => host!.view.game?.round === 1, 'host sees the rematch');
+    assert.equal((await host!.pickFirst()).ok, true, 'the rematch is still running on the server');
+  });
+
   it('keeps tables isolated from each other', async () => {
     const { url } = await startServer();
     const [a1, a2] = await table(url, ['A1', 'A2']);
@@ -226,6 +267,75 @@ describe('rooms over real sockets', () => {
     const res = await stale.join(host!.code, 'Host', host!.token);
     assert.equal(res.ok, false);
     assert.equal(server.registry.size, 1);
+  });
+
+  it('ends a finished game like Back to the lobby: no early-end notice', () => {
+    const room = new Room('ABCDE', 0);
+    const joined = ['Host', 'Guest'].map((name) => {
+      const outcome = room.join(name, undefined);
+      assert.ok(outcome.ok);
+      room.attach(outcome.value.seat, `socket-${name}`);
+      return outcome.value.seat;
+    });
+    const [host] = joined as [NonNullable<(typeof joined)[0]>];
+    assert.deepEqual(room.start(host), { ok: true, value: null });
+    room.game = { ...room.game!, phase: 'finished' };
+    assert.deepEqual(room.end(host, room.revision, 0), { ok: true, value: null });
+    assert.equal(room.game, null);
+    assert.equal(room.viewFor(host).endedBy, null);
+  });
+
+  it('refuses a leave confirmed for a reserved seat once the game it was promised in has ended', () => {
+    const room = new Room('ABCDE', 0);
+    const [host, guest] = ['Host', 'Guest'].map((name) => {
+      const outcome = room.join(name, undefined);
+      assert.ok(outcome.ok);
+      room.attach(outcome.value.seat, `socket-${name}`);
+      return outcome.value.seat;
+    }) as [NonNullable<Seat>, NonNullable<Seat>];
+    assert.deepEqual(room.start(host), { ok: true, value: null });
+    // The host's end is handled before the guest's leave, sent from a view of the game.
+    assert.deepEqual(room.end(host, room.revision, 0), { ok: true, value: null });
+    assert.deepEqual(room.leave(guest, 'socket-Guest', 0, true), { ok: false, error: 'The game ended. Confirm Leave again to give up your seat.', code: 'stale' });
+    assert.equal(room.seat(guest.id), guest, 'the seat is untouched');
+    assert.deepEqual(room.leave(guest, 'socket-Guest', 0), { ok: true, value: { seatKept: false } }, 'a leave from the lobby gives it up');
+  });
+
+  it('refuses a leave confirmed in the lobby once a game has started, so the seat is not reserved unasked', () => {
+    const room = new Room('ABCDE', 0);
+    const [host, guest] = ['Host', 'Guest'].map((name) => {
+      const outcome = room.join(name, undefined);
+      assert.ok(outcome.ok);
+      room.attach(outcome.value.seat, `socket-${name}`);
+      return outcome.value.seat;
+    }) as [NonNullable<Seat>, NonNullable<Seat>];
+    // The host's start is handled before the guest's leave, confirmed in the lobby.
+    assert.deepEqual(room.start(host), { ok: true, value: null });
+    assert.deepEqual(room.leave(guest, 'socket-Guest', 0, false), { ok: false, error: 'A game just started. Confirm Leave again to leave it.', code: 'stale' });
+    assert.equal(room.seat(guest.id)?.socketId, 'socket-Guest', 'still seated and online');
+  });
+
+  it('gives a seat that dropped mid-game the full lobby grace once the host ends the game', async () => {
+    // The sweeper timer is parked: the test advances the registry's clock itself.
+    const { url, server } = await startServer({ registry: { lobbyGraceMs: 30_000 }, sweepMs: 3_600_000 });
+    const [host, guest, third] = await table(url, ['Host', 'Guest', 'Third']);
+    assert.equal((await host!.ask('game:start', {})).ok, true);
+    guest!.socket.disconnect();
+    third!.socket.disconnect();
+    await until(() => host!.view.players.filter((p) => !p.connected).length === 2, 'guest and third offline');
+    // Both offline for a long game already.
+    const room = server.registry.get(host!.code)!;
+    for (const c of [guest!, third!]) room.seat(c.selfId)!.disconnectedAt = Date.now() - 600_000;
+    assert.deepEqual(await host!.ask('game:end', { revision: host!.view.revision }), { ok: true });
+    // The grace runs from the end itself, which is also the table's last activity.
+    const endedAt = room.lastActivity;
+    assert.equal(server.registry.sweep(endedAt + 29_000).changed.length, 0, 'the dropped seats are kept for the lobby grace');
+    const back = await connect(url);
+    const res = await back.join(host!.code, 'Guest', guest!.token);
+    assert.equal(res.ok && res.selfId, guest!.selfId, 'the same seat is reclaimed');
+    assert.equal(back.view.endedBy, host!.selfId);
+    assert.equal(server.registry.sweep(endedAt + 30_000).changed.length, 1, 'a seat still away when the grace runs out is dropped');
+    assert.deepEqual(room.seats.map((s) => s.name), ['Host', 'Guest']);
   });
 
   it('leaves: lobby seats are removed, in-game seats are kept', async () => {
@@ -424,6 +534,7 @@ describe('rooms over real sockets', () => {
     assert.equal((await clients[1]!.ask('game:next', {})).ok, false);
     assert.equal((await host.ask('game:next', {})).ok, true);
     await until(() => clients.every((c) => c.view.game === null), 'back to lobby');
+    assert.deepEqual(clients.map((c) => c.view.endedBy), [null, null], 'a finished game did not end early');
     assert.equal(host.view.players.length, 2);
     assert.equal((await host.ask('game:start', {})).ok, true);
     await until(() => host.view.game?.phase === 'draft' && host.view.game.round === 1, 'rematch');
@@ -644,7 +755,7 @@ describe('RoomConnection client', () => {
     const storage = memoryStorage();
     const c = new RoomConnection({ url, storage, requestTimeoutMs: 2000 });
     connections.push(c);
-    let left: Promise<void> | undefined;
+    let left: Promise<unknown> | undefined;
     c.subscribe((state) => {
       if (state.link === 'online' && !left) queueMicrotask(() => void (left = c.leave()));
     });
@@ -741,14 +852,84 @@ describe('RoomConnection client', () => {
     const code = (await host.create('Host')).code;
     const guest = connection(url, storage);
     await guest.join(code, 'Guest');
-    await guest.leave();
+    // As the UI sends them: confirmed in the lobby (give the seat up), then during a game (keep it reserved).
+    assert.deepEqual(await guest.leave(false), { tokenKept: false });
     assert.equal(storage.getItem(`sushi:session:${code}`), null);
     assert.equal(guest.state.view, null);
     await guest.join(code, 'Guest');
     await host.start();
-    await guest.leave();
+    assert.deepEqual(await guest.leave(true), { tokenKept: true });
     assert.notEqual(storage.getItem(`sushi:session:${code}`), null);
     assert.ok((await guest.resume(code))?.game);
+  });
+
+  it('keeps a lobby view pushed before its join acknowledgement is applied, instead of the older game in it', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const host = connection(url);
+    const code = (await host.create('Host')).code;
+    const guest = connection(url, storage);
+    const joined = await guest.join(code, 'Guest');
+    await host.start();
+    await until(() => guest.state.view?.game != null, 'game');
+    const inGame = guest.state.view!;
+    await host.endGame({ code, revision: host.state.view!.revision });
+    await until(() => guest.state.view?.game === null, 'lobby');
+    const lobby = guest.state.view!;
+    // A tab coming back to the seat: the lobby push and an acknowledgement still carrying the game arrive in one batch.
+    const back = connection(url, storage);
+    const internals = back as unknown as { socket: { listeners(event: string): ((view: unknown) => void)[] }; adopt(res: unknown, name: string): unknown };
+    for (const onView of internals.socket.listeners('room:view')) onView(lobby);
+    internals.adopt({ ok: true, code, selfId: joined.selfId, token: 'token', view: inGame, iceServers: [] }, 'Guest');
+    assert.equal(back.state.view?.revision, lobby.revision, 'the newer lobby view is shown');
+    assert.equal(back.state.view?.game, null);
+    // An automatic reclaim of a seat already on screen: the lobby push is the current view when the older
+    // acknowledgement is applied.
+    const seated = guest as unknown as { adopt(res: unknown, name: string): unknown };
+    seated.adopt({ ok: true, code, selfId: joined.selfId, token: 'token', view: inGame, iceServers: [] }, 'Guest');
+    assert.equal(guest.state.view?.revision, lobby.revision, 'the reclaimed seat stays in the lobby');
+    assert.equal(guest.state.view?.game, null);
+  });
+
+  it('refuses a leave promised a reserved seat once the host has ended that game, and keeps the seat', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const host = connection(url);
+    const code = (await host.create('Host')).code;
+    const guest = connection(url, storage);
+    const seat = (await guest.join(code, 'Guest')).selfId;
+    await host.start();
+    await until(() => guest.state.view?.game != null, 'game');
+    // The guest confirmed Leave while the game ran; the host's end is handled first.
+    // A confirmation captured at another table is refused before it is sent, even with a matching revision.
+    const elsewhere = code === 'ZZZZZ' ? 'YYYYY' : 'ZZZZZ';
+    await assert.rejects(host.endGame({ code: elsewhere, revision: host.state.view!.revision }), (error: unknown) => error instanceof RequestError && error.code === 'stale');
+    assert.ok(host.state.view?.game, 'the game here keeps running');
+    await host.endGame({ code, revision: host.state.view!.revision });
+    await assert.rejects(guest.leave(true), (error: unknown) => error instanceof RequestError && error.code === 'stale');
+    assert.equal(guest.state.view?.selfId, seat, 'still seated');
+    // Still bound to the seat on the server: a host-only request is refused as forbidden, not as unseated.
+    await assert.rejects(guest.start(), (error: unknown) => error instanceof RequestError && error.code === 'forbidden');
+    assert.notEqual(storage.getItem(`sushi:session:${code}`), null, 'the token is kept');
+    await guest.leave();
+    assert.equal(storage.getItem(`sushi:session:${code}`), null, 'a plain leave from the lobby gives the seat up');
+  });
+
+  it('refuses a leave confirmed in the lobby once the host has started a game, and keeps the seat online', async () => {
+    const { url } = await startServer();
+    const storage = memoryStorage();
+    const host = connection(url);
+    const code = (await host.create('Host')).code;
+    const guest = connection(url, storage);
+    const seat = (await guest.join(code, 'Guest')).selfId;
+    // The guest confirmed Leave in the lobby; the host's start is handled first.
+    await host.start();
+    await assert.rejects(guest.leave(false), (error: unknown) => error instanceof RequestError && error.code === 'stale');
+    assert.equal(guest.state.view?.selfId, seat, 'still seated');
+    // Still playing from this socket: a pick goes through.
+    await until(() => guest.state.view?.game != null, 'game');
+    await guest.act({ type: 'pick', cardIds: [guest.state.view!.game!.hand[0]!.id] });
+    await until(() => host.state.view?.players.find((p) => p.id === seat)?.connected === true && host.state.view.game !== null, 'the seat plays on');
   });
 
   /** Two ways a leave gets buffered by Socket.IO and flushed after the reconnect, ahead of the automatic reclaim. */
@@ -767,7 +948,7 @@ describe('RoomConnection client', () => {
       await host.start();
       await until(() => guest.state.view?.game != null, 'game');
       breakTransport((guest as unknown as { socket: { io: { engine: { close(): void; _pingTimeoutTime: number } } } }).socket.io.engine);
-      await guest.leave();
+      assert.deepEqual(await guest.leave(), { tokenKept: true }, 'an unknown outcome keeps the token');
       assert.notEqual(storage.getItem(`sushi:session:${code}`), null, 'the leave must not discard the seat token');
       await new Promise((resolve) => setTimeout(resolve, 300));
       const reloaded = connection(url, storage);
@@ -776,6 +957,22 @@ describe('RoomConnection client', () => {
       assert.ok(back?.game);
     });
   }
+
+  it('refuses a second leave that promises the seat something else than the leave already on its way', async () => {
+    const { url } = await startServer();
+    const host = connection(url);
+    const code = (await host.create('Host')).code;
+    const guest = connection(url, memoryStorage());
+    await guest.join(code, 'Guest');
+    const first = guest.leave(false);
+    await assert.rejects(guest.leave(true), (error: unknown) => error instanceof RequestError && error.code === 'conflict');
+    assert.deepEqual(await first, { tokenKept: false });
+    // Also behind a leave that required nothing: a caller requiring a reserved seat is not merged into it.
+    await guest.join(code, 'Guest');
+    const plain = guest.leave();
+    await assert.rejects(guest.leave(true), (error: unknown) => error instanceof RequestError && error.code === 'conflict');
+    assert.deepEqual(await plain, { tokenKept: false });
+  });
 
   it('keeps the recovery token when leave() is called twice at once', async () => {
     const { url } = await startServer();

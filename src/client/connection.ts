@@ -96,7 +96,7 @@ export class RoomConnection {
   private everConnected = false;
   /** True while the server holds this seat bound to the current socket (false after a drop, until the reclaim lands). */
   private seated = false;
-  private releasing: Promise<void> | null = null;
+  private releasing: Promise<{ tokenKept: boolean }> | null = null;
   /** Counts the seats this client was told it lost, so an answer that arrives after such news is not mistaken for a live seat. */
   private ends = 0;
   /** Counts the connections this client has abandoned or lost, so a request can tell whether its connection is still the current one. */
@@ -130,11 +130,19 @@ export class RoomConnection {
     this.socket.io.on('reconnect_attempt', () => this.patch({ link: 'connecting' }));
     this.socket.on('room:view', (view) => {
       if (this.session?.code === view.code) this.patch({ view });
+      // Before a join or resume is acknowledged, a view pushed in the same batch may already be newer than the
+      // acknowledgement's copy (the host ended the game meanwhile): kept for adopt().
+      else if (!this.session) this.unclaimedView = view;
     });
     this.socket.on('voice:signal', ({ from, signal }) => this.signalHandlers.forEach((handler) => handler(from, signal)));
     this.socket.on('seat:look', ({ from, look }) => this.lookHandlers.forEach((handler) => handler(from, look)));
     this.socket.on('room:replaced', () => this.endSession('replaced'));
     this.socket.on('room:closed', () => this.endSession('closed'));
+  }
+
+  /** This socket holds its seat: requests that need one (ending the game) can go out now, not after a reclaim. */
+  get isSeated(): boolean {
+    return this.seated && this.socket.connected;
   }
 
   /** Current state snapshot. */
@@ -264,20 +272,52 @@ export class RoomConnection {
     this.settle(await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('game:next', {})));
   }
 
-  /** Leaves the table. Mid-game the seat stays reserved and the token is kept so you can come back. */
-  leave(): Promise<void> {
+  /** Host only: ends the game that `revision` (a view of it) belongs to and takes everyone back to the lobby. */
+  async endGame(seen: { code: string; revision: number }): Promise<void> {
+    // Never into the reconnect buffer: sent before the seat is reclaimed, the server would refuse it as unseated.
+    if (!this.isSeated) throw new RequestError('You are offline.', 'offline');
+    // A confirmation from another table (the revision alone could match a game here) never ends this one.
+    if (this.session?.code !== seen.code) throw new RequestError('The table changed. Try again.', 'stale');
+    const { revision } = seen;
+    this.settle(await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('game:end', { revision })));
+  }
+
+  /**
+   * Leaves the table. Mid-game the seat stays reserved and the token is kept so you can come back. `keepSeat`: what the
+   * player was told when confirming; if the table no longer matches it (the game ended meanwhile), the server refuses
+   * the leave as `stale` and the seat stays as it was. Resolves with `tokenKept` for the session it releases: its
+   * recovery token was kept, because the table reserved the seat or the outcome is unknown (offline, timed out); false
+   * once the table released the seat. With no current session it resolves false and touches no saved token.
+   */
+  leave(keepSeat?: boolean): Promise<{ tokenKept: boolean }> {
+    // Refused before anything is cancelled: a conflicting second leave must not abort a join queued after the first.
+    if (this.conflictsWithLeave(keepSeat)) return Promise.reject(new RequestError('Another leave is already on its way.', 'conflict'));
     this.cancelPending();
-    return this.release();
+    return this.release(keepSeat);
+  }
+
+  /** A second leave that requires something for the seat other than the leave already out (including one that required
+   * nothing) is refused, not merged into it; one without a requirement joins it. */
+  private conflictsWithLeave(keepSeat: boolean | undefined): boolean {
+    return this.releasing !== null && keepSeat !== undefined && keepSeat !== this.releasingKeep;
   }
 
   /** One leave at a time: a second caller waits for the first instead of sending its own, which the server would answer as an unseated no-op. */
-  private release(): Promise<void> {
+  private release(keepSeat?: boolean): Promise<{ tokenKept: boolean }> {
     this.abortReclaims();
-    this.releasing ??= this.doRelease().finally(() => {
+    if (!this.releasing) this.releasingKeep = keepSeat;
+    const releasing = (this.releasing ??= this.doRelease(keepSeat).finally(() => {
       this.releasing = null;
-    });
-    return this.releasing;
+      this.releasingKeep = undefined;
+    }));
+    return releasing;
   }
+
+  /** What the leave in progress promised for the seat (see release). */
+  private releasingKeep: boolean | undefined;
+
+  /** The latest view pushed while no seat was adopted yet (see the room:view handler and adopt()). */
+  private unclaimedView: RoomView | null = null;
 
   /**
    * Disconnects and drops whatever Socket.IO had buffered, so a cancelled request cannot replay on the next connection.
@@ -321,8 +361,9 @@ export class RoomConnection {
     if (this.draining === draining) this.draining = null;
   }
 
-  private async doRelease(): Promise<void> {
+  private async doRelease(keep?: boolean): Promise<{ tokenKept: boolean }> {
     const code = this.session?.code;
+    const endsBefore = this.ends;
     let seatKept = true;
     // A leave can only be trusted from a socket the server has seated. Otherwise it is an unseated no-op that answers
     // `seatKept: false` for a seat the server may still hold: the socket is down (Socket.IO would buffer the leave and
@@ -332,7 +373,7 @@ export class RoomConnection {
     if (this.seated && this.socket.connected) {
       const sentOn = this.socket.id;
       try {
-        const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:leave', {}));
+        const res = await this.send(() => this.socket.timeout(this.timeoutMs).emitWithAck('room:leave', keep === undefined ? {} : { keep }));
         if (!res.ok) throw new RequestError(res.error, res.code);
         seatKept = res.seatKept || this.socket.id !== sentOn;
         if (this.socket.id !== sentOn) this.hangUp();
@@ -349,6 +390,9 @@ export class RoomConnection {
     this.session = null;
     if (!seatKept) this.storage.removeItem(LAST_ROOM_KEY);
     this.patch({ view: null, resuming: false, ended: null });
+    // No session, no token; an unknown outcome keeps the token (and so, possibly, the seat).
+    // A seat lost meanwhile (another tab reclaimed it: `room:replaced` dropped the token) keeps nothing.
+    return { tokenKept: code !== undefined && seatKept && this.ends === endsBefore };
   }
 
   /** Sends one WebRTC signaling message to another seat. Failures are non-fatal for voice. */
@@ -463,8 +507,14 @@ export class RoomConnection {
     this.session = { code: res.code, token: res.token, name };
     this.storage.setItem(SESSION_PREFIX + res.code, JSON.stringify({ token: res.token, name } satisfies StoredSession));
     this.storage.setItem(LAST_ROOM_KEY, res.code);
-    this.patch({ view: res.view, iceServers: res.iceServers, ended: null, resuming: false });
-    return res.view;
+    // A newer view of this same seat already pushed (it raced the acknowledgement, e.g. the host ended the game
+    // meanwhile) is kept: the acknowledgement's copy is older.
+    const newer = (v: RoomView | null): v is RoomView => v !== null && v.code === res.view.code && v.selfId === res.view.selfId && v.revision > res.view.revision;
+    const pushed = this.unclaimedView;
+    this.unclaimedView = null;
+    const view = newer(this.current.view) ? this.current.view : newer(pushed) ? pushed : res.view;
+    this.patch({ view, iceServers: res.iceServers, ended: null, resuming: false });
+    return view;
   }
 
   private readSession(code: string): StoredSession | null {

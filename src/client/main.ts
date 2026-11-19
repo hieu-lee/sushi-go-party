@@ -190,6 +190,12 @@ interface UiState {
   customError: string | null;
   voiceAsk: boolean;
   leaveAsk: boolean;
+  /** Counts Leave confirmations opened, so the answer to one never closes a later one. */
+  leaveAskId: number;
+  /** What the open Leave confirmation promised for the seat (see leavePromise). */
+  leavePromise: LeavePromise;
+  /** The table and revision of the view End game was asked from (that game is the one it ends), or null. */
+  endAsk: { code: string; revision: number } | null;
   scoresOpen: boolean;
   scoreKey: string;
   trayKey: string;
@@ -232,6 +238,9 @@ const ui: UiState = {
   customError: null,
   voiceAsk: false,
   leaveAsk: false,
+  leaveAskId: 0,
+  leavePromise: "released",
+  endAsk: null,
   scoresOpen: false,
   scoreKey: "",
   trayKey: "",
@@ -322,8 +331,28 @@ try {
  * Feedback
  * ---------------------------------------------------------------------------------------------- */
 
+/**
+ * Per table, the seat whose game (in progress or showing its results) this page saw last, so its return to the lobby
+ * clears what the game left behind. A seat kept at one table (left mid-game) is remembered while this tab visits another.
+ */
+const liveGames = new Map<string, string>();
+/** The seat of the last view seen, so losing or giving it up can forget its game. */
+let seenSeat: { code: string; selfId: string } | null = null;
+/** That seat's game is the one remembered for its table (a newer seat there replaces it). */
+const holdsLiveGame = (seat: { code: string; selfId: string }): boolean => liveGames.get(seat.code) === seat.selfId;
+/** Forgets the game of that seat (not of a newer seat at the same table). */
+const forgetLiveGame = (seat: { code: string; selfId: string }): void => {
+  if (holdsLiveGame(seat)) liveGames.delete(seat.code);
+};
+/** Games this page saw go back to the lobby, so a request from an ended game stays quiet after a rematch (see run). */
+let gamesEnded = 0;
+
 let toastTimer: number | undefined;
-function toast(message: string, kind: "info" | "error" = "info"): void {
+/** The toast on screen is about the game (a reveal, a game request's failure): the end of the game takes it away. */
+let toastAboutGame = false;
+
+function toast(message: string, kind: "info" | "error" = "info", aboutGame = false): void {
+  toastAboutGame = aboutGame;
   if (kind === "error") sfx.play("error");
   toastEl.textContent = message;
   toastEl.className = `toast show${kind === "error" ? " error" : ""}`;
@@ -334,31 +363,83 @@ function toast(message: string, kind: "info" | "error" = "info"): void {
   );
 }
 
-function announce(message: string): void {
+/** Announcements about the game on their way to the live region, so the end of a game can drop them. */
+const announcingGame = new Set<number>();
+/** The live region currently holds a game announcement. */
+let announcedGame = false;
+/** The announcement whose text the live region holds (see announce). */
+let announcer: object | null = null;
+
+/** `aboutGame`: game feedback (a reveal, a selection), dropped if the game ends first; others always arrive. */
+/** Game announcements on their way are dropped, and one already in the region is cleared; others (microphone, sound)
+ * stay. */
+function dropGameAnnouncements(): void {
+  for (const timer of announcingGame) window.clearTimeout(timer);
+  announcingGame.clear();
+  if (announcedGame) announcerEl.textContent = "";
+  announcedGame = false;
+}
+
+/** Returns a withdrawal: the message is dropped if still on its way, and cleared if it is the one in the region. */
+function announce(message: string, aboutGame = false): () => void {
   announcerEl.textContent = "";
-  window.setTimeout(() => (announcerEl.textContent = message), 30);
+  const mine = {};
+  const timer = window.setTimeout(() => {
+    announcingGame.delete(timer);
+    announcerEl.textContent = message;
+    announcedGame = aboutGame;
+    announcer = mine;
+  }, 30);
+  if (aboutGame) announcingGame.add(timer);
+  return () => {
+    window.clearTimeout(timer);
+    announcingGame.delete(timer);
+    // Only this announcement's own text: a later one with the same words belongs to someone else.
+    if (announcer === mine) {
+      announcer = null;
+      announcerEl.textContent = "";
+    }
+  };
 }
 
 function errorMessage(error: unknown): string {
   if (error instanceof RequestError)
-    return error.code === "stale"
+    // The generic refusal of a request based on an outdated view; a specific stale answer (a leave) says what changed.
+    return error.code === "stale" && error.message === "The table changed. Try again."
       ? "The table just moved on. Try again."
       : error.message;
   return error instanceof Error ? error.message : "Something went wrong.";
 }
 
-async function run(task: () => Promise<void>): Promise<boolean> {
+/** `run` for a request about the game in progress (a pick, a choice, the next round, ending it). */
+function runGame(task: () => Promise<void>): Promise<boolean> {
+  return run(task, true);
+}
+
+/** The request holding `ui.busy` (see run), so only its own end releases it. */
+let busyRequest: { forGame: boolean } | null = null;
+
+async function run(task: () => Promise<void>, forGame = false): Promise<boolean> {
   if (ui.busy) return false;
   ui.busy = true;
+  const mine = { forGame };
+  busyRequest = mine;
+  const inGame = forGame && currentGame() !== null;
+  const endsBefore = gamesEnded;
   render();
   try {
     await task();
     return true;
   } catch (error) {
-    toast(errorMessage(error), "error");
+    // A request about a game overtaken by the end of that game (or of the seat), even if a rematch has started since:
+    // whatever it failed with no longer matters. Other requests (leaving, the menu) always report their failure.
+    if (!(inGame && (currentGame() === null || gamesEnded !== endsBefore))) toast(errorMessage(error), "error", forGame);
     return false;
   } finally {
-    ui.busy = false;
+    if (busyRequest === mine) {
+      busyRequest = null;
+      ui.busy = false;
+    }
     render();
   }
 }
@@ -609,9 +690,9 @@ function narrateReveal(room: RoomView, game: GameView): void {
   const called = mark.calls.filter((text) => !sameTurn || !prev.calls.includes(text));
   const eventLines = events.map((event) => eventText(room, event));
   playRevealSounds(plays.length, events);
-  if (eventLines.length > 0) toast(eventLines.join(". "));
+  if (eventLines.length > 0) toast(eventLines.join(". "), "info", true);
   if (called.length + eventLines.length > 0)
-    announce([...called, ...eventLines].join(". "));
+    announce([...called, ...eventLines].join(". "), true);
   if (game.phase !== "draft" && game.phase !== "actions") return;
   const points = new Map<string, number>();
   for (const event of events)
@@ -724,10 +805,11 @@ async function toggleFullscreen(): Promise<void> {
   if (relock && scene && !scene.pointerLocked) scene.lockPointer();
 }
 
-function moreMenu(voiceState: Readonly<VoiceState>): string {
+/** `canEnd`: the host sees End game while a game is in progress. */
+function moreMenu(voiceState: Readonly<VoiceState>, canEnd: boolean): string {
   const toggle = `<button type="button" class="round-button tip" data-action="toggle-more" aria-label="Table options" aria-expanded="${ui.moreOpen}" aria-controls="more-panel">${icon("more")}</button>`;
   const panel = ui.moreOpen
-    ? `<div class="more-panel" id="more-panel" role="group" aria-label="Table options">${soundToggle("", true)}${voiceState.status === "on" ? button({ action: "voice-leave", label: "Leave voice chat", body: `${icon("sound")}<span>Leave voice</span>` }) : ""}${button({ action: "leave", label: "Leave table", body: `${icon("exit")}<span>Leave table</span>` })}</div>`
+    ? `<div class="more-panel" id="more-panel" role="group" aria-label="Table options" data-scroll-key="more-panel">${soundToggle("", true)}${voiceState.status === "on" ? button({ action: "voice-leave", label: "Leave voice chat", body: `${icon("sound")}<span>Leave voice</span>` }) : ""}${canEnd ? button({ action: "end-game", label: "End game for everyone", body: `${icon("stop")}<span>End game</span>`, disabled: !connection.isSeated }) : ""}${button({ action: "leave", label: "Leave table", body: `${icon("exit")}<span>Leave table</span>` })}</div>`
     : "";
   return `<div class="more">${toggle}${panel}</div>`;
 }
@@ -737,6 +819,7 @@ function topbar(
   left: string,
   inTable: boolean,
   voiceState: Readonly<VoiceState>,
+  canEnd = false,
 ): string {
   const menu = inTable
     ? button({
@@ -751,7 +834,7 @@ function topbar(
         cls: "round-button menu-button",
         body: `${icon("menu")}<span>MENU</span>`,
       });
-  return `<header class="topbar">${left}<div class="top-actions">${inTable ? "" : soundToggle("round-button tip")}${fullscreenToggle()}${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState)}` : ""}</div></header>`;
+  return `<header class="topbar">${left}<div class="top-actions">${inTable ? "" : soundToggle("round-button tip")}${fullscreenToggle()}${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState, canEnd)}` : ""}</div></header>`;
 }
 
 function landing(connectionState: Readonly<ConnectionState>): string {
@@ -771,10 +854,14 @@ function lobby(room: RoomView): string {
   const count = room.players.length;
   const seatCount = playerCountForMenu(room);
   const problem = validateMenu(room.menu, seatCount);
+  // The server refuses to deal while a seat is offline (one kept for a player who dropped, e.g. after End game).
+  const offline = room.players.find((p) => !p.connected);
   const startProblem =
     count < MIN_PLAYERS
       ? "Waiting for at least one more friend."
-      : validateMenu(room.menu, count);
+      : offline
+        ? `Waiting for ${offline.name} to come back.`
+        : validateMenu(room.menu, count);
   const seats = room.players
     .map((p, i) => {
       const host = p.id === room.hostId;
@@ -961,6 +1048,11 @@ function dockWaiting(room: RoomView, game: GameView): string {
   return `<div class="game-dock quiet" role="status">${asked}${escape(nameOf(room, waiting))} is choosing…</div>`;
 }
 
+/** The host may end a game in progress (a finished one goes back with Back to the lobby). */
+function canEndGame(room: RoomView, game: GameView): boolean {
+  return room.hostId === room.selfId && game.phase !== "finished";
+}
+
 function gameScreen(
   room: RoomView,
   game: GameView,
@@ -970,7 +1062,7 @@ function gameScreen(
   const dock =
     game.phase === "draft" ? dockDraft(game, me) : dockWaiting(room, game);
   return [
-    region(topbar(statusPill(game), true, voiceState)),
+    region(topbar(statusPill(game), true, voiceState, canEndGame(room, game))),
     seatbar(room, game),
     region(dock),
     region(lookHint(dock)),
@@ -984,7 +1076,7 @@ function gameScreen(
  * ---------------------------------------------------------------------------------------------- */
 
 type DialogId =
-  "choice" | "leave" | "voice" | "custom" | "menu" | "scores" | "plate";
+ "choice" | "leave" | "end" | "voice" | "custom" | "menu" | "scores" | "plate";
 
 /** `title` is trusted HTML (callers escape names). `close` makes the shade and an X dismiss it. */
 function dialogShell(
@@ -992,11 +1084,13 @@ function dialogShell(
   title: string,
   body: string,
   close?: string,
+  describedBy?: string,
+  scrollKey = `dialog-${id}`,
 ): string {
   const x = close
     ? `<button type="button" class="close-button dialog-close" data-action="${close}" aria-label="Close">${icon("close")}</button>`
     : "";
-  return `<div class="modal-shade"${close ? ` data-action="${close}"` : ""}><section class="choice-card" role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-dialog="${id}" data-panel>${x}<h2 id="dlg-title" tabindex="-1"${id === "choice" ? " data-autofocus" : ""}>${title}</h2>${body}</section></div>`;
+  return `<div class="modal-shade"${close ? ` data-action="${close}"` : ""}><section class="choice-card" role="dialog" aria-modal="true" aria-labelledby="dlg-title"${describedBy ? ` aria-describedby="${describedBy}"` : ""} data-dialog="${id}" data-scroll-key="${escape(scrollKey)}" data-panel>${x}<h2 id="dlg-title" tabindex="-1"${id === "choice" ? " data-autofocus" : ""}>${title}</h2>${body}</section></div>`;
 }
 
 function cardButton(
@@ -1043,12 +1137,19 @@ function plateDialog(game: GameView): string {
  */
 function choiceDialog(room: RoomView, choice: ChoiceView): string {
   const title = (name: string, text: string) => `${icon(name)} ${escape(text)}`;
+  // The host can still stop the game from a choice that would otherwise keep the table options out of reach.
+  const end =
+    room.hostId === room.selfId
+      ? `<div class="tally-links">${button({ action: "end-game", label: "End game for everyone", cls: "small-button", body: "End game", disabled: !connection.isSeated })}</div>`
+      : "";
+  // Keyed by the pending choice: a rebuild of the same one keeps its scroll, the next one starts at the top.
+  const scrollKey = room.game ? `choice-${choiceIdentity(room.game)}` : "choice";
+  const choiceShell = (heading: string, content: string) => dialogShell("choice", heading, content + end, undefined, undefined, scrollKey);
   const grid = (label: string, cells: string) =>
     `<div class="choice-grid" role="group" aria-label="${escape(label)}">${cells}</div>`;
   switch (choice.kind) {
     case "chopsticks":
-      return dialogShell(
-        "choice",
+      return choiceShell(
         title("chopsticks", "Take a second dish"),
         grid(
           "Second dish",
@@ -1072,15 +1173,13 @@ function choiceDialog(room: RoomView, choice: ChoiceView): string {
           return `<div class="choice-group">${dishChip(type)}<span>${escape(DISHES[type].name)}</span></div><div class="choice-grid ask-grid">${buttons}</div>`;
         })
         .join("");
-      return dialogShell(
-        "choice",
+      return choiceShell(
         title("bowl", "Ask for a dish"),
-        `<p>The nearest player to your left who has it hands it over.</p><div class="scroll-content">${groups}</div>`,
+        `<p>The nearest player to your left who has it hands it over.</p><div class="scroll-content" data-scroll-key="${escape(scrollKey)}-asks">${groups}</div>`,
       );
     }
     case "menu":
-      return dialogShell(
-        "choice",
+      return choiceShell(
         title("menu", "Order one dish"),
         grid(
           "Drawn dishes",
@@ -1098,8 +1197,7 @@ function choiceDialog(room: RoomView, choice: ChoiceView): string {
         ),
       );
     case "copy":
-      return dialogShell(
-        "choice",
+      return choiceShell(
         title("star", "Copy a dish"),
         grid(
           "Dishes you can copy",
@@ -1132,15 +1230,13 @@ function choiceDialog(room: RoomView, choice: ChoiceView): string {
         )
         .join("");
       const count = ui.choiceSel.length;
-      return dialogShell(
-        "choice",
+      return choiceShell(
         title("plate", "Box dishes"),
         `<p>Each boxed dish scores 2 instead.</p>${grid("Dishes to box", cells)}<div class="actions"><button class="primary coral" type="button" data-action="confirm-choice">${icon("check")} ${count === 0 ? "Keep all" : `Box ${count}`}</button></div>`,
       );
     }
     case "give":
-      return dialogShell(
-        "choice",
+      return choiceShell(
         title("bowl", `${nameOf(room, choice.to)} asks for ${askLabel(choice.ask)}`),
         grid(
           "Choose which dish to hand over",
@@ -1186,13 +1282,64 @@ function scoreDialog(room: RoomView, game: GameView): Region {
   return tally.settled ? region(html) : { html, key: card(at(0)) };
 }
 
-function leaveDialog(room: RoomView): string {
-  const inGame = room.game !== null && room.game.phase !== "finished";
+/**
+ * What leaving does to the seat now: kept (reserved for this device) while a game is in progress, released from the
+ * lobby, or held for a while when offline (nothing reaches the table until the lobby grace runs out).
+ */
+type LeavePromise = "kept" | "released" | "held";
+
+function leavePromise(room: RoomView | null): LeavePromise {
+  // Offline, the view may be old (the game could have ended meanwhile): promise only what holds either way.
+  if (!connection.isSeated) return "held";
+  return room?.game != null && room.game.phase !== "finished" ? "kept" : "released";
+}
+
+/** After a refused Leave: what confirming again would do to the seat now. */
+const RETRY_LEAVE: Record<LeavePromise, string> = {
+  kept: "Leave again to step away; your seat stays reserved.",
+  released: "Confirm Leave again to give up your seat.",
+  held: "You are offline; try again once you are back.",
+};
+
+const LEAVE_NOTE: Record<LeavePromise, string> = {
+  kept: "Your seat stays reserved on this device.",
+  released: "You give up your seat at this table.",
+  held: "You are offline: come back soon and you can try to reclaim your seat.",
+};
+
+/** The confirmed leave is out: its dialog cannot be dismissed meanwhile (the player is leaving either way). */
+let leavingTable = false;
+
+function leaveDialog(): string {
+  const stay = leavingTable ? " disabled" : " data-autofocus";
   return dialogShell(
     "leave",
-    "Leave the table?",
-    `${inGame ? "<p>Your seat stays reserved on this device.</p>" : ""}<div class="actions"><button class="secondary" type="button" data-action="cancel-leave" data-autofocus>Stay</button><button class="primary coral" type="button" data-action="confirm-leave">${icon("exit")} Leave</button></div>`,
-    "cancel-leave",
+    leavingTable ? "Leaving the table…" : "Leave the table?",
+    `<p id="leave-warning">${LEAVE_NOTE[ui.leavePromise]}</p><div class="actions"><button class="secondary" type="button" data-action="cancel-leave"${stay}>Stay</button><button class="primary coral" type="button" data-action="confirm-leave"${ui.busy || leavingTable ? " disabled" : ""}>${icon("exit")} ${leavingTable ? "Leaving…" : "Leave"}</button></div>`,
+    leavingTable ? undefined : "cancel-leave",
+    "leave-warning",
+  );
+}
+
+/** Not while another request is out, nor before a dropped connection has reclaimed the seat (it would go unseated). */
+function canConfirmEnd(): boolean {
+  return !ui.busy && !ending && connection.isSeated;
+}
+
+/** The end request is out: the confirmation cannot be dismissed (the game is about to go). */
+let ending = false;
+/** The End game request out (see confirm-end), retired by the lobby view or a lost seat before it settles. */
+let endRequest: object | null = null;
+
+function endDialog(): string {
+  const keep = ending ? " disabled" : " data-autofocus";
+  return dialogShell(
+    "end",
+    // While the request is out its heading (which then holds focus) says so too, even scrolled on a short screen.
+    ending ? "Ending the game…" : "End the game for everyone?",
+    `<p id="end-warning">Scores so far are dropped and the whole table goes back to the lobby.</p><div class="actions"><button class="secondary" type="button" data-action="cancel-end" data-key="keep"${keep}>Keep playing</button><button class="primary coral" type="button" data-action="confirm-end"${canConfirmEnd() ? "" : " disabled"}>${icon("stop")} ${ending ? "Ending…" : "End game"}</button></div>`,
+    ending ? undefined : "cancel-end",
+    "end-warning",
   );
 }
 
@@ -1207,6 +1354,9 @@ function voiceDialog(): string {
 
 function activeDialog(room: RoomView | null): DialogId | null {
   const game = room?.game ?? null;
+  // A confirmed leave being sent stays on top until it settles (a choice revealed meanwhile waits behind it).
+  if (room && ui.leaveAsk && leavingTable) return "leave";
+  if (ui.endAsk !== null) return "end";
   if (game?.choice) return "choice";
   if (room && ui.leaveAsk) return "leave";
   if (ui.voiceAsk) return "voice";
@@ -1224,6 +1374,9 @@ function activeDialog(room: RoomView | null): DialogId | null {
 
 /** Sound for a dialog appearing or going away. The menu, the tally's own opening and the voice prompt's end (allow gives voiceOn, cancel a click) have their own cues. */
 function dialogCue(from: DialogId | null, to: DialogId | null): SfxName | null {
+  // End game opened over a pending choice, and cancelled back to it, sound like any confirmation opening and closing.
+  if (from === "choice" && to === "end") return "open";
+  if (from === "end" && to === "choice") return "close";
   if (from !== null && to !== null) return null;
   const id = to ?? from;
   if (id === "menu" || (id === "scores" && to !== null)) return null;
@@ -1240,7 +1393,9 @@ function dialogRegion(id: DialogId | null, room: RoomView | null): Region {
     case "choice":
       return region(room?.game?.choice ? choiceDialog(room, room.game.choice) : "");
     case "leave":
-      return region(room ? leaveDialog(room) : "");
+      return region(room ? leaveDialog() : "");
+    case "end":
+      return region(endDialog());
     case "voice":
       return region(voiceDialog());
     case "custom":
@@ -1431,6 +1586,19 @@ const FOCUSABLE =
 
 let lastDialog: DialogId | null = null;
 let returnFocusFid: string | null = null;
+/** The parts of a choice dialog that scroll: the dialog and its list of asks. */
+const choiceScrollers = (dialog: HTMLElement): HTMLElement[] => [dialog, ...dialog.querySelectorAll<HTMLElement>(".scroll-content")];
+
+/** One pending choice: its options and the bonus call under way (two Takeout Boxes can offer the same dishes). */
+function choiceIdentity(game: GameView): string {
+  return `${choiceKeyOf(game)}#${game.calls[0]?.order ?? ""}`;
+}
+
+/** The pending choice the last render showed (see render): a different one gets its own focus start. */
+let lastChoiceShown: string | null = null;
+
+/** The control of a pending choice that opened End game over it, and that choice (see render). */
+let choiceFocus: { fid: string; choice: string; scrolls: number[] } | null = null;
 
 function firstFocusIn(dialog: HTMLElement): HTMLElement | null {
   const preferred = dialog.querySelector("[data-autofocus]");
@@ -1497,6 +1665,7 @@ function render(): void {
   const screenClassName = `${screenClass}${ui.busy ? " connecting" : ""}`;
   if (uiEl.className !== screenClassName) uiEl.className = screenClassName;
   const scrolls = captureScrolls();
+  const morePanelBefore = uiEl.querySelector("#more-panel");
   patchUi([...screen, region(banner), dialogRegion(dialog, room)]);
   restoreScrolls(scrolls);
   const seatRail = uiEl.querySelector(".seatbar");
@@ -1516,15 +1685,38 @@ function render(): void {
     if (cue) sfx.play(cue);
   }
 
+  const shownChoice = dialog === "choice" && game ? choiceIdentity(game) : null;
+  const choiceChanged = shownChoice !== null && lastChoiceShown !== null && shownChoice !== lastChoiceShown;
+  lastChoiceShown = shownChoice;
   // Focus management: dialogs trap focus, closing returns it, everything else keeps its element.
   const dialogEl = uiEl.querySelector("[role=dialog]");
   if (dialog && dialogEl instanceof HTMLElement) {
     if (wasOpen !== dialog) {
       if (wasOpen === null) returnFocusFid = focus?.fid ?? null;
-      firstFocusIn(dialogEl)?.focus({ preventScroll: true });
+      // End game opened from a pending choice: cancelling it lands back on the control it was opened from.
+      // Only into the same choice: a new one that arrived meanwhile starts at its heading, as every choice does.
+      const same = wasOpen === "end" && dialog === "choice" && game !== null && choiceFocus?.choice === choiceIdentity(game);
+      // A disabled opener (End game while the link is down) cannot hold focus: the choice starts at its heading then.
+      const opener = same && choiceFocus ? findByFid(dialogEl, choiceFocus.fid) : null;
+      const resume = opener && !opener.matches(":disabled") ? opener : null;
+      const scrolls = choiceFocus?.scrolls ?? [];
+      if (wasOpen === "end") choiceFocus = null;
+      // Back to the same choice: its scroll and the button it was left from. If that button is gone (no longer host)
+      // it starts over at its visible heading.
+      if (resume) {
+        choiceScrollers(dialogEl).forEach((el, i) => (el.scrollTop = scrolls[i] ?? 0));
+        // The saved offsets come first; focus still scrolls the button into view if they no longer show it (the
+        // screen turned meanwhile).
+        resume.focus();
+      } else firstFocusIn(dialogEl)?.focus({ preventScroll: true });
     } else if (focus) {
-      const again = findByFid(dialogEl, focus.fid);
-      (again ?? firstFocusIn(dialogEl))?.focus({ preventScroll: true });
+      // A control that became disabled (End game while the link is down) cannot hold focus, and a new pending choice
+      // (a second Takeout Box with the same dishes) starts at its heading like any other.
+      const again = choiceChanged ? null : findByFid(dialogEl, focus.fid);
+      // The control stays where it was; a fallback (its heading) is brought into view, as the old control may have
+      // been scrolled far down.
+      if (again && !again.matches(":disabled")) again.focus({ preventScroll: true });
+      else firstFocusIn(dialogEl)?.focus();
     } else firstFocusIn(dialogEl)?.focus({ preventScroll: true });
   } else if (wasOpen !== null) {
     const back = returnFocusFid ? findByFid(uiEl, returnFocusFid) : null;
@@ -1536,8 +1728,20 @@ function render(): void {
       again.focus({ preventScroll: true });
       if (focus.selection && again instanceof HTMLInputElement)
         again.setSelectionRange(focus.selection[0], focus.selection[1]);
+      // A rebuilt Table options can push the row out of its scrolled panel (End game appears after a host change);
+      // a panel that was only reused keeps the player's own scrolling.
+      const panel = again.closest("#more-panel");
+      if (panel && panel !== morePanelBefore) again.scrollIntoView({ block: "nearest" });
     }
   }
+  // The focused control (or a dialog that just closed, and its opener) went with the game the host ended: land in the
+  // lobby, not on the body.
+  const lobbyEl = (focus || wasOpen !== null) && room && !game && !dialog && document.activeElement === document.body ? uiEl.querySelector<HTMLElement>(".lobby") : null;
+  // Scrolled into view: a long roster can push the first control below a short screen.
+  if (lobbyEl) firstFocusIn(lobbyEl)?.focus();
+  // An item of the open Table options went away (End game, once the seat is no longer host): stay in the panel.
+  else if (focus && ui.moreOpen && !dialog && document.activeElement === document.body)
+    uiEl.querySelector<HTMLElement>("#more-panel button")?.focus();
   if (ui.focusAfterReveal) {
     ui.focusAfterReveal = false;
     const first = uiEl.querySelector(".a11y-hand button");
@@ -1702,7 +1906,7 @@ function onScenePick(id: string): void {
   sfx.play(ui.selected ? "select" : "deselect");
   const card = game.hand.find((c) => c.id === id);
   if (card && ui.selected)
-    announce(`${dishName(card.type, card.variant)} selected`);
+    announce(`${dishName(card.type, card.variant)} selected`, true);
   render();
 }
 
@@ -1772,21 +1976,22 @@ async function enter(
   }
 }
 
-function resetLocalGameState(): void {
-  window.clearTimeout(menuCloseTimer);
-  ui.menuClosing = false;
+/** Forgets the game on screen. `seated`: the seat stays at its table (back in the lobby), so what is about the table
+ * rather than the game stays open: the paper menu, Table options, the microphone prompt and a Leave confirmation
+ * (checked later). */
+function resetLocalGameState(seated = false): void {
+  if (!seated) {
+    window.clearTimeout(menuCloseTimer);
+    ui.menuClosing = ui.menuOpen = ui.voiceAsk = ui.leaveAsk = ui.moreOpen = false;
+  }
   ui.inspectedPlayer = null;
-  ui.menuOpen =
-    ui.customOpen =
-    ui.voiceAsk =
-    ui.leaveAsk =
-    ui.scoresOpen =
-      false;
+  ui.customOpen = ui.scoresOpen = false;
+  // The game is over: an End game confirmation (even one whose request is still out) has its answer.
+  ui.endAsk = null;
   ui.selected = ui.chopsticks = ui.spoon = ui.copyId = null;
   ui.choiceKey = ui.trayKey = ui.scoreKey = "";
   ui.revealMark = null;
   ui.choiceSel = [];
-  ui.moreOpen = false;
 }
 
 function submitPick(): Promise<boolean> {
@@ -1815,7 +2020,7 @@ function submitPick(): Promise<boolean> {
         action.useWasabi = ui.useWasabi;
     }
   }
-  return run(() => connection.act(action));
+  return runGame(() => connection.act(action));
 }
 
 /** Commits a single-dish choice (chopsticks, menu, copy, give) with the tapped card. */
@@ -1825,19 +2030,19 @@ function chooseCard(cardId: string): Promise<boolean> {
   switch (choice.kind) {
     case "chopsticks":
       return choice.options.some((c) => c.id === cardId)
-        ? run(() => connection.act({ type: "chopsticks", cardId }))
+        ? runGame(() => connection.act({ type: "chopsticks", cardId }))
         : Promise.resolve(false);
     case "menu":
       return choice.choosable.includes(cardId)
-        ? run(() => connection.act({ type: "menu", cardId }))
+        ? runGame(() => connection.act({ type: "menu", cardId }))
         : Promise.resolve(false);
     case "copy":
       return choice.targets.some((t) => t.id === cardId)
-        ? run(() => connection.act({ type: "copy", cardId }))
+        ? runGame(() => connection.act({ type: "copy", cardId }))
         : Promise.resolve(false);
     case "give":
       return choice.options.some((c) => c.id === cardId)
-        ? run(() => connection.act({ type: "give", cardId }))
+        ? runGame(() => connection.act({ type: "give", cardId }))
         : Promise.resolve(false);
     case "spoon":
     case "takeout":
@@ -1850,10 +2055,16 @@ function chooseCard(cardId: string): Promise<boolean> {
 }
 
 /** Chimes once the table accepted the action. */
-async function confirmed(done: Promise<boolean>): Promise<boolean> {
+/** `name` once a game request is accepted, unless its game ended meanwhile (the lobby already went quiet). */
+async function cueIfStillPlaying(done: Promise<boolean>, name: SfxName): Promise<boolean> {
+  const endsBefore = gamesEnded;
   const ok = await done;
-  if (ok) sfx.play("confirm");
+  if (ok && gamesEnded === endsBefore) sfx.play(name);
   return ok;
+}
+
+function confirmed(done: Promise<boolean>): Promise<boolean> {
+  return cueIfStillPlaying(done, "confirm");
 }
 
 function toggleIn<T>(list: readonly T[], value: T): T[] {
@@ -1987,17 +2198,106 @@ const handlers = {
   leave: () => {
     ui.moreOpen = false;
     ui.leaveAsk = true;
+    ui.leaveAskId += 1;
+    ui.leavePromise = leavePromise(connection.state.view);
     focusMoreToggle();
     render();
   },
+  "end-game": (el) => {
+    // Only from a seat the table can hear: offline, the game on screen may already be over.
+    if (!connection.isSeated) return;
+    // From Table options focus goes back to its toggle; from a pending choice to this button (see render), taken from
+    // the click itself since Safari does not focus a clicked button.
+    const game = currentGame()?.game;
+    const choice = el.closest<HTMLElement>('[data-dialog="choice"]');
+    // Its scroll offsets too: the confirmation replaces the choice, so render cannot carry them over.
+    choiceFocus = game && choice ? { fid: fidOf(el), choice: choiceIdentity(game), scrolls: choiceScrollers(choice).map((s) => s.scrollTop) } : null;
+    if (ui.moreOpen) focusMoreToggle();
+    ui.moreOpen = false;
+    const view = connection.state.view;
+    ui.endAsk = view ? { code: view.code, revision: view.revision } : null;
+    render();
+  },
+  "cancel-end": () => {
+    if (ending) return;
+    ui.endAsk = null;
+    render();
+  },
+  "confirm-end": async () => {
+    const asked = ui.endAsk;
+    if (!canConfirmEnd() || asked === null) return;
+    // The confirmation stays up, locked, until the table answers: the lobby view (which closes it, see the view
+    // handler, so the lobby is usable even if the acknowledgement is slow or lost) or a refusal. It does not hold
+    // `ui.busy`: nothing under it can be used meanwhile, and the lobby after it must not wait for the acknowledgement.
+    ending = true;
+    const mine = {};
+    endRequest = mine;
+    render();
+    // About the game: the lobby view drops it if it has not been read out yet.
+    const withdraw = announce("Ending the game…", true);
+    const endsBefore = gamesEnded;
+    try {
+      await connection.endGame(asked);
+    } catch (error) {
+      // Retired already (answered by the lobby view, or the seat is gone, which has its own notice): a failure of the
+      // request itself no longer matters, not even at another table this tab has moved to.
+      if (endRequest === mine && gamesEnded === endsBefore && currentGame() !== null) toast(errorMessage(error), "error", true);
+    } finally {
+      // A progress note is over once the request settles: the lobby view announced the end, a refusal its toast.
+      withdraw();
+    }
+    // Retired by the lobby view or a lost seat already: a late answer leaves a newer confirmation alone.
+    if (endRequest !== mine) return;
+    endRequest = null;
+    ending = false;
+    ui.endAsk = null;
+    render();
+  },
   "cancel-leave": () => {
+    if (leavingTable) return;
     ui.leaveAsk = false;
     render();
   },
   "confirm-leave": async () => {
+    if (ui.busy) return;
+    // What the player confirmed (the dialog closes if that stops being true, see the view handler).
+    const keepSeat = ui.leavePromise === "kept";
+    const asked = ui.leaveAskId;
+    const leaving = seenSeat;
+    // Voice says goodbye while the seat can still signal (once the leave is accepted it cannot). In the rare refused
+    // leave (the host ended the game first) the seat stays and voice can be turned on again.
     voice.disable();
-    const ok = await run(() => connection.leave());
+    let refused = false;
+    let tokenKept = true;
+    leavingTable = true;
+    const ok = await run(async () => {
+      try {
+        ({ tokenKept } = await connection.leave(keepSeat));
+      } catch (error) {
+        // The seat is gone meanwhile (another tab took it, the table closed): its own notice stands, nothing to add.
+        if (!connection.state.view) return;
+        refused = error instanceof RequestError && error.code === "stale";
+        if (!refused) throw error;
+        // What leaving would do now comes from the latest view (a rematch may have started since the refusal was
+        // sent), and an early end is named in the same notice (the refusal would hide the end's own toast).
+        const view = connection.state.view;
+        const why = view && !view.game && view.endedBy !== null && view.endedBy !== view.selfId ? "The host ended the game." : "The table changed.";
+        throw new RequestError(`${why} ${RETRY_LEAVE[leavePromise(view)]}`, "stale");
+      }
+    });
+    leavingTable = false;
+    render();
+    // Refused because what it promised for the seat changed (a game ended or started), or failed otherwise while that
+    // happened (the view handler did not check while it was out): the old confirmation goes.
+    const outdated = !ok && ui.leaveAsk && leavePromise(connection.state.view) !== ui.leavePromise;
+    if ((refused || outdated) && ui.leaveAskId === asked) {
+      ui.leaveAsk = false;
+      render();
+    }
     if (ok) {
+      // Given up for good (the table released it; not reserved, nor held with its token while offline): its game is
+      // not waited for any more.
+      if (!tokenKept && leaving) forgetLiveGame(leaving);
       resetLocalGameState();
       ui.joinCode = "";
       setUrlRoom(null);
@@ -2037,7 +2337,7 @@ const handlers = {
     ui.covered = false;
     // Opened with Space while looking: focus stays off the dock so the next Space plays rather than presses a button.
     ui.focusAfterReveal = keyboardUser && !scene?.pointerLocked;
-    announce("Tray open. Choose a dish.");
+    announce("Tray open. Choose a dish.", true);
     render();
   },
   "select-card": (el) => {
@@ -2050,6 +2350,7 @@ const handlers = {
       ui.selected
         ? `${dishName(card.type, card.variant)} selected`
         : "Selection cleared",
+      true,
     );
     render();
   },
@@ -2070,10 +2371,7 @@ const handlers = {
     render();
   },
   play: () => void confirmed(submitPick()),
-  unpick: async () => {
-    if (await run(() => connection.act({ type: "unpick" })))
-      sfx.play("deselect");
-  },
+  unpick: () => void cueIfStillPlaying(runGame(() => connection.act({ type: "unpick" })), "deselect"),
   choose: (el) => void confirmed(chooseCard(el.dataset.key ?? "")),
   "toggle-takeout": (el) => {
     const id = el.dataset.key;
@@ -2085,13 +2383,13 @@ const handlers = {
     const choice = currentGame()?.game.choice;
     if (choice?.kind !== "spoon") return;
     const ask = choice.asks[Number(el.dataset.key)];
-    if (ask) void confirmed(run(() => connection.act({ type: "spoon", ask })));
+    if (ask) void confirmed(runGame(() => connection.act({ type: "spoon", ask })));
   },
   "confirm-choice": () => {
     const choice = currentGame()?.game.choice;
     const cardIds = [...ui.choiceSel];
     if (choice?.kind === "takeout")
-      void confirmed(run(() => connection.act({ type: "takeout", cardIds })));
+      void confirmed(runGame(() => connection.act({ type: "takeout", cardIds })));
   },
   "open-scores": () => {
     sfx.play("open");
@@ -2106,7 +2404,7 @@ const handlers = {
     scoreShow.skip();
     render();
   },
-  "next-round": () => void run(() => connection.next()),
+  "next-round": () => void runGame(() => connection.next()),
   "back-lobby": () => void run(() => connection.next()),
 } satisfies Record<string, Handler>;
 
@@ -2142,6 +2440,9 @@ const SOUND_OWNED = new Set<ActionName>([
   "leave",
   "cancel-leave",
   "confirm-leave",
+  "end-game",
+  "cancel-end",
+  "confirm-end",
   "next-round",
   "back-lobby",
 ]);
@@ -2277,7 +2578,14 @@ document.addEventListener("keydown", (event) => {
       ui.voiceAsk = false;
       sfx.play("close");
     }
-    else if (id === "leave") ui.leaveAsk = false;
+    else if (id === "leave") {
+      if (leavingTable) return;
+      ui.leaveAsk = false;
+    }
+    else if (id === "end") {
+      if (ending) return;
+      ui.endAsk = null;
+    }
     else if (id === "scores") ui.scoresOpen = false;
     else return;
     event.preventDefault();
@@ -2292,7 +2600,12 @@ function trapTab(dialog: HTMLElement, event: KeyboardEvent): void {
   const items = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
   const first = items[0];
   const last = items[items.length - 1];
-  if (!first || !last) return;
+  // Nothing to tab to (every control disabled while a request settles): focus stays in, or returns to, the dialog.
+  if (!first || !last) {
+    event.preventDefault();
+    if (!dialog.contains(document.activeElement)) dialog.querySelector<HTMLElement>("h2")?.focus();
+    return;
+  }
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || !dialog.contains(active)) {
     event.preventDefault();
@@ -2349,6 +2662,7 @@ function queueLook(look: SeatLook): void {
 
 connection.onLook((from, look) => scene?.setSeatLook(from, look));
 
+
 /** The view whose seat looks were last handed to the scene: a later look relayed for the same view is newer. */
 let lookView: RoomView | null = null;
 
@@ -2377,6 +2691,12 @@ connection.subscribe((state) => {
   if (state.ended !== ui.lastEnded) {
     ui.lastEnded = state.ended;
     if (state.ended) {
+      // The seat is gone for good: nothing of its game is waited for any more.
+      if (seenSeat) forgetLiveGame(seenSeat);
+      // Nothing about the lost table is still to be said (a pending End game's progress note), nor waited for.
+      dropGameAnnouncements();
+      ending = false;
+      endRequest = null;
       resetLocalGameState();
       setUrlRoom(null);
       ui.joinCode = "";
@@ -2384,6 +2704,53 @@ connection.subscribe((state) => {
     }
   }
   if (!state.view && ui.scoresOpen) resetLocalGameState();
+  const game = state.view?.game ?? null;
+  if (state.view && !game && holdsLiveGame(state.view)) {
+    // Back in the lobby from a game (in progress or at its results): nothing of it stays open or keeps sounding.
+    gamesEnded += 1;
+    // Only the game is over: the seat stays, and so do the paper menu, an open microphone prompt and a Leave
+    // confirmation whose promise still holds (opened at the final scores); one that promised a reserved seat is
+    // dismissed below.
+    resetLocalGameState(true);
+    // A toast about the game (a reveal, an error) is over with it; others (voice, the invite link) stay.
+    if (toastAboutGame) {
+      window.clearTimeout(toastTimer);
+      toastEl.className = "toast";
+      toastEl.textContent = "";
+    }
+    sfx.hush(0);
+    // A game announcement still on its way would land after the end notice.
+    dropGameAnnouncements();
+    if (state.view.endedBy !== null && state.view.endedBy !== state.view.selfId) toast("The host ended the game.");
+    // The host who ended it hears so from the lobby view itself, even if the answer to the request is lost.
+    // Also when the last pick finished the game just before this host's End game was handled (endedBy stays null).
+    else if (state.view.endedBy === state.view.selfId || ending) announce("Game ended. Everyone is back in the lobby.");
+    // This view answers a pending End game: its request is retired, whatever its acknowledgement does later. So is a
+    // game request still out (a pick): the lobby does not wait for its answer.
+    ending = false;
+    endRequest = null;
+    if (busyRequest?.forGame) {
+      busyRequest = null;
+      ui.busy = false;
+    }
+  }
+  // Off any table, no seat is current: a later loss (another table's seat replaced) must not touch this one's game.
+  seenSeat = state.view ? { code: state.view.code, selfId: state.view.selfId } : null;
+  if (state.view) {
+    // A finished game still counts: its results can be cut short by End game, with reveal sounds still queued.
+    // One entry per table: a new seat there (an old one expired) replaces its predecessor's.
+    if (game) liveGames.set(state.view.code, state.view.selfId);
+    else liveGames.delete(state.view.code);
+  }
+  // Only the host may end a game in progress: a confirmation left open by a finish or a host change goes away.
+  // A Leave confirmation whose promise for the seat no longer holds (a game started or ended) needs a new one.
+  // Not while it is being sent: the table's answer settles it.
+  if (ui.leaveAsk && !leavingTable && state.view && leavePromise(state.view) !== ui.leavePromise) ui.leaveAsk = false;
+  const inProgress = game !== null && game.phase !== "finished";
+  // Not while its request is out: it settles (the lobby view or a refusal) and then closes.
+  // Nor across a dropped link: the game it was opened for may be over by the time the seat is back (even replaced by a
+  // rematch), so the host asks again.
+  if (!ending && (!inProgress || state.view?.hostId !== state.view?.selfId || state.link !== "online")) ui.endAsk = null;
   render();
 });
 

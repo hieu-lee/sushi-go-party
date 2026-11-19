@@ -30,10 +30,11 @@ Requests use acknowledgements and answer `{ok:true,...}` or `{ok:false,error,cod
 | `game:start` | `{}` | | Host only, 2-8 humans, all connected, menu valid. Only when no game exists. |
 | `game:action` | `{action,revision}` | | See revisions below. |
 | `game:next` | `{}` | | Host only. Round end: next round. Game finished: back to the lobby (seats kept) for a rematch with `game:start`. |
-| `room:leave` | `{}` | `{seatKept}` | Lobby / finished: seat removed. Mid-game: seat stays reserved for its token. |
+| `game:end` | `{revision}` | | Host only, any started game (in progress or finished): back to the lobby with every seat kept. `stale` when `revision` is from before that game started. Seats offline at that moment get the full lobby grace from then. |
+| `room:leave` | `{keep?}` | `{seatKept}` | Lobby / finished: seat removed. Mid-game: seat stays reserved for its token. `keep` (what the player confirmed: a reserved seat, or giving it up) is `stale` when a game ending or starting since changed that, and the seat stays as it was. |
 | `voice:signal` | `{to,signal}` | | Target must be a connected seat of the same table. |
 
-`Joined = {code, selfId, token, view, iceServers}`. Server pushes `room:view` (a personalised `RoomView` to every connected seat after each change), `voice:signal {from,signal}` (`from` is set by the server, never trusted from the payload), `room:replaced` (another socket reclaimed the seat; this socket is closed) and `room:closed` (idle table removed).
+`Joined = {code, selfId, token, view, iceServers}`. `RoomView.endedBy` is the host seat that ended the last game with `game:end` before it finished; it is `null` after a finished game, and `game:start` clears it, so a reconnecting seat can tell an early end from a normal return to the lobby. Server pushes `room:view` (a personalised `RoomView` to every connected seat after each change), `voice:signal {from,signal}` (`from` is set by the server, never trusted from the payload), `room:replaced` (another socket reclaimed the seat; this socket is closed) and `room:closed` (idle table removed).
 
 ### Revisions and stale requests
 
@@ -62,11 +63,25 @@ const code = new URLSearchParams(location.search).get('room');
 if (!code || !(await table.resume(code))) await table.join(code, name);   // or table.create(name)
 await table.setMenu(menu); await table.start();
 await table.act({ type: 'pick', cardIds: [id] });   // revision of the current view is attached
-await table.next(); await table.leave();
+await table.next();
 table.onVoiceSignal(...); table.signal(to, signal); // used by VoiceChat
 ```
 
-Failures reject with `RequestError` (`.code`, `.message` is user-readable). The token lives in `sessionStorage['sushi:session:<CODE>']` (`sushi:last-room` remembers the code). After a network drop the socket reconnects and silently reclaims the seat (`state.resuming`); if the server no longer honours the token, `state.ended = 'lost'`; `'replaced'` / `'closed'` mirror the server events. `leave()` keeps the token only when the seat stays reserved.
+A guest leaving during a game (the seat stays reserved for this token):
+
+```ts
+await table.leave(true);
+```
+
+The host ending the game shown when the confirmation opened, then leaving the lobby (the seat is released):
+
+```ts
+const { code, revision } = table.state.view!;      // captured while seated, when the confirmation opens
+await table.endGame({ code, revision });           // refused locally as stale if this tab is now at another table
+await table.leave(false);
+```
+
+Failures reject with `RequestError` (`.code`, `.message` is user-readable). The token lives in `sessionStorage['sushi:session:<CODE>']` (`sushi:last-room` remembers the code). After a network drop the socket reconnects and silently reclaims the seat (`state.resuming`); if the server no longer honours the token, `state.ended = 'lost'`; `'replaced'` / `'closed'` mirror the server events. `leave()` resolves `{tokenKept}` for the session it releases: whether that session's recovery token was kept. It is kept when the seat stays reserved, and also when the server's answer is unknown (offline, timed out), in which case the server may already have released the seat; it is dropped once the server released it. With no current session (already left) it resolves `{tokenKept: false}` and leaves any saved tokens untouched.
 
 ## Voice (`src/client/voice.ts`)
 

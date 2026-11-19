@@ -412,7 +412,9 @@ interface Engine {
 }
 
 /** Connection and error cues must stay audible (and are never cut) while a recovered table is hushed. */
-const UNHUSHED: ReadonlySet<SfxName> = new Set<SfxName>(['offline', 'online', 'error']);
+// Interface, voice and microphone cues answer the player's own controls, never replayed table motion: a hush lets
+// them finish.
+const UNHUSHED: ReadonlySet<SfxName> = new Set<SfxName>(['offline', 'online', 'error', 'click', 'open', 'close', 'paper', 'micOn', 'micOff', 'voiceOn', 'voiceOff']);
 
 const STORAGE_KEY = 'sushi-go-sfx-muted';
 

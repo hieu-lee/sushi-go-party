@@ -11,9 +11,9 @@ import fs from 'node:fs';
 import ts from 'typescript';
 
 const source = ts.createSourceFile('main.ts', fs.readFileSync('src/client/main.ts', 'utf8'), ts.ScriptTarget.Latest, true);
-const names = ['button', 'dishChip', 'playedLabel', 'cardLabel', 'askLabel', 'nameOf', 'dialogShell', 'cardButton', 'choiceDialog', 'copyTargets', 'emptyWasabiExists', 'copySelect', 'FOCUSABLE'];
+const names = ['button', 'dishChip', 'playedLabel', 'cardLabel', 'askLabel', 'nameOf', 'dialogShell', 'cardButton', 'choiceDialog', 'choiceKeyOf', 'choiceIdentity', 'copyTargets', 'emptyWasabiExists', 'copySelect', 'FOCUSABLE'];
 // Helpers that older checkouts did not have yet: skipped when absent so the checks themselves can fail.
-const optional = new Set(['cardLabel']);
+const optional = new Set(['cardLabel', 'choiceKeyOf', 'choiceIdentity']);
 const declares = (node, name) =>
   (ts.isFunctionDeclaration(node) && node.name?.text === name) ||
   (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name));
@@ -31,10 +31,13 @@ process.stdout.write(`async () => {
   const meta = document.createElement('meta');
   meta.name = 'viewport'; meta.content = 'width=device-width, initial-scale=1'; document.head.append(meta);
   await import('/src/client/style.css');
+  await import('/src/client/score-animation.css');
   await document.fonts.ready;
   const { DISHES, dishName } = await import('/src/game/catalog.ts');
   const { createGame, getView, act, nextRound } = await import('/src/game/engine.ts');
   const { newGame, rigPlayed, rigTurn } = await import('/src/game/testkit.ts');
+  // A seated host (End game is offered only from a seat the table can hear).
+  const connection = { isSeated: true };
   const { escape, icon, dishImage } = await import('/src/client/ui.ts');
   const ui = { choiceSel: [], useWasabi: true };
   ${compiled}
@@ -106,45 +109,68 @@ process.stdout.write(`async () => {
         const key = wanted(view.choice.kind, view);
         if (samples[key]) continue;
         const room = { selfId: sample.who, hostId: 'a', players: view.players.map((p) => ({ id: p.id, name: p.name, connected: true })), game: view };
-        root.innerHTML = choiceDialog(room, view.choice);
-        await frame();
-        const dialog = root.querySelector('[data-dialog="choice"]');
-        const buttons = [...dialog.querySelectorAll('button')];
-        const info = { menu: menuKey, seed, kind: view.choice.kind, controls: buttons.length };
-        const fail = (message) => failures.push({ ...info, key, message });
-        if (!dialog.querySelector('h2[data-autofocus]')) fail('title is not the autofocus target');
-        if (!inside(dialog) || dialog.scrollWidth > dialog.clientWidth) fail('dialog wider than the phone');
-        const c = view.choice;
-        const enabled = (action) => [...dialog.querySelectorAll('[data-action="' + action + '"]:not([disabled])')];
-        if (c.kind === 'chopsticks') { if (enabled('choose').length !== c.options.length) fail('chopsticks controls != hand options'); }
-        if (c.kind === 'give') { if (enabled('choose').length !== c.options.length) fail('give controls != options'); }
-        if (c.kind === 'menu') {
-          if (buttons.length !== c.drawn.length) fail('menu controls != drawn cards');
-          if (enabled('choose').length !== c.choosable.length) fail('menu enabled controls != choosable');
-          for (const card of c.drawn.filter((x) => x.type === 'menu')) if (!dialog.querySelector('[data-key="' + card.id + '"]').disabled) fail('menu card is orderable');
-        }
-        if (c.kind === 'copy') {
-          if (enabled('choose').length !== c.targets.length) fail('copy controls != targets');
-          if (dialog.querySelector('[data-action="toggle-wasabi"]') !== null) fail('copy dialog offers a wasabi toggle; no legal menu can reach it (3 specials needed)');
-        }
-        if (c.kind === 'takeout') {
-          if (enabled('toggle-takeout').length !== c.options.length) fail('takeout controls != options');
-          if (!/Keep all/.test(dialog.querySelector('[data-action="confirm-choice"]').textContent)) fail('empty selection must read Keep all');
-          const wasabiTiles = c.options.filter((o) => o.onWasabi);
-          for (const o of wasabiTiles) {
-            const text = dialog.querySelector('[data-key="' + o.id + '"]').lastElementChild.textContent;
-            if (!/on wasabi/.test(text)) fail('nigiri on wasabi looks like a bare nigiri: ' + text);
+        // Every check runs for the chooser as a guest and as the host (whose dialog also carries End game).
+        for (const asHost of [false, true]) {
+          const hostId = asHost ? sample.who : ['a', 'b', 'c'].find((id) => id !== sample.who);
+          root.innerHTML = choiceDialog({ ...room, hostId }, view.choice);
+          await frame();
+          const dialog = root.querySelector('[data-dialog="choice"]');
+          const buttons = [...dialog.querySelectorAll('button')];
+          const info = { menu: menuKey, seed, kind: view.choice.kind, controls: buttons.length, as: asHost ? 'host' : 'guest' };
+          const fail = (message) => failures.push({ ...info, key, message });
+          if (!dialog.querySelector('h2[data-autofocus]')) fail('title is not the autofocus target');
+          if (!inside(dialog) || dialog.scrollWidth > dialog.clientWidth) fail('dialog wider than the phone');
+          const c = view.choice;
+          const enabled = (action) => [...dialog.querySelectorAll('[data-action="' + action + '"]:not([disabled])')];
+          if (c.kind === 'chopsticks') { if (enabled('choose').length !== c.options.length) fail('chopsticks controls != hand options'); }
+          if (c.kind === 'give') { if (enabled('choose').length !== c.options.length) fail('give controls != options'); }
+          if (c.kind === 'menu') {
+            if (dialog.querySelectorAll('button:not([data-action="end-game"])').length !== c.drawn.length) fail('menu controls != drawn cards');
+            if (enabled('choose').length !== c.choosable.length) fail('menu enabled controls != choosable');
+            for (const card of c.drawn.filter((x) => x.type === 'menu')) if (!dialog.querySelector('[data-key="' + card.id + '"]').disabled) fail('menu card is orderable');
+          }
+          if (c.kind === 'copy') {
+            if (enabled('choose').length !== c.targets.length) fail('copy controls != targets');
+            if (dialog.querySelector('[data-action="toggle-wasabi"]') !== null) fail('copy dialog offers a wasabi toggle; no legal menu can reach it (3 specials needed)');
+          }
+          if (c.kind === 'takeout') {
+            if (enabled('toggle-takeout').length !== c.options.length) fail('takeout controls != options');
+            if (!/Keep all/.test(dialog.querySelector('[data-action="confirm-choice"]').textContent)) fail('empty selection must read Keep all');
+            const wasabiTiles = c.options.filter((o) => o.onWasabi);
+            for (const o of wasabiTiles) {
+              const text = dialog.querySelector('[data-key="' + o.id + '"]').lastElementChild.textContent;
+              if (!/on wasabi/.test(text)) fail('nigiri on wasabi looks like a bare nigiri: ' + text);
+            }
+          }
+          if (c.kind === 'spoon') {
+            const asks = [...dialog.querySelectorAll('[data-action="choose-ask"]')];
+            if (asks.length !== c.asks.length) fail('spoon asks != engine asks');
+            if (asks.some((b) => b.getBoundingClientRect().height > 60)) fail('ask tiles are oversized');
+            const exact = c.asks.filter((a) => a.variant !== undefined).length;
+            if (asks.filter((b) => !/^Ask for Any /.test(b.getAttribute('aria-label'))).length !== exact) fail('exact asks missing');
+          }
+          const sorted = [...dialog.querySelectorAll('[data-action="choose"], [data-action="toggle-takeout"]')].map((b) => b.lastElementChild.textContent);
+          if (!asHost) samples[key] = { ...info, options: sorted.length ? sorted : undefined };
+          // Only the host can end the game from a mandatory choice.
+          const ends = [...dialog.querySelectorAll('[data-action="end-game"]')];
+          // The host's control is shown (not hidden by a wrapper) and inside the phone's width.
+          const shown = (el) => {
+            if (el.getClientRects().length === 0 || getComputedStyle(el).visibility === 'hidden' || !inside(el)) return false;
+            // Not clipped away: scrolled into view, a pointer at its centre reaches it.
+            el.scrollIntoView({ block: 'center' });
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+          };
+          const ok = asHost ? ends.length === 1 && !ends[0].disabled && shown(ends[0]) : ends.length === 0;
+          if (!ok) fail((asHost ? 'host' : 'guest') + ' sees ' + ends.length + ' End game controls');
+          // Offline, the host's End game in the choice is disabled.
+          if (asHost) {
+            connection.isSeated = false;
+            root.innerHTML = choiceDialog({ ...room, hostId }, view.choice);
+            if (root.querySelector('[data-dialog="choice"] [data-action="end-game"]')?.disabled !== true) fail('offline host can press End game');
+            connection.isSeated = true;
           }
         }
-        if (c.kind === 'spoon') {
-          const asks = [...dialog.querySelectorAll('[data-action="choose-ask"]')];
-          if (asks.length !== c.asks.length) fail('spoon asks != engine asks');
-          if (asks.some((b) => b.getBoundingClientRect().height > 60)) fail('ask tiles are oversized');
-          const exact = c.asks.filter((a) => a.variant !== undefined).length;
-          if (asks.filter((b) => !/^Ask for Any /.test(b.getAttribute('aria-label'))).length !== exact) fail('exact asks missing');
-        }
-        const sorted = [...dialog.querySelectorAll('[data-action="choose"], [data-action="toggle-takeout"]')].map((b) => b.lastElementChild.textContent);
-        samples[key] = { ...info, options: sorted.length ? sorted : undefined };
       }
     }
   }

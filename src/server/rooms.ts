@@ -41,6 +41,10 @@ export class Room {
   hostId = '';
   menu: Menu = structuredClone(DEFAULT_MENU);
   game: GameState | null = null;
+  /** Revision at which the current game started: an end request from a view before it is for an earlier game. */
+  startedAt = 0;
+  /** The seat that ended the last game before it finished (see RoomView.endedBy). */
+  endedBy: string | null = null;
   revision = 0;
   /** Revision of the last change that invalidates every seat's pending decision (new turn, round, phase or chooser). */
   boundary = 0;
@@ -81,6 +85,7 @@ export class Room {
       hostId: this.hostId,
       players: this.seats.map((s) => ({ id: s.id, name: s.name, avatar: s.avatar, connected: s.socketId !== null, look: { ...s.look } })),
       game: this.game ? projectView(this.game, seat.id) : null,
+      endedBy: this.endedBy,
       menu: this.menu,
       revision: this.revision,
     };
@@ -149,8 +154,10 @@ export class Room {
     const problem = validateMenu(this.menu, this.seats.length);
     if (problem) return fail('invalid', problem);
     this.game = createGame(this.seats.map((s) => ({ id: s.id, name: s.name })), this.menu);
+    this.endedBy = null;
     this.revision += 1;
     this.boundary = this.revision;
+    this.startedAt = this.revision;
     return ok(null);
   }
 
@@ -189,15 +196,35 @@ export class Room {
     return ok(null);
   }
 
+  /**
+   * Host only: stops the game in progress (or a finished one) and seats everybody back in the lobby. Seats offline at
+   * that moment get the full lobby grace from now, so a player who dropped mid-game can still come back.
+   */
+  end(seat: Seat, revision: number, now: number): Result<null> {
+    if (seat.id !== this.hostId) return fail('forbidden', 'Only the host can end the game.');
+    if (!this.game) return fail('conflict', 'The game has not started.');
+    if (revision < this.startedAt || revision > this.revision) return fail('stale', 'The table changed. Try again.');
+    this.endedBy = this.game.phase === 'finished' ? null : seat.id;
+    this.game = null;
+    for (const s of this.seats) if (s.disconnectedAt !== null) s.disconnectedAt = now;
+    this.revision += 1;
+    this.boundary = this.revision;
+    return ok(null);
+  }
+
   /** Lobby/finished: the seat is removed. In-game: it stays reserved for its token. */
-  leave(seat: Seat, socketId: string, now: number): { seatKept: boolean } {
+  leave(seat: Seat, socketId: string, now: number, promised?: boolean): Result<{ seatKept: boolean }> {
     const keep = this.game !== null && this.game.phase !== 'finished';
+    // Confirmed for what the table was then (a reserved seat in a game, or giving it up in the lobby), which a game
+    // ending or starting since has changed: ask again.
+    if (promised === true && !keep) return fail('stale', 'The game ended. Confirm Leave again to give up your seat.');
+    if (promised === false && keep) return fail('stale', 'A game just started. Confirm Leave again to leave it.');
     if (keep) {
       this.detach(seat, socketId, now);
-      return { seatKept: true };
+      return ok({ seatKept: true });
     }
     this.remove(seat);
-    return { seatKept: false };
+    return ok({ seatKept: false });
   }
 
   remove(seat: Seat): void {

@@ -38,6 +38,7 @@ export function icon(name: string): string {
     speaker: '<path d="m11 4-6 5H2v6h3l6 5zm4 4q4 4 0 8m3-11q7 7 0 14"/>',
     'speaker-off': '<path d="m11 4-6 5H2v6h3l6 5zm5 5 6 6m0-6-6 6"/>',
     exit: '<path d="M9 4H3v16h6m0-8h12m-5-5 5 5-5 5"/>',
+    stop: '<rect x="5" y="5" width="14" height="14" rx="3"/>',
     more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
     expand: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
     shrink: '<path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/>',

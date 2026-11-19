@@ -165,6 +165,7 @@ const roomView = z.strictObject({
   hostId: z.string(),
   players: z.array(z.strictObject({ id: z.string(), name: z.string(), avatar: z.enum(AVATARS), connected: z.boolean(), look: z.strictObject({ yaw: z.number(), pitch: z.number(), at: z.string().optional() }) })),
   game: publicGame.nullable(),
+  endedBy: z.string().nullable(),
   menu: z.strictObject({ roll: z.string(), appetizers: z.array(z.string()), specials: z.array(z.string()), dessert: z.string() }),
   revision: z.number(),
 });

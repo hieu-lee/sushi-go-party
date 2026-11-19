@@ -10,6 +10,8 @@ import { MAX_MESSAGE_BYTES } from '../shared/limits';
 import type { Ack, ClientEventName, ErrorCode, Joined, Left, ServerToClientEvents } from '../shared/protocol';
 import {
   emptySchema,
+  gameEndSchema,
+  roomLeaveSchema,
   gameActionSchema,
   roomCreateSchema,
   roomJoinSchema,
@@ -441,10 +443,22 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
       return done;
     });
 
-    handle(socket, 'room:leave', emptySchema, (_req, at): Reply<Left> => {
+    handle(socket, 'game:end', gameEndSchema, (req, at) => {
+      const owned = seatOf(socket);
+      if (!owned) return notSeated();
+      const result = owned.room.end(owned.seat, req.revision, at);
+      if (!result.ok) return result;
+      owned.room.touch(at);
+      publish(owned.room);
+      return done;
+    });
+
+    handle(socket, 'room:leave', roomLeaveSchema, (req, at): Reply<Left> => {
       const owned = seatOf(socket);
       if (!owned) return ok({ seatKept: false });
-      const outcome = owned.room.leave(owned.seat, socket.id, at);
+      const left = owned.room.leave(owned.seat, socket.id, at, req.keep);
+      if (!left.ok) return left;
+      const outcome = left.value;
       socket.data.code = undefined;
       socket.data.playerId = undefined;
       owned.room.touch(at);

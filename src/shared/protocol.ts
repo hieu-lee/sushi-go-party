@@ -1,9 +1,9 @@
 import type { Menu } from '../game/catalog';
 import type { GameView } from '../game/types';
 import type { Avatar, SeatLook } from './avatars';
-import type { GameActionRequest, RoomCreateRequest, RoomJoinRequest, RoomMenuRequest, SeatLookRequest, VoiceRequest, VoiceSignal } from './schemas';
+import type { GameActionRequest, GameEndRequest, RoomCreateRequest, RoomLeaveRequest, RoomJoinRequest, RoomMenuRequest, SeatLookRequest, VoiceRequest, VoiceSignal } from './schemas';
 
-export type { GameActionRequest, RoomCreateRequest, RoomJoinRequest, RoomMenuRequest, SeatLookRequest, VoiceRequest, VoiceSignal };
+export type { GameActionRequest, GameEndRequest, RoomCreateRequest, RoomLeaveRequest, RoomJoinRequest, RoomMenuRequest, SeatLookRequest, VoiceRequest, VoiceSignal };
 export * from './avatars';
 export * from './limits';
 
@@ -15,6 +15,8 @@ export interface RoomView {
   /** `look`: where the seat last looked (see `seat:look` for live updates between views). */
   players: { id: string; name: string; avatar: Avatar; connected: boolean; look: SeatLook }[];
   game: GameView | null;
+  /** In the lobby: the host seat that ended the last game before it finished (null after a finished game or none). */
+  endedBy: string | null;
   menu: Menu;
   /**
    * Counts roster, menu and game changes. Send it back with `game:action`. An action is rejected as `stale`
@@ -65,7 +67,9 @@ export interface ClientToServerEvents {
   'game:start': (req: Record<string, never>, ack: (res: Ack) => void) => void;
   'game:action': (req: GameActionRequest, ack: (res: Ack) => void) => void;
   'game:next': (req: Record<string, never>, ack: (res: Ack) => void) => void;
-  'room:leave': (req: Record<string, never>, ack: (res: Ack<Left>) => void) => void;
+  /** Host only: ends the game now and takes the table back to the lobby. `revision` is from a view of that game. */
+  'game:end': (req: GameEndRequest, ack: (res: Ack) => void) => void;
+  'room:leave': (req: RoomLeaveRequest, ack: (res: Ack<Left>) => void) => void;
   'voice:signal': (req: VoiceRequest, ack: (res: Ack) => void) => void;
   /** Where this seat looks now. The client keeps one in flight (waits for the ack) and sends only the latest. */
   'seat:look': (req: SeatLookRequest, ack: (res: Ack) => void) => void;
