@@ -2,10 +2,12 @@
 // From `new SushiScene` to its first frame on the landing: how long the constructor runs, when the first frame ends,
 // how long that frame takes, and the longest the main thread went without serving an animation frame (what keeps the
 // page from painting its UI meanwhile). `cold` puts a nonce in three's shader source, so the browser's shader cache
-// misses as on a first visit. `root` points at another copy of src/client to measure a baseline the same way.
+// misses as on a first visit: in the colour-space chunk, which three prefixes to every non-raw fragment shader (post
+// passes included; not every shader includes `common`). `root` points at another copy of src/client to measure a
+// baseline the same way.
 export default async function sceneFirstFrame({ root = '/src/client', cold = true } = {}) {
   const THREE = await import('three');
-  if (cold) THREE.ShaderChunk.common += `\n// ${Math.random()}\n`;
+  if (cold) THREE.ShaderChunk.colorspace_pars_fragment += `\n// ${Math.random()}\n`;
   const { SushiScene } = await import(/* @vite-ignore */ `${root}/scene.ts`);
   const container = document.createElement('div');
   container.style.cssText = 'position:fixed;inset:0';

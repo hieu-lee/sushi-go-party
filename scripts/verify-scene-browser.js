@@ -1120,14 +1120,17 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       const getDelta = scene.clock.getDelta;
       scene.clock.getDelta = function () { const raw = getDelta.call(this); return times.length ? times.shift() : raw; };
       const poses = [];
-      const render = scene.renderer.render;
-      scene.renderer.render = function (...args) {
+      // Per scene frame, not per renderer.render call: the post-processed tier makes several calls in one frame.
+      const frame = scene.frame;
+      scene.frame = function (...args) {
+        const out = frame.apply(this, args);
         if (poses.length < 2) poses.push(scene.stickPose.tip.clone());
-        return render.apply(this, args);
+        return out;
       };
       scene.setSelected('bb1');
       await wait(() => poses.length >= 2, 'two frames');
-      scene.renderer.render = render;
+      // The own property shadows the prototype method: deleting it restores that.
+      delete scene.frame;
       scene.clock.getDelta = getDelta;
       // Where the reach ends: open, REACH_CLEAR (0.26, scene.ts) above the grip.
       const reach = scene.gripPose(d, true, 0.26, { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 });

@@ -30,7 +30,13 @@ export default async function scenePixels({ root = '/src/client' } = {}) {
   const shots = {};
   const shoot = (name) => {
     const r = scene.renderer;
-    r.render(scene.scene, scene.camera);
+    // As the scene draws it: the high tier through its post chain, the low tier (and builds without one) to the canvas.
+    // The chain makes several render() calls and three resets its draw counts on each, so count across the whole frame.
+    r.info.autoReset = false;
+    r.info.reset();
+    if (scene.post) scene.post.render(0);
+    else r.render(scene.scene, scene.camera);
+    r.info.autoReset = true;
     const gl = r.getContext();
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
     const px = new Uint8Array(w * h * 4);

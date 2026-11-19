@@ -8,6 +8,8 @@ export default async function sceneStalls({ seats = 6, root = '/src/client', lan
   container.style.cssText = 'position:fixed;inset:0';
   document.body.replaceChildren(container);
   const scene = new SushiScene(container, () => {});
+  // A slow GPU must not shed post effects mid-measurement: that would change the frame cost and drop programs.
+  scene.slowFrames = -1;
   const r = scene.renderer;
   const raf = () => new Promise((res) => requestAnimationFrame(() => res()));
   const sleep = (ms) => new Promise((res) => setTimeout(res, ms));

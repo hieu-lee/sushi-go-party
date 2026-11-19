@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Quality } from './post';
 
 /* ------------------------------------------------------------------------------------------------
  * World constants
@@ -32,7 +33,7 @@ const BACK_Z = -12;
 const ISLAND_TOP = COUNTER_Y + 0.02;
 export const PALETTE = { emerald: '#1f5e4f', ivory: '#f5eedd', coral: '#d9603f', wood: '#d9b48a', cream: '#efe4cc' } as const;
 
-/** Lantern positions (x, y, z, glaze). The first three carry real point lights. */
+/** Lantern positions (x, y, z, glaze). Those in SHADOW_LANTERNS and FILL_LANTERNS carry real lights. */
 const LANTERNS: readonly (readonly [number, number, number, string])[] = [
   [-4.6, 3.3, -0.8, PALETTE.coral], [0, 3.55, -2.2, PALETTE.ivory], [4.6, 3.3, -0.8, PALETTE.coral],
   [-7.2, 3.9, -6.5, PALETTE.ivory], [7.2, 3.9, -6.5, PALETTE.ivory], [-2.5, 4.1, -7.4, PALETTE.coral], [2.5, 4.1, -7.4, PALETTE.coral],
@@ -869,8 +870,10 @@ const MATERIALS = {
   steelDark: () => new THREE.MeshStandardMaterial({ color: '#56595a', metalness: 0.7, roughness: 0.45 }),
   rubber: () => new THREE.MeshStandardMaterial({ color: '#2b2826', roughness: 0.8 }),
   slat: () => new THREE.MeshStandardMaterial({ color: '#e6ded0', roughness: 0.34, metalness: 0.1 }),
-  washi: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, washiDraw), color: '#fff7e6', roughness: 0.9, emissive: '#ffe9c8', emissiveIntensity: 0.5 }),
-  kitchen: () => new THREE.MeshBasicMaterial({ map: canvasTex(64, 256, kitchenDraw), fog: false }),
+  // Night outside: the paper only shows the lanterns' light.
+  washi: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, washiDraw), color: '#fff7e6', roughness: 0.9 }),
+  // The kitchen beyond the doorway is closed for the night: only a faint spill of the dining room's lanterns.
+  kitchen: () => new THREE.MeshBasicMaterial({ map: canvasTex(64, 256, kitchenDraw), color: new THREE.Color(0.12, 0.12, 0.12), fog: false }),
   shade: () => new THREE.MeshStandardMaterial({ color: '#24170f', roughness: 1 }),
   stone: () => new THREE.MeshStandardMaterial({ color: '#8f8a7c', roughness: 0.85 }),
   bamboo: () => new THREE.MeshStandardMaterial({ color: '#86a54f', roughness: 0.45 }),
@@ -972,7 +975,7 @@ function washiDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   }
 }
 
-/** Warmly lit kitchen seen through the doorway (bright towards the floor, where the landing copy sits in front). */
+/** The kitchen seen through the doorway, lighter towards the floor (dimmed to night by its material). */
 function kitchenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, '#6b4630');
@@ -1269,41 +1272,51 @@ function paintGeometry(g: THREE.BufferGeometry, fn: (x: number, y: number, z: nu
  * Environment and lights
  * ---------------------------------------------------------------------------------------------- */
 
-/** Warm image-based lighting: dark wood room, glowing paper lanterns and shoji, the bright garden window. */
+/**
+ * Lanterns that cast the room's shadows at night: [index into LANTERNS, luminous intensity (candela), where the pool
+ * falls, cone half-angle]. Each shines down as a soft-edged shadowed spot: the one over the belt onto the guest's tray,
+ * the two over the curved counter ends across the guests' places (side light that models the food). Touch and small
+ * screens keep the first and light the others as shadowless fill.
+ */
+const SHADOW_LANTERNS: readonly (readonly [number, number, readonly [number, number, number], number])[] = [
+  [1, 95, [0, COUNTER_Y, 3], 0.55], [7, 90, [-1.2, COUNTER_Y, 4.6], 0.6], [8, 90, [1.2, COUNTER_Y, 4.6], 0.6],
+];
+/** Shadowless fill lanterns [index, candela]: the island's outer pair and the back pair over the chef's bar. */
+const FILL_LANTERNS: readonly (readonly [number, number])[] = [[0, 12], [2, 12], [5, 10], [6, 10]];
+/** Candela of a shadow lantern beyond the first on the low tier, where it is a shadowless point light. */
+const LOW_TIER_SHADOW_FILL = 40;
+/** Warm lamplight behind washi: warm, but white enough to keep the food's and the glazes' colours. */
+const LANTERN_LIGHT = '#ffe2c4';
+/** Radiance of the lantern-lit walls in the environment map (linear). */
+const ENV_WALLS = 0.32;
+
+/**
+ * Image-based lighting for the room at night: dark wood all round, a little lighter on the guests' side where lanterns
+ * hang over their places, and the lanterns as the only bright spots, so glaze and lacquer reflect the lanterns and the
+ * soft ambient fill comes from them.
+ */
 export function createEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
   const env = new THREE.Scene();
   const owned: { dispose(): void }[] = [];
-  const glow = (color: string, intensity: number): THREE.MeshBasicMaterial => {
-    const m = new THREE.MeshBasicMaterial({ side: THREE.BackSide });
+  const glow = (color: string, intensity: number, side: THREE.Side = THREE.DoubleSide): THREE.MeshBasicMaterial => {
+    const m = new THREE.MeshBasicMaterial({ side });
     m.color.set(color).multiplyScalar(intensity);
     owned.push(m);
     return m;
   };
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, ry = 0): void => {
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): void => {
     owned.push(geo);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(x, y, z);
-    mesh.rotation.y = ry;
     env.add(mesh);
   };
-  add(new THREE.BoxGeometry(28, 10, 28), glow('#4a3020', 0.9), 0, 3, 0);
-  add(new THREE.PlaneGeometry(26, 26).rotateX(Math.PI / 2), glow('#2a1a10', 1), 0, -1.9, 0);
-  const front = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  front.color.set('#ffe0b0').multiplyScalar(3.2);
-  owned.push(front);
-  add(new THREE.PlaneGeometry(9, 4.6), front, 0, 4, -13.5);
-  const paper = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  paper.color.set('#ffe9c8').multiplyScalar(1.5);
-  owned.push(paper);
-  for (const side of [-1, 1]) add(new THREE.PlaneGeometry(14, 4), paper, side * 13.5, 2.6, -3, side * Math.PI / 2);
-  const lantern = new THREE.MeshBasicMaterial();
-  lantern.color.set('#ffb36a').multiplyScalar(9);
-  owned.push(lantern);
-  for (const [x, y, z] of LANTERNS) add(new THREE.SphereGeometry(0.45, 12, 8), lantern, x, y, z);
-  const ceiling = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  ceiling.color.set('#ffd9a6').multiplyScalar(1.2);
-  owned.push(ceiling);
-  add(new THREE.PlaneGeometry(10, 1.4).rotateX(Math.PI / 2), ceiling, 0, 7.6, 2);
+  add(new THREE.BoxGeometry(26, 9, 30), glow('#8f8070', ENV_WALLS, THREE.BackSide), 0, 2.9, 2);
+  add(new THREE.PlaneGeometry(26, 30).rotateX(Math.PI / 2), glow('#4a3426', ENV_WALLS * 0.4), 0, 7.35, 2);
+  add(new THREE.PlaneGeometry(26, 30).rotateX(-Math.PI / 2), glow('#5a4030', ENV_WALLS * 0.6), 0, -1.55, 2);
+  // The guests' side of the room, lit by the lanterns over their places: soft fill on whatever faces the guest.
+  add(new THREE.PlaneGeometry(26, 9), glow('#a08060', ENV_WALLS * 6), 0, 2.9, 12);
+  const lantern = glow(LANTERN_LIGHT, 12);
+  for (const [x, y, z] of LANTERNS) add(new THREE.SphereGeometry(0.46, 12, 8), lantern, x, y, z);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const target = pmrem.fromScene(env, 0.035);
   pmrem.dispose();
@@ -1311,34 +1324,40 @@ export function createEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRen
   return target;
 }
 
-/** Warm key with soft shadows, cool garden rim from the window, lantern point lights. */
-export function buildLighting(scene: THREE.Scene, coarse: boolean): void {
-  scene.add(new THREE.HemisphereLight('#ffe8c8', '#5a3a26', 0.62));
-  const key = new THREE.DirectionalLight('#ffdcb0', 2.05);
-  key.position.set(-7, 12, 9);
-  key.target.position.set(0, 0, 2);
-  key.castShadow = true;
-  key.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
-  const sc = key.shadow.camera;
-  sc.left = -9;
-  sc.right = 9;
-  sc.top = 9;
-  sc.bottom = -7;
-  sc.near = 2;
-  sc.far = 34;
-  key.shadow.bias = -0.0004;
-  key.shadow.normalBias = 0.02;
-  key.shadow.radius = 4;
-  scene.add(key, key.target);
-  const rim = new THREE.DirectionalLight('#d6e6ff', 0.55);
-  rim.position.set(3, 7, -12);
-  scene.add(rim);
-  const fill = new THREE.DirectionalLight('#ffcf9c', 0.32);
-  fill.position.set(8, 3, 8);
-  scene.add(fill);
-  for (const [x, y, z] of LANTERNS.slice(0, 3)) {
-    const light = new THREE.PointLight('#ffb070', 6, 10, 2);
-    light.position.set(x, y - 0.15, z);
+/**
+ * Stand-in for createEnvironment's soft fill where half floats cannot be rendered (no environment map): the lanterns'
+ * light bounced round the room, flat and warm, so faces turned away from every lantern are not crushed black.
+ */
+export function nightFill(): THREE.HemisphereLight {
+  return new THREE.HemisphereLight('#a08060', '#3a281c', 0.75);
+}
+
+/**
+ * The lanterns are the room's only lights: warm pools with inverse-square falloff. The shadow lanterns shine down as
+ * soft-edged spots that cast the shadows (one shadow map each), the fill lanterns light the walls and the edges.
+ */
+export function buildLighting(scene: THREE.Scene, quality: Quality): void {
+  const high = quality === 'high';
+  const shadowed = high ? SHADOW_LANTERNS : SHADOW_LANTERNS.slice(0, 1);
+  const fill = high ? FILL_LANTERNS : [...SHADOW_LANTERNS.slice(1).map(([i]) => [i, LOW_TIER_SHADOW_FILL] as const), ...FILL_LANTERNS.slice(0, 2)];
+  shadowed.forEach(([index, candela, at, angle], i) => {
+    const [x, y, z] = LANTERNS[index] ?? [0, 0, 0];
+    const spot = new THREE.SpotLight(LANTERN_LIGHT, candela, 0, angle, 1, 2);
+    spot.position.set(x, y - 0.2, z);
+    spot.target.position.set(...at);
+    spot.castShadow = true;
+    const size = high && i === 0 ? 2048 : 1024;
+    spot.shadow.mapSize.set(size, size);
+    spot.shadow.camera.near = 0.5;
+    spot.shadow.camera.far = 16;
+    spot.shadow.bias = -0.0004;
+    spot.shadow.normalBias = 0.03;
+    scene.add(spot, spot.target);
+  });
+  for (const [index, candela] of fill) {
+    const [x, y, z] = LANTERNS[index] ?? [0, 0, 0];
+    const light = new THREE.PointLight(LANTERN_LIGHT, candela, 0, 2);
+    light.position.set(x, y - 0.1, z);
     scene.add(light);
   }
 }
@@ -1444,15 +1463,18 @@ function ranma(b: Batch, kit: RestaurantKit, x0: number, x1: number, y0: number,
   if (merged) b.add(merged, kit.mat('walnut'), tf((x0 + x1) / 2, (y0 + y1) / 2, z), { uv: { scale: 2, grain: 0 } });
 }
 
+/** The garden at night: the photo darkened to a faint cool, moonlit tint (it lights nothing). */
+const NIGHT_VIEW = new THREE.Color(0.05, 0.065, 0.1);
+
 function buildWindow(scene: THREE.Scene, b: Batch, kit: RestaurantKit, loadTexture: LoadTexture): void {
   const w = 8.6, h = 4.4, cy = 3.9;
-  const view = new THREE.MeshBasicMaterial({ color: '#cfe0c9', toneMapped: false, fog: false });
+  const view = new THREE.MeshBasicMaterial({ color: new THREE.Color('#0b1018'), fog: false });
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), view);
   glass.position.set(0, cy, BACK_Z + 0.02);
   scene.add(glass);
   loadTexture('assets/textures/window-garden.jpeg', (t) => {
     view.map = t;
-    view.color.set('#efe3d0');
+    view.color.copy(NIGHT_VIEW);
     view.needsUpdate = true;
   });
   const bars: THREE.BufferGeometry[] = [];
@@ -1486,7 +1508,7 @@ function buildBackBar(scene: THREE.Scene, b: Batch, kit: RestaurantKit): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const z = BACK_Z + 0.42, top = 1.22;
   // Light hinoki carcass with washi sliding doors: the back bar sits behind the DOM header on portrait screens, so it
-  // stays bright enough for the dark-green wordmark to read against it.
+  // stays the lightest thing there (the wordmark's paper glow in style.css does the rest in the lantern-lit room).
   b.add(rbox(9.1, top - FLOOR_Y - 0.08, 0.66, 0.03), K('hinoki'), tf(0, (top - 0.08 + FLOOR_Y) / 2, z), { uv: { scale: 2.5, grain: 0 } });
   const doorY = top - 0.98;
   for (let i = 0; i < 6; i++) {
@@ -1783,6 +1805,9 @@ function ikebana(b: Batch, kit: RestaurantKit, x: number, y: number, z: number, 
   }
 }
 
+/** Emissive gain of lantern paper (linear HDR): the brightest thing in the room, the ivory paper blooms. */
+const LANTERN_GLOW = 1.6;
+
 function buildLanterns(scene: THREE.Scene, kit: RestaurantKit): THREE.Object3D[] {
   const ribTex = kit.own(canvasTex(64, 256, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, 0, h);
@@ -1819,7 +1844,7 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit): THREE.Object3D[]
   LANTERNS.forEach(([x, y, z, color], i) => {
     const g = new THREE.Group();
     g.position.set(x, y, z);
-    const mat = kit.own(new THREE.MeshStandardMaterial({ map: ribTex, color, emissive: color, emissiveMap: ribTex, emissiveIntensity: color === PALETTE.coral ? 0.9 : 0.7, roughness: 0.8 }));
+    const mat = kit.own(new THREE.MeshStandardMaterial({ map: ribTex, color, emissive: color, emissiveMap: ribTex, emissiveIntensity: color === PALETTE.coral ? LANTERN_GLOW * 1.1 : LANTERN_GLOW, roughness: 0.8 }));
     const m = new THREE.Mesh(body, mat);
     const top = new THREE.Mesh(cap, capMat);
     top.position.y = 0.55;

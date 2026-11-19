@@ -22,10 +22,11 @@ import { DEFAULT_AVATAR, type Avatar, type SeatLook } from '../shared/avatars';
 import { hashString } from './food-core';
 import { mouseTurn, swipeTurn, type Look } from './look';
 import { buddyProgramKeepers, SeatAvatar, speakerTexture } from './seat-avatar';
+import { halfFloatTargets, pickQuality, PostChain, TONE_MAPPING, type Quality } from './post';
 import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
-  canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, createEnvironment, HERO_PLATEAU, PALETTE, PERIMETER, RestaurantKit, rng, seigaiha, woodGrain,
+  canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, createEnvironment, HERO_PLATEAU, nightFill, PALETTE, PERIMETER, RestaurantKit, rng, seigaiha, woodGrain,
 } from './restaurant';
 import {
   ChopstickRig, copyPose, ease, FoodFx, HAND_GAP, lerpPose, makePose, STICK_LEN, STICK_R1, stickRadius, TIP_R1, traitsOf,
@@ -192,6 +193,12 @@ const MAX_LAG = 4;
 const MAX_DT = 0.25;
 /** Ambient-only frames (lantern sway) continue only while recent animated frames took less than this (seconds). */
 const AMBIENT_BUDGET = 1 / 30;
+/**
+ * Frame interval (seconds) above which the high tier sheds post effects, one per POST_PATIENCE slow frames. Under 24 fps:
+ * a display or power saver that caps frames at 30 Hz must not count as a slow renderer.
+ */
+const POST_BUDGET = 1 / 24;
+const POST_PATIENCE = 40;
 /** Height of the bottom dock (seat bar and action) that the own plate must stay above, in CSS pixels. */
 const DOCK_PX = 128;
 /** Pixels a press travels before it turns the view instead of picking. */
@@ -398,6 +405,15 @@ export class SushiScene {
   private readonly hidden = new THREE.MeshBasicMaterial({ visible: false });
   private readonly kit = new RestaurantKit();
   private envTarget: THREE.WebGLRenderTarget | null = null;
+  /** Rendering tier, fixed for the scene's life (lights and post select shader programs). */
+  private readonly quality: Quality = pickQuality();
+  /**
+   * Post-processing on the high tier, when the renderer can draw half floats; otherwise the scene renders straight to
+   * the canvas (without multisampling on the high tier, which leaves smoothing to the post chain).
+   */
+  private readonly post: PostChain | null;
+  /** Consecutive frames over POST_BUDGET (see frame()); -1 once the post chain has nothing left to drop. */
+  private slowFrames = 0;
 
   private raf = 0;
   private running = false;
@@ -497,10 +513,11 @@ export class SushiScene {
     private readonly onPick: (id: string) => void,
     private readonly options: SushiSceneOptions = {},
   ) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    // The high tier multisamples the scene in the post chain's target; the canvas then only takes a full-screen quad.
+    this.renderer = new THREE.WebGLRenderer({ antialias: this.quality !== 'high', powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMapping = TONE_MAPPING;
+    this.renderer.toneMappingExposure = 1.1;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Redrawn only on frames where a shadow caster moved (see frame()).
@@ -515,12 +532,30 @@ export class SushiScene {
     this.slatCount = Math.round(PERIMETER / 0.36);
 
     this.scene.background = new THREE.Color('#2a1c13');
-    this.scene.fog = new THREE.Fog('#d9c3a1', 19, 46);
-    this.envTarget = createEnvironment(this.renderer);
-    this.scene.environment = this.envTarget.texture;
-    this.scene.environmentIntensity = 0.55;
+    this.scene.fog = new THREE.Fog('#2a1c13', 19, 46);
+    const halfFloat = halfFloatTargets(this.renderer);
+    if (halfFloat) {
+      this.buildEnvironment();
+      this.scene.environmentIntensity = 0.25;
+    } else {
+      this.scene.add(nightFill());
+    }
+    // The environment and shadow maps live only on the GPU: a restored context needs them drawn again, or the room loses
+    // its shadows and the faces turned away from the lanterns go black.
+    const restore = (): void => {
+      this.shadowsStale = true;
+      // Like a pause: the interval up to the next frame includes the rebuild, not a measure of the renderer.
+      this.loopStarted = true;
+      // The old map's GPU objects died with the old context: disposing it would delete handles the new one never made.
+      this.envTarget = null;
+      if (halfFloat) this.buildEnvironment();
+      else this.requestFrame();
+    };
+    this.renderer.domElement.addEventListener('webglcontextrestored', restore);
+    this.disposers.push(() => this.renderer.domElement.removeEventListener('webglcontextrestored', restore));
+    this.post = this.quality === 'high' && halfFloat ? new PostChain(this.renderer, this.scene, this.camera) : null;
 
-    buildLighting(this.scene, window.matchMedia('(pointer: coarse)').matches);
+    buildLighting(this.scene, this.quality);
     const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
     this.lanterns.push(...room.lanterns);
     this.norenStrips.push(...room.norenStrips);
@@ -542,7 +577,15 @@ export class SushiScene {
       this.compiling = false;
       this.start();
       this.prewarm();
-    });
+    }, this.post?.compile());
+  }
+
+  /** (Re)build the environment map, the room's soft bounce light and the lanterns' reflections. */
+  private buildEnvironment(): void {
+    this.envTarget?.dispose();
+    this.envTarget = createEnvironment(this.renderer);
+    this.scene.environment = this.envTarget.texture;
+    this.requestFrame();
   }
 
   /** Waiting for the scene's first program compile: no frames yet (see start()). */
@@ -550,15 +593,19 @@ export class SushiScene {
 
   /**
    * Compile the materials under `root` as this scene draws them (its lights, fog and shadows select the programs), and
-   * run `then` once the browser has linked them, which it does in parallel (KHR_parallel_shader_compile), off the main
-   * thread. Unlike renderer.compileAsync, it stops polling when the scene is disposed.
+   * run `then` once the browser has linked them (and `alsoReady` holds: other programs started alongside, see
+   * PostChain.compile), which it does in parallel (KHR_parallel_shader_compile), off the main thread. Unlike
+   * renderer.compileAsync, it stops polling when the scene is disposed.
    */
-  private compileThen(root: THREE.Object3D, then: () => void): void {
+  private compileThen(root: THREE.Object3D, then: () => void, alsoReady: () => boolean = () => true): void {
+    // Programs depend on the target: the high tier draws the scene into the post chain's HDR target.
+    this.renderer.setRenderTarget(this.post?.target ?? null);
     const pending = this.renderer.compile(root, this.camera, this.scene);
+    this.renderer.setRenderTarget(null);
     const poll = (): void => {
       if (this.disposed) return;
       for (const m of pending) if (programLinked(this.renderer.properties.get(m))) pending.delete(m);
-      if (pending.size > 0) window.setTimeout(poll, 10);
+      if (pending.size > 0 || !alsoReady()) window.setTimeout(poll, 10);
       else then();
     };
     poll();
@@ -692,6 +739,7 @@ export class SushiScene {
     const coarse = window.matchMedia('(pointer: coarse)').matches;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse || w < 820 ? 1.5 : 1.75));
     this.renderer.setSize(w, h, false);
+    this.post?.setSize(w, h, this.renderer.getPixelRatio());
     this.camera.aspect = w / h;
     this.layout = this.computeLayout();
     this.camera.fov = this.layout.fov;
@@ -737,6 +785,7 @@ export class SushiScene {
     this.sticks.dispose();
     this.kit.dispose();
     this.envTarget?.dispose();
+    this.post?.dispose();
     disposeFoodResources();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
@@ -793,7 +842,9 @@ export class SushiScene {
     // Real time, so motion keeps its pace on a slow renderer; a long stall (tab switch) is clamped instead of skipped.
     const dt = Math.min(raw, MAX_DT);
     // Every frame counts, ambient ones too, so ambient sway stops if the renderer slows down after the table settled.
-    if (!this.loopStarted) this.frameAvg += (Math.min(raw, 0.5) - this.frameAvg) * 0.1;
+    // Not while the context is lost: nothing is drawn then, so those intervals say nothing about the renderer.
+    const timed = !this.loopStarted && !this.renderer.getContext().isContextLost();
+    if (timed) this.frameAvg += (Math.min(raw, 0.5) - this.frameAvg) * 0.1;
     this.loopStarted = false;
     const motion = this.reducedMotion.matches ? 0 : 1;
     this.wake = false;
@@ -830,7 +881,15 @@ export class SushiScene {
     // Shadows only change when something that casts one moved (ambient sway and camera parallax do not).
     this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale;
     this.shadowsStale = false;
-    this.renderer.render(this.scene, this.camera);
+    if (this.post) {
+      // A renderer that cannot hold POST_BUDGET for a while sheds effects for good, costliest first (see degrade()). Only
+      // frames that updated the average count: the first after a pause would judge by a stale one.
+      if (timed && this.slowFrames >= 0) this.slowFrames = this.frameAvg > POST_BUDGET ? this.slowFrames + 1 : 0;
+      if (this.slowFrames >= POST_PATIENCE) this.slowFrames = this.post.degrade() ? 0 : -1;
+      this.post.render(dt);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private shadowsStale = true;

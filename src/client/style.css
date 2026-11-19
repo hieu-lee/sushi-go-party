@@ -292,6 +292,14 @@ button:active:not(:disabled) {
   font-style: normal;
   color: var(--coral);
 }
+/* The room behind is lantern-lit at night: a soft paper glow keeps the green and coral lettering legible over it. */
+.wordmark,
+.hero-copy h1 {
+  text-shadow:
+    0 0 2px var(--cream),
+    0 0 10px #fff9ebcc,
+    0 0 28px #fff9eb99;
+}
 .host-panel {
   position: absolute;
   right: 5%;
