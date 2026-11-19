@@ -297,11 +297,27 @@ const voice = new VoiceChat(connection, { container: appRoot });
 let scene: SushiScene | null = null;
 /**
  * The player looks around with a locked mouse: a dialog takes the cursor for a moment, and closing it with a click
- * locks the mouse again. Shift on its own, or Esc (the browser's own release), ends it until the next click on the table.
+ * locks the mouse again. Shift on its own, or Esc (the browser's own release), ends it until the next click on the table
+ * (or, after Shift, the next Shift).
  */
 let lookWanted = false;
 /** The first look around says how to get the cursor back (the hint saying it is not read out by itself). */
 let lookExplained = false;
+/**
+ * The cursor came back with Shift, so Shift looks around again. Not after Esc (browsers want a click then), and never
+ * for someone who has not looked yet (a screen reader pausing speech with Shift keeps its cursor and focus).
+ */
+let shiftLooks = false;
+/** A Shift relock is waiting for the browser: once granted, Table options close as for a click on the table. */
+let shiftLocking = false;
+/** The toast for a refused Shift relock; looking around again, or leaving the table, takes it away. */
+const CLICK_TO_LOOK = "Click the table to look around.";
+function dropClickToLook(): void {
+  if (toastEl.textContent !== CLICK_TO_LOOK) return;
+  window.clearTimeout(toastTimer);
+  toastEl.className = "toast";
+  toastEl.textContent = "";
+}
 try {
   scene = new SushiScene(stageEl, (id) => onScenePick(id), {
     onOpenTray: () => {
@@ -317,12 +333,18 @@ try {
     onLookLock: (locked, byPlayer) => {
       if (locked) {
         lookWanted = true;
+        shiftLooks = false;
+        dropClickToLook();
+        if (shiftLocking) ui.moreOpen = false;
+        shiftLocking = false;
         if (!lookExplained) {
           lookExplained = true;
           announce("Looking around with the mouse. Tap Shift to get the cursor back.", true);
         }
         // Keys go to the table while looking (see lookKeys), not to a button that kept focus.
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        // Focus that comes back after looking, even to the same control, arrives afresh (see keyboardFocus).
+        focusArrivedOn = "";
       } else if (byPlayer) lookWanted = false;
       appRoot.classList.toggle("looking", locked);
       render();
@@ -1599,6 +1621,8 @@ const FOCUSABLE =
 
 let lastDialog: DialogId | null = null;
 let returnFocusFid: string | null = null;
+/** How focus given back to that control arrives (see keyboardFocus): as it had reached it, or as keys or clicks since. */
+let returnFocusKeyboard = false;
 /** The parts of a choice dialog that scroll: the dialog and its list of asks. */
 const choiceScrollers = (dialog: HTMLElement): HTMLElement[] => [dialog, ...dialog.querySelectorAll<HTMLElement>(".scroll-content")];
 
@@ -1706,7 +1730,10 @@ function render(): void {
   const dialogEl = uiEl.querySelector("[role=dialog]");
   if (dialog && dialogEl instanceof HTMLElement) {
     if (wasOpen !== dialog) {
-      if (wasOpen === null) returnFocusFid = focus?.fid ?? null;
+      if (wasOpen === null) {
+        returnFocusFid = focus?.fid ?? null;
+        returnFocusKeyboard = keyboardFocus;
+      }
       // End game opened from a pending choice: cancelling it lands back on the control it was opened from.
       // Only into the same choice: a new one that arrived meanwhile starts at its heading, as every choice does.
       const same = wasOpen === "end" && dialog === "choice" && game !== null && choiceFocus?.choice === choiceIdentity(game);
@@ -1735,6 +1762,10 @@ function render(): void {
   } else if (wasOpen !== null) {
     const back = returnFocusFid ? findByFid(uiEl, returnFocusFid) : null;
     back?.focus({ preventScroll: true });
+    if (back && document.activeElement === back) {
+      keyboardFocus = returnFocusKeyboard;
+      focusArrivedOn = returnFocusFid ?? "";
+    }
     returnFocusFid = null;
   } else if (focus) {
     const again = findByFid(uiEl, focus.fid);
@@ -1768,6 +1799,7 @@ function render(): void {
 
   syncScene(room, game, dialog !== null);
   syncLook(game, dialog !== null);
+  syncShiftBlocked();
   syncMenuOverlay();
   scoreShow.attach(uiEl);
   for (const effect of afterRender.splice(0)) effect();
@@ -1835,8 +1867,10 @@ function syncScene(
 
 function syncLook(game: GameView | null, dialogOpen: boolean): void {
   if (!scene) return;
-  // Off the table (lobby, left): the next table starts with the cursor until its first click.
-  if (game === null) lookWanted = false;
+  // Off the table (lobby, left): the next table starts with the cursor until its first click (Shift too).
+  if (game === null) lookWanted = shiftLooks = false;
+  // Away from the table or behind a dialog (which takes table clicks), the instruction to click the table goes.
+  if (game === null || dialogOpen) dropClickToLook();
   if (scene.pointerLocked) {
     if (dialogOpen || game === null) scene.releasePointer();
   } else if (lookWanted && game !== null && !dialogOpen && navigator.userActivation?.isActive !== false) {
@@ -1905,8 +1939,8 @@ function shortcutClick(target: HTMLElement): void {
 }
 
 /**
- * Shift pressed and released on its own (not Shift+Tab, not a capital letter, not Shift+click) gives the cursor back
- * while looking. Browsers keep Esc as their own release, which in full screen also leaves full screen.
+ * Shift pressed and released on its own (not Shift+Tab, not a capital letter, not Shift+click) switches between looking
+ * and the cursor. Browsers keep Esc as their own release, which in full screen also leaves full screen.
  *
  * Only events between the Shift press and its release count: a held-key set would stick whenever the browser keeps a
  * keyup from the page (Caps Lock, Cmd chords on macOS, a key that opens a native dropdown), and stop every later tap.
@@ -1915,6 +1949,88 @@ function shortcutClick(target: HTMLElement): void {
 let shiftAlone: string | null = null;
 /** Pointers (mouse, fingers, pens) with a button or contact held right now, so Shift during one is a combination. */
 const pointersDown = new Set<number>();
+/**
+ * The focused control was reached with the keyboard or a screen reader (:focus-visible as focus arrived; browsers show
+ * any focus once a key is pressed, Shift included), or is a text field or dropdown. Shift then keeps that focus instead
+ * of looking around.
+ */
+let keyboardFocus = false;
+/** The control (fidOf) that focus last arrived on, so focus coming back to it is recognised. */
+let focusArrivedOn = "";
+for (const type of ["focusin", "focusout"] as const)
+  document.addEventListener(type, (event) => {
+    const fid = type === "focusin" && event.target instanceof HTMLElement ? fidOf(event.target) : "";
+    // Focus coming back to the control it last arrived on (a render putting it back, the window being switched back
+    // to) keeps how it arrived, where browsers may show it as keyboard focus after any key press; focus arriving on
+    // another control (Tab, a click, a render moving it to the tray's first dish) is classified afresh.
+    if (type === "focusin" && (fid === "" || fid !== focusArrivedOn)) {
+      // A text field or dropdown keeps Shift however it was focused (see typing).
+      keyboardFocus = (event.target instanceof Element && event.target.matches(":focus-visible")) || typing(event);
+      focusArrivedOn = fid;
+    }
+    syncShiftBlocked();
+  });
+// A finished click (detail 0 is one pressed from the keyboard): the latest of a navigation key and a click decides how
+// focus given back to a dialog's opener arrives, and clicking the focused control moves no focus but the pointer holds
+// it now (a text field or dropdown still keeps Shift; a right-click, or a macOS Ctrl-click, is no click).
+document.addEventListener(
+  "click",
+  (event) => {
+    if (event.detail === 0) return;
+    returnFocusKeyboard = false;
+    if (!keyboardFocus || event.ctrlKey || !onFocusedControl(event)) return;
+    keyboardFocus = document.activeElement?.matches("input, select, textarea, [contenteditable]") === true;
+    syncShiftBlocked();
+  },
+  true,
+);
+/** Keys that move through or press controls: a dialog left with one gives focus back to its opener as keyboard focus. */
+const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
+  "Tab", "Enter", " ", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown",
+]);
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (!NAVIGATION_KEYS.has(event.key)) return;
+    returnFocusKeyboard = true;
+    // Tab moves focus with the keyboard, even back onto the control it last arrived on.
+    if (event.key === "Tab") focusArrivedOn = "";
+  },
+  true,
+);
+/** The pointer event's target is inside the focused control (focus on the page itself counts as none). */
+function onFocusedControl(event: Event): boolean {
+  const active = document.activeElement;
+  return active instanceof Element && active !== document.body && event.target instanceof Node && active.contains(event.target);
+}
+// A press anywhere but the focused control moves focus with it: wherever focus lands next, even the same control,
+// arrives afresh.
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    if (!onFocusedControl(event)) focusArrivedOn = "";
+  },
+  true,
+);
+/** Keyboard focus is on a control still there (Firefox sends no focusout when a render removes the focused one). */
+const keyboardFocused = (): boolean =>
+  keyboardFocus && document.activeElement !== null && document.activeElement !== document.body;
+/**
+ * After focus moves or a render: while a dialog or keyboard focus keeps Shift from looking around (see lookBlocked),
+ * the hint stops offering it (see .shift-way) and is measured again.
+ */
+function syncShiftBlocked(): void {
+  const on = lookBlocked();
+  if (uiEl.hasAttribute("data-shift-blocked") === on) return;
+  uiEl.toggleAttribute("data-shift-blocked", on);
+  refitShiftWay();
+}
+/**
+ * The pending Shift tap went down over a dialog or on a control with keyboard focus: that closing or going away before
+ * the release does not make it a way back to looking.
+ */
+let shiftHeldBack = false;
+const lookBlocked = (): boolean => uiEl.querySelector("[role=dialog]") !== null || keyboardFocused();
 /** Counts cursors given back with Shift, so a full-screen switch still in flight does not lock the mouse again. */
 let cursorReleases = 0;
 document.addEventListener(
@@ -1924,6 +2040,7 @@ document.addEventListener(
     // Any other key (or a held key repeating) spoils a pending tap, as does Shift with a modifier or a pointer button.
     const alone = !event.repeat && event.key === "Shift" && pointersDown.size === 0 && unmodified(event);
     shiftAlone = alone ? event.code : null;
+    if (alone) shiftHeldBack = lookBlocked();
   },
   true,
 );
@@ -1962,10 +2079,24 @@ document.addEventListener(
     // Another key let go (held through the press) spoils it, as do the other Shift (shiftKey) and AltGr still down.
     const tap = event.code === shiftAlone && !event.shiftKey && !event.getModifierState("AltGraph");
     shiftAlone = null;
-    if (!tap || !scene?.pointerLocked) return;
-    lookWanted = false;
-    cursorReleases += 1;
-    scene.releasePointer();
+    if (!tap || !scene) return;
+    if (scene.pointerLocked) {
+      lookWanted = false;
+      cursorReleases += 1;
+      shiftLooks = true;
+      scene.releasePointer();
+      return;
+    }
+    // Back to looking, from the table itself: not while typing, behind a dialog, away from a game, or from keyboard focus.
+    if (!shiftLooks || !currentGame() || shiftHeldBack || lookBlocked() || typing(event)) return;
+    // Refused where each lock needs recent user activation, a click or key press (Firefox in a window): it says so,
+    // unless the game ended, a dialog opened or focus moved meanwhile, or another notice is showing (the hint says to
+    // click the table).
+    shiftLocking = true;
+    scene.lockPointer(() => {
+      shiftLocking = false;
+      if (currentGame() && !lookBlocked() && !toastEl.classList.contains("show")) toast(CLICK_TO_LOOK, "info", true);
+    });
   },
   true,
 );
@@ -1974,7 +2105,9 @@ document.addEventListener(
 function lookHint(dock: string): string {
   if (!scene) return "";
   if (!scene.pointerLocked)
-    return `<p class="look-hint" aria-hidden="true">Click the table to look around</p>`;
+    return shiftLooks
+      ? `<p class="look-hint words" aria-hidden="true"><span>Click the table</span><span data-drop="1" class="shift-way">or tap <kbd>Shift</kbd></span><span>to look around</span></p>`
+      : `<p class="look-hint" aria-hidden="true">Click the table to look around</p>`;
   const main = dock.includes('data-action="reveal-tray"')
     ? "open tray"
     : dock.includes('data-action="play"')
@@ -2000,7 +2133,7 @@ function lookHint(dock: string): string {
 
 /**
  * Keeps the look hint on one line inside the window, hiding optional hints in their `data-drop` order. Runs when the
- * window (#ui) or the text size changes: Shift's own pair, never hidden, changes size with the text.
+ * window (#ui) or the text size changes: a pair that never hides (see watchLookHint) changes size with the text.
  */
 function fitLookHint(hint: HTMLElement): void {
   const optional = [...hint.querySelectorAll<HTMLElement>("[data-drop]")].sort(
@@ -2016,20 +2149,31 @@ function fitLookHint(hint: HTMLElement): void {
   });
 }
 
-/** The look hint's Shift pair, watched for text size changes (see fitLookHint); null when no hint has one. */
-let hintShift: HTMLElement | null = null;
-const hintFitter = new ResizeObserver(() => {
-  if (hintShift?.isConnected) fitLookHint(hintShift.parentElement as HTMLElement);
-});
+/** A pair of the look hint that never hides (Shift's while looking), watched for text size changes; null with no pairs. */
+let hintSteady: HTMLElement | null = null;
+const refitLookHint = (): void => {
+  if (hintSteady?.isConnected) fitLookHint(hintSteady.parentElement as HTMLElement);
+};
+const hintFitter = new ResizeObserver(refitLookHint);
+let shiftWayRefit = false;
+/** "or tap Shift" came or went by CSS (see .shift-way), which no observer sees: one measurement on the next frame. */
+function refitShiftWay(): void {
+  if (shiftWayRefit || !uiEl.querySelector(".look-hint .shift-way")) return;
+  shiftWayRefit = true;
+  requestAnimationFrame(() => {
+    shiftWayRefit = false;
+    refitLookHint();
+  });
+}
 hintFitter.observe(uiEl);
 
 /** After a render: a new look hint is watched, and so fitted before it is painted. */
 function watchLookHint(): void {
-  const shift = uiEl.querySelector<HTMLElement>(".look-hint > :not([data-drop])");
-  if (shift === hintShift) return;
-  if (hintShift) hintFitter.unobserve(hintShift);
-  hintShift = shift;
-  if (shift) hintFitter.observe(shift);
+  const steady = uiEl.querySelector<HTMLElement>(".look-hint > span:not([data-drop])");
+  if (steady === hintSteady) return;
+  if (hintSteady) hintFitter.unobserve(hintSteady);
+  hintSteady = steady;
+  if (steady) hintFitter.observe(steady);
 }
 
 let menuCloseTimer: number | undefined;
@@ -2698,29 +2842,34 @@ document.addEventListener(
         panel.remove();
       }
       uiEl.querySelector('[data-action="toggle-more"]')?.setAttribute("aria-expanded", "false");
+      // Focus removed with the panel (no render follows; Firefox sends no focusout) no longer holds Shift back.
+      syncShiftBlocked();
     }
   },
   true,
 );
 
 document.addEventListener("keydown", (event) => {
+  // A plain key press: not typing, no repeat and no shortcut modifier.
+  const isPlain = (): boolean => !event.repeat && unmodified(event) && !typing(event);
+  // M opens the menu (while looking) and closes it again, also before the browser has let the mouse go.
+  if ((event.key === "m" || event.key === "M") && isPlain() && uiEl.querySelector(".paper-menu[role=dialog]")) {
+    event.preventDefault();
+    closeMenu();
+    return;
+  }
   if (scene?.pointerLocked) {
     lookKeys(event);
     return;
   }
   const dialog = uiEl.querySelector("[role=dialog]");
-  // A plain key press on the table: not typing, no dialog and no shortcut modifier.
-  const plain =
-    !event.repeat &&
-    unmodified(event) &&
-    !(event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable]")) &&
-    dialog === null;
-  if (plain && (event.key === "f" || event.key === "F")) {
+  const plain = isPlain();
+  if (plain && dialog === null && (event.key === "f" || event.key === "F")) {
     event.preventDefault();
     void toggleFullscreen();
     return;
   }
-  const tableTarget = plain ? tableKeyTarget(event.key) : null;
+  const tableTarget = plain && dialog === null ? tableKeyTarget(event.key) : null;
   if (tableTarget) {
     event.preventDefault();
     shortcutClick(tableTarget);
@@ -2762,6 +2911,11 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Tab") trapTab(dialog, event);
 });
+
+/** Typing in a text field, which keeps every key. */
+function typing(event: Event): boolean {
+  return event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable]") !== null;
+}
 
 /** Keeps Tab inside an open dialog, including Shift+Tab from its focused title (tabindex -1). */
 function trapTab(dialog: HTMLElement, event: KeyboardEvent): void {

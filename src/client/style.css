@@ -123,6 +123,14 @@ svg {
   color: #fff9eb;
   background: #173d35b3;
 }
+/* One sentence split into pairs the fit can drop (see fitLookHint): word spacing, not item spacing. */
+.look-hint.words {
+  gap: 0.3em;
+}
+/* A dialog, or keyboard focus on a control, keeps Shift from looking around (see lookBlocked), so it is not offered. */
+#ui[data-shift-blocked] .look-hint .shift-way {
+  display: none;
+}
 .look-hint kbd {
   font: inherit;
   font-weight: 700;

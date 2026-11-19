@@ -75,7 +75,7 @@ export interface MenuDish {
   color: string;
 }
 export function paperMenu(dishes: MenuDish[]): string {
-  return `<div class="modal-shade" data-action="close-menu"><section class="paper-menu" role="dialog" aria-modal="true" aria-label="Tonight's menu" data-panel><header><button type="button" class="close-button" data-action="close-menu" aria-label="Close menu">${icon("close")}</button><span class="eyebrow">お 品 書 き</span><h2>Tonight’s menu</h2></header>${dishes.map((d) => `<article class="dish-row"><div class="dish-thumb" style="--dish-color:${escape(d.color)}">${dishImage(d.type)}</div><div><h3>${escape(d.name)}</h3><p>${escape(d.description)}</p></div></article>`).join("")}</section></div>`;
+  return `<div class="modal-shade" data-action="close-menu"><section class="paper-menu" role="dialog" aria-modal="true" aria-label="Tonight's menu" data-panel><header><button type="button" class="close-button" data-action="close-menu" aria-label="Close menu" aria-keyshortcuts="M">${icon("close")}</button><span class="eyebrow">お 品 書 き</span><h2>Tonight’s menu</h2></header>${dishes.map((d) => `<article class="dish-row"><div class="dish-thumb" style="--dish-color:${escape(d.color)}">${dishImage(d.type)}</div><div><h3>${escape(d.name)}</h3><p>${escape(d.description)}</p></div></article>`).join("")}</section></div>`;
 }
 
 /** A seat's chip: its buddy's picture on the seat colour (initials when the buddy is unknown). */
