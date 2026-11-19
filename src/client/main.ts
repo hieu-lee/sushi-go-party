@@ -1691,6 +1691,57 @@ function firstFocusIn(dialog: HTMLElement): HTMLElement | null {
 /** The music choice the toggles show (see showMusicChange). */
 let renderedMusicMuted = music.muted;
 
+/**
+ * The paper menu's header stays put while the dishes scroll (data-head-fixed, see .paper-menu in style.css) whenever
+ * every dish still fits below it (the last one with what lies under it at the end: its bottom margin and the dialog's
+ * bottom padding) and the dialog does not scroll sideways: measured, since a wrapped title, zoomed text or a short or
+ * narrow window all change that. Its height also sets the menu's scroll-padding-top, so keyboard paging steps by the
+ * view below it.
+ */
+function fitMenuHeader(paper: HTMLElement): void {
+  const header = paper.querySelector<HTMLElement>("header");
+  if (!header) return;
+  // Exact layout heights (every box is border-box; offsetHeight would round to whole pixels, and a bounding box would
+  // carry the opening animation's scale).
+  const height = (el: Element): number => parseFloat(getComputedStyle(el).height);
+  const style = getComputedStyle(paper);
+  const head = height(header);
+  const room = height(paper) - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth) - head;
+  const rows = [...paper.querySelectorAll<HTMLElement>(".dish-row")];
+  const last = rows.length - 1;
+  // Under the last dish at the end of the scroll: its bottom margin and the dialog's bottom padding.
+  const tail = (row: HTMLElement): number =>
+    parseFloat(getComputedStyle(row).marginBottom) + parseFloat(style.paddingBottom);
+  // A dialog too narrow for its dishes scrolls sideways too: its horizontal scrollbar takes part of that room, and the
+  // header scrolls away with the dishes. (Layout rounds sizes to 1/64 px, so a dish that fits can measure a hair over
+  // the room: 0.02 px of slack, invisible.)
+  const fits =
+    paper.scrollWidth <= paper.clientWidth &&
+    rows.every((row, i) => height(row) + (i === last ? tail(row) : 0) <= room + 0.02);
+  paper.toggleAttribute("data-head-fixed", fits);
+  paper.style.setProperty("--menu-head", `${head}px`);
+}
+// The paper, its header and its dish rows (a font swap can rewrap one) report together: the menu is measured once.
+const menuHeaderObserver = new ResizeObserver(() => {
+  if (watchedMenu) fitMenuHeader(watchedMenu);
+});
+let watchedMenu: HTMLElement | null = null;
+
+/** After a render: the menu shown (a new one, or none) is the one measured. */
+function watchMenuHeader(paper: HTMLElement | null): void {
+  if (paper === watchedMenu) return;
+  menuHeaderObserver.disconnect();
+  watchedMenu = paper;
+  const header = paper?.querySelector("header");
+  if (!paper || !header) return;
+  // Border boxes: padding changes too (the compact rule's) change what is measured, even where a content box keeps
+  // its size.
+  const box: ResizeObserverOptions = { box: "border-box" };
+  menuHeaderObserver.observe(paper, box);
+  menuHeaderObserver.observe(header, box);
+  for (const row of paper.querySelectorAll(".dish-row")) menuHeaderObserver.observe(row, box);
+}
+
 function render(): void {
   renderedMusicMuted = music.muted;
   const state = connection.state;
@@ -1753,10 +1804,12 @@ function render(): void {
   if (dialog !== null && wasOpen === dialog)
     uiEl.querySelector(".modal-shade")?.classList.add("steady");
   const paper = uiEl.querySelector<HTMLElement>(".paper-menu");
+  watchMenuHeader(paper);
   if (paper) {
     // The open menu's nodes outlive renders: its motion is set outright, not only added to a fresh copy.
     paper.classList.toggle("leaving", ui.menuClosing);
-    if (ui.menuClosing) paper.removeAttribute("style");
+    // (Only the motion: --menu-head keeps keyboard paging right while it leaves.)
+    if (ui.menuClosing) paper.style.removeProperty("animation");
     else if (wasOpen === "menu") paper.style.animation = "none";
   }
 
@@ -2979,16 +3032,20 @@ function trapTab(dialog: HTMLElement, event: KeyboardEvent): void {
     if (!dialog.contains(document.activeElement)) dialog.querySelector<HTMLElement>("h2")?.focus();
     return;
   }
+  // A control in the menu's pinned header is always in view: focusing it must not scroll the dishes back to the top
+  // (the header's own place in the scroll is the top, and scroll-padding-top would bring it there).
+  const focusIn = (el: HTMLElement): void =>
+    el.focus({ preventScroll: el.closest(".paper-menu[data-head-fixed] header") !== null });
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || !dialog.contains(active)) {
     event.preventDefault();
-    first.focus();
+    focusIn(first);
   } else if (event.shiftKey && (active === first || !items.includes(active))) {
     event.preventDefault();
-    last.focus();
+    focusIn(last);
   } else if (!event.shiftKey && active === last) {
     event.preventDefault();
-    first.focus();
+    focusIn(first);
   }
 }
 

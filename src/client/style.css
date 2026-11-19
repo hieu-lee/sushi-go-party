@@ -773,10 +773,13 @@ input::placeholder {
   animation: fade-in 0.3s;
 }
 .paper-menu {
+  --menu-pad-x: 32px;
+  --menu-pad-y: 35px;
   background: #fcf5e3;
   border-radius: 4px 12px 12px 4px;
   overflow: auto;
-  padding: 35px 32px;
+  /* The top padding lives in the header, which sticks to the top while the dishes scroll under it (see below). */
+  padding: 0 var(--menu-pad-x) var(--menu-pad-y);
   background-image: repeating-linear-gradient(
     90deg,
     #94764603 0px,
@@ -796,9 +799,45 @@ input::placeholder {
 }
 .paper-menu header {
   text-align: center;
-  border-bottom: 1px solid #b6a67a70;
-  padding: 4px 0 14px;
+  /* Across the side padding too, so pinned it covers anything a dish paints there (a letter too wide to wrap); its rule
+     (::after, the last pixel of its bottom padding) keeps to the text column. */
+  margin: 0 calc(-1 * var(--menu-pad-x));
+  padding: calc(var(--menu-pad-y) + 4px) var(--menu-pad-x) 15px;
   position: relative;
+  /* A long title wraps rather than making the dialog scroll sideways (which unpins the header, see fitMenuHeader). */
+  overflow-wrap: anywhere;
+}
+/* Room below the header for the tallest dish (main.ts measures it, fitMenuHeader): the header stays put while the
+   dishes scroll under it, and keyboard paging (Page Down, Space) steps by the view below it (--menu-head, its
+   height). */
+.paper-menu[data-head-fixed] {
+  scroll-padding-top: var(--menu-head, 0px);
+}
+.paper-menu[data-head-fixed] header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: inherit;
+}
+.paper-menu header::after {
+  content: "";
+  position: absolute;
+  left: var(--menu-pad-x);
+  right: var(--menu-pad-x);
+  bottom: 0;
+  height: 1px;
+  background: #b6a67a70;
+}
+/* High contrast: forced colours would paint the rule as the background; it keeps a visible line, as a border would. */
+@media (forced-colors: active) {
+  .paper-menu header::after {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+.paper-menu header .close-button {
+  top: var(--menu-pad-y);
+  right: var(--menu-pad-x);
 }
 .paper-menu h2 {
   font:
@@ -808,14 +847,18 @@ input::placeholder {
   margin: 7px 0;
 }
 .paper-menu .eyebrow {
-  justify-content: center;
   letter-spacing: 3px;
   font-size: 9px;
+  /* Beside Close: each side keeps clear the room Close takes in its corner (the icon, 20 px, its focus ring, 8 px,
+     and a gap), so the centred eyebrow never runs under it. */
+  padding-inline: 30px;
+  /* And tall enough that the title starts below Close and its ring at any text size (they are sized in px: Close,
+     22 px, and its ring, 8 px, reach 30 px below Close's top, which is 4 px above the eyebrow; the title's margin
+     adds 7 px). */
+  min-height: 19px;
 }
 .close-button {
   position: absolute;
-  right: 0;
-  top: 0;
   color: #7c8268;
   background: none;
   padding: 0;
@@ -847,6 +890,12 @@ input::placeholder {
   width: 31px;
   height: 31px;
   color: var(--dish-color, #d0704e);
+}
+/* The text column shrinks with the dialog and wraps anywhere: a dish spills sideways only by a letter too wide for
+   it. */
+.dish-row > div:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .dish-row h3 {
   font-family: Outfit, sans-serif;
@@ -1228,11 +1277,8 @@ input::placeholder {
     height: 16px;
   }
   .paper-menu {
-    right: 5%;
-    top: 4%;
-    bottom: 4%;
-    width: 90%;
-    padding: 27px 23px;
+    --menu-pad-x: 23px;
+    --menu-pad-y: 27px;
   }
   .paper-menu h2 {
     font-size: 31px;
@@ -1291,7 +1337,6 @@ input::placeholder {
 }
 .paper-menu {
   position: relative;
-  inset: auto;
   width: min(430px, 90vw);
   height: min(82dvh, 820px);
   max-width: 92vw;
@@ -1304,6 +1349,16 @@ input::placeholder {
 .paper-menu.leaving {
   animation: menu-out 0.35s cubic-bezier(0.4, 0, 0.8, 0.3) both;
   pointer-events: none;
+}
+/* A short window (a phone held sideways): a compact header (less padding; the title keeps its size, so zooming in never
+   shrinks it), so the dishes keep most of the dialog under it. */
+@media (max-height: 480px) {
+  .paper-menu {
+    --menu-pad-y: 14px;
+  }
+  .paper-menu header {
+    padding-bottom: 9px;
+  }
 }
 svg {
   width: 20px;

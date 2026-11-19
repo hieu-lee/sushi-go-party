@@ -13,11 +13,27 @@ const stats = (xs) => {
   return { n: s.length, mean: +(sum / (s.length || 1)).toFixed(2), p50: pick(0.5), p95: pick(0.95), max: pick(1), sum: Math.round(sum) };
 };
 
-/** What render() itself adds to parsed markup, and the live tally's clock (offsets, fills, running totals). */
+/**
+ * What render() itself adds to parsed markup (the paper menu's motion, and its measured header: data-head-fixed and
+ * --menu-head, see fitMenuHeader in main.ts), and the live tally's clock (offsets, fills, running totals).
+ */
 const normalise = (html) =>
   html
     .replace(/ class="modal-shade steady"/g, ' class="modal-shade"')
-    .replace(/(<section class="paper-menu)(?: leaving)?"([^>]*?)(?: style="animation:[^"]*")?>/g, '$1"$2>')
+    .replace(/(<section class="paper-menu)(?: leaving)?"([^>]*?)>/g, (_, open, attrs) => {
+      // Only what render() and fitMenuHeader set: any other inline style still shows as a mismatch.
+      const rest = attrs
+        .replace(/ data-head-fixed=""/, '')
+        .replace(/ style="([^"]*)"/, (_m, css) => {
+          const kept = css
+            .split(';')
+            .map((d) => d.trim())
+            .filter((d) => d && !['animation', '--menu-head'].includes(d.slice(0, d.indexOf(':')).trim()))
+            .join('; ');
+          return kept ? ` style="${kept};"` : '';
+        });
+      return `${open}"${rest}>`;
+    })
     .replace(/--t0:-?\d+ms/g, '--t0:0ms')
     .replace(/--fill:\s?[\d.]+;?/g, '')
     .replace(/<span class="tally-fill" aria-hidden="true" style="">/g, '<span class="tally-fill" aria-hidden="true">')
