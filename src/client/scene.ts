@@ -369,6 +369,14 @@ interface Step {
   estimate?: number;
 }
 
+/** A hero mesh: the materials it wears fully there, the transparent copies it wears fading, whether it casts. */
+interface HeroLook {
+  mesh: THREE.Mesh;
+  solid: THREE.Material | THREE.Material[];
+  fading: THREE.Material | THREE.Material[];
+  casts: boolean;
+}
+
 /**
  * A pinch comes in along the model's x (`alongX`) or z axis from its `sign` end; a rim grip takes the wall on `side`
  * (+1 or -1) of the line to the hand, its inner tip `room` off the inner wall.
@@ -642,7 +650,7 @@ export class SushiScene {
   /**
    * Build what the first seated frame needs while the landing page and the lobby idle, so sitting down does not stall:
    * the platters, every seat buddy's model, the opponents' tea cups and nigiri (every menu deals nigiri), and the seat
-   * furniture; then their shader programs and the buddies' (see buddyProgramKeepers).
+   * furniture; then their shader programs and the buddies' (see buddyProgramKeepers); last, the hero's fading copies.
    */
   private prewarm(): void {
     const foods: [string, number | undefined, FoodOptions][] = [
@@ -663,6 +671,7 @@ export class SushiScene {
           staging.clear();
         });
       },
+      () => this.compileHeroFade(),
     ]);
   }
 
@@ -775,6 +784,7 @@ export class SushiScene {
     this.seatFurniture?.traverse(collect);
     this.flagTemplate?.traverse(collect);
     for (const keeper of this.buddyKeepers) keeper.traverse(collect);
+    for (const { solid, copy } of this.heroFades) mats.add(solid).add(copy); // the hero wears one of the two
     if (this.matMaterial) mats.add(this.matMaterial); // only seat mats use it once the own mat has its offset copy
     for (const g of geometries) g.dispose();
     for (const m of mats) {
@@ -892,7 +902,11 @@ export class SushiScene {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    if (!this.drawn) this.drawn = !this.renderer.getContext().isContextLost();
   }
+
+  /** A frame has been drawn (see updateAmbient: before it, the hero has nothing to fade from). */
+  private drawn = false;
 
   private shadowsStale = true;
 
@@ -1283,6 +1297,11 @@ export class SushiScene {
 
   private heroFigure: THREE.Group | null = null;
 
+  /** Every hero mesh (see HeroLook). */
+  private readonly heroLooks: HeroLook[] = [];
+  /** Each transparent copy (see heroLooks) with the material it copies, whose opacity it fades from. */
+  private readonly heroFades: { solid: THREE.Material; copy: THREE.Material }[] = [];
+
   /** Idle hero: sushi composed along a large reclining-figure platter laid diagonally across the counter. */
   private buildHero(): void {
     this.heroGroup = new THREE.Group();
@@ -1313,6 +1332,22 @@ export class SushiScene {
     addGarnish(garnish, this.kit, new THREE.Matrix4().makeTranslation(-0.86, HERO_PLATEAU, 0.33), 3);
     addGarnish(garnish, this.kit, new THREE.Matrix4().makeRotationY(2.4).setPosition(0.82, HERO_PLATEAU, 0.3), 9);
     garnish.flush(figure);
+    // Transparency is part of a material's shader program, so the fade swaps in copies that are always transparent
+    // (see compileHeroFade) rather than flipping the shared materials, which the table's dishes use too.
+    const copies = new Map<THREE.Material, THREE.Material>();
+    const fading = (solid: THREE.Material): THREE.Material => {
+      let copy = copies.get(solid);
+      if (!copy) {
+        copy = solid.clone();
+        copy.transparent = true;
+        copies.set(solid, copy);
+        this.heroFades.push({ solid, copy });
+      }
+      return copy;
+    };
+    figure.traverse((o) => {
+      if (o instanceof THREE.Mesh) this.heroLooks.push({ mesh: o, solid: o.material, fading: Array.isArray(o.material) ? o.material.map(fading) : fading(o.material), casts: o.castShadow });
+    });
     figure.rotation.y = 0.3;
     this.heroFigure = figure;
     this.heroGroup.add(figure);
@@ -3244,19 +3279,67 @@ export class SushiScene {
     });
     // The beckoning cat's paw dips forward and back up, about once a second.
     for (const p of this.beckoning) p.rotation.x = -0.36 * (1 - Math.cos(this.time * 6)) * motion;
-    const game = this.idle() ? 0 : 1;
     const h0 = this.heroAmount;
-    this.heroAmount = damp(this.heroAmount, 1 - game, 4, dt);
-    if (Math.abs(this.heroAmount - h0) > 1e-4) this.moving = true;
-    this.heroGroup.visible = this.heroAmount > 0.01;
-    this.heroGroup.scale.setScalar(0.6 + 0.4 * this.heroAmount);
-    this.heroGroup.position.y = COUNTER_Y - (1 - this.heroAmount) * 0.4;
+    const heroGoal = this.idle() ? 1 : 0;
+    // Before the first frame nobody saw the hero (a page opened mid-game): nothing to fade.
+    this.heroAmount = this.drawn ? damp(this.heroAmount, heroGoal, 4, dt) : heroGoal;
+    // The last hundredth is invisible either way; snapping it ends the fade there.
+    if (Math.abs(this.heroAmount - heroGoal) < 0.01) this.heroAmount = heroGoal;
+    if (this.heroAmount !== h0) this.fadeHero(h0);
+    this.heroGroup.visible = this.heroAmount > 0;
     if (!this.heroGroup.visible) return;
     this.heroItems.forEach((f) => {
       const s = Number(f.userData.baseScale ?? 1);
       const ph = Number(f.userData.phase ?? 0);
       f.scale.set(s, s * (1 + Math.sin(this.time * 2.1 + ph) * 0.02 * motion), s);
     });
+  }
+
+  /**
+   * The hero lifts a little and dissolves, never sinking through the counter; fully there it wears its own materials.
+   * `from` is the amount of the previous step.
+   */
+  private fadeHero(from: number): void {
+    const h = this.heroAmount;
+    const ease = THREE.MathUtils.smoothstep(h, 0, 1);
+    this.heroGroup.position.y = COUNTER_Y + (1 - ease) * 0.12;
+    this.heroGroup.scale.setScalar(0.94 + 0.06 * ease);
+    if (h < 1 !== from < 1) this.dressHero(h < 1);
+    // A shadow cannot fade: a faint hero would still darken the counter and the own platter under it.
+    const casts = ease > 0.5, casted = THREE.MathUtils.smoothstep(from, 0, 1) > 0.5;
+    if (casts !== casted) for (const look of this.heroLooks) look.mesh.castShadow = look.casts && casts;
+    // Shadows redraw while it casts one and once more to drop it; after that the fade only needs frames.
+    if (casts || casted) this.moving = true;
+    else this.wake = true;
+    for (const { solid, copy } of this.heroFades) {
+      copy.opacity = solid.opacity * ease;
+      // Faint, it shows its own far side rather than holes where nearer parts drew first.
+      copy.depthWrite = solid.depthWrite && ease > 0.5;
+    }
+  }
+
+  /**
+   * Compile the hero's fading copies (worn only for the compile), which keep their programs from then on: one idle job
+   * after the seat's (sitting down needs those more). A fade drawn before it links them on its first frame.
+   */
+  private compileHeroFade(): void {
+    if (this.renderer.getContext().isContextLost()) return;
+    this.dressHero(true);
+    try {
+      this.renderer.compile(this.heroGroup, this.camera, this.scene);
+    } catch (error) {
+      // Lost mid-compile, the copies compile when first drawn and the idle queue goes on; anything else is a real fault.
+      if (!this.renderer.getContext().isContextLost()) throw error;
+    } finally {
+      // three turns a two-sided transparent material one-sided per pass while compiling it.
+      for (const { solid, copy } of this.heroFades) copy.side = solid.side;
+      this.dressHero(this.heroAmount < 1);
+    }
+  }
+
+  /** The hero wears its transparent copies while fading and the shared materials fully there (see heroLooks). */
+  private dressHero(fading: boolean): void {
+    for (const look of this.heroLooks) look.mesh.material = fading ? look.fading : look.solid;
   }
 
   /* ---------------------------------------------------------------------------------------------

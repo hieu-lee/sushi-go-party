@@ -61,6 +61,14 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
     for (const fn of motion.listeners) fn();
   };
   let scene = make(true);
+  // The idle hero as built, before any table: how it must look again whenever the table empties.
+  const heroAsBuilt = [];
+  scene.heroGroup.traverse((o) => { if (o.isMesh) heroAsBuilt.push({ o, material: o.material, castShadow: o.castShadow, visible: o.visible }); });
+  {
+    const visible = new Set();
+    scene.heroGroup.traverseVisible((o) => visible.add(o));
+    for (const l of heroAsBuilt) l.inGraph = visible.has(l.o);
+  }
   const results = [];
   window.sceneProofProgress = results;
   const wait = async (predicate, label, ms = 20000) => {
@@ -403,6 +411,95 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
     await settled();
     results.push({ name: 'deselect sets the dish back down and rests the sticks', ok: scene.heldId === null && [...scene.trayDishes.values()].every((d) => d.lift === 0) && tips()[0].distanceTo(scene.restPose({ tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 }).tip) < 0.1 });
 
+    // The idle hero leaves for the first deal by lifting off the counter and fading out for real (its programs drop
+    // OPAQUE, which forces alpha to 1), never sinking through the counter; it comes back solid, wearing its own
+    // materials and casting its shadow, once the table empties.
+    {
+      const hero = scene.heroGroup;
+      const gl = scene.renderer.getContext();
+      const back = () => wait(() => scene.heroAmount > 0.999, 'hero back');
+      const meshes = heroAsBuilt.map((l) => l.o);
+      // Ids of the hero meshes visible in the scene graph (a hidden group hides every mesh under it), per frame and as
+      // built.
+      const visibleMeshIds = () => {
+        const ids = [];
+        hero.traverseVisible((o) => { if (o.isMesh) ids.push(o.id); });
+        return ids.join();
+      };
+      const builtVisible = heroAsBuilt.filter((l) => l.inGraph).map((l) => l.o.id).join();
+      // Each part's opacity (a material that is not transparent counts as fully there, one three skips as gone).
+      const opacity = (m) => (!m.visible ? 0 : m.transparent ? m.opacity : 1);
+      const opacities = () => meshes.flatMap((o) => [].concat(o.material).map(opacity));
+      // The least and most faded parts, as a fraction of their opacity as built.
+      const restOpacities = heroAsBuilt.flatMap((l) => [].concat(l.material).map(opacity));
+      const alphas = () => {
+        const a = opacities().map((v, i) => v / restOpacities[i]);
+        return { lo: Math.min(...a), hi: Math.max(...a) };
+      };
+      // Hero materials whose cached fragment program (from their last compile) still forces alpha to 1.
+      const opaque = () => {
+        let n = 0;
+        hero.traverse((o) => {
+          if (!o.isMesh) return;
+          for (const m of [].concat(o.material)) {
+            const shader = scene.renderer.properties.get(m).currentProgram?.fragmentShader;
+            if (shader && gl.getShaderSource(shader).includes('#define OPAQUE')) n++;
+          }
+        });
+        return n;
+      };
+      scene.setPlates([], ''); scene.setHand([]);
+      setReduced(false);
+      try {
+        await back();
+        const rest = lowestWorld(hero);
+        // Frames of the way out, then of the way back.
+        const seen = [], returning = [];
+        let frames = seen;
+        const render = scene.renderer.render;
+        scene.renderer.render = function (...args) {
+          const out = render.apply(this, args);
+          if (hero.visible) frames.push({ low: lowestWorld(hero), ...alphas(), opaque: opaque(), casting: meshes.filter((o) => o.castShadow).length, shown: visibleMeshIds() === builtVisible,
+            depthWriting: meshes.flatMap((o) => [].concat(o.material)).filter((m) => m.depthWrite).length });
+          return out;
+        };
+        try {
+          scene.setPlates(players([], 2), 'p0');
+          await wait(() => !hero.visible, 'hero gone');
+          frames = returning;
+          scene.setPlates([], '');
+          await back();
+        } finally { scene.renderer.render = render; }
+        const solid = heroAsBuilt.every((l) => l.o.material === l.material && l.o.castShadow === l.castShadow && l.o.visible === l.visible);
+        // Every part stays visible in the scene graph throughout (fading, not hidden), with finite geometry.
+        const whole = [...seen, ...returning].every((f) => f.shown && Number.isFinite(f.low));
+        const sank = Math.min(...seen.map((f) => f.low)) - rest;
+        const lifted = Math.max(...seen.map((f) => f.low)) - rest;
+        // Every part of the hero see-through at once; faint, it casts no shadow (a shadow cannot fade). The loop steps
+        // at most MAX_DT, which cannot jump the faint band, so at least one frame lands in it.
+        const fading = seen.filter((f) => f.lo > 0.05 && f.hi < 0.95);
+        const faint = fading.filter((f) => f.hi < 0.45);
+        // It fades back in too (the same steps cannot jump the see-through band on the way up), no part popping in.
+        const fadingIn = returning.filter((f) => f.lo > 0.05 && f.hi < 0.95);
+        const forcedOpaque = [...fading, ...fadingIn].reduce((n, f) => n + f.opaque, 0);
+        // No frame either way casts a shadow from a faint hero, however faint (going up that band can be stepped over,
+        // so it is not required there).
+        const faintShadows = [...seen, ...returning].filter((f) => f.hi < 0.45).reduce((n, f) => n + f.casting, 0);
+        // Faint, it writes no depth either, so it shows its own far side rather than holes.
+        const faintDepth = [...seen, ...returning].filter((f) => f.hi < 0.45).reduce((n, f) => n + f.depthWriting, 0);
+        // It is all but gone before it hides: heroAmount snaps to 0 below 0.01, and a frame keeps at least e^-1 of it,
+        // so the last frame drawn has it under 0.01 * e (about 0.027; eased, under 0.003).
+        const vanished = seen.length > 0 && seen[seen.length - 1].hi < 0.05;
+        // No part ever shows more than it does at rest (a part that rests see-through fades from there).
+        const overshoot = [...seen, ...returning].filter((f) => f.hi > 1.001).length;
+        results.push({
+          name: 'the idle hero lifts and fades out for the first deal, never sinking, and fades back in solid',
+          ok: sank > -1e-3 && lifted > 0.03 && faint.length > 0 && forcedOpaque === 0 && faintShadows === 0 && faintDepth === 0 && vanished && overshoot === 0 && fadingIn.length > 0 && whole && solid,
+          frames: seen.length, sank: +sank.toFixed(4), lifted: +lifted.toFixed(4), fadingFrames: fading.length, faintFrames: faint.length, forcedOpaque, faintShadows, faintDepth, vanished, overshoot, fadingIn: fadingIn.length, whole, solid,
+        });
+      } finally { setReduced(true); }
+    }
+
     // renderer.info counts a geometry from its first draw: each pass also records what it first drew (three.js listens
     // for a geometry's disposal when it uploads it), so a difference between passes names its source.
     const counts = [], uploads = [];
@@ -446,10 +543,22 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
 
     // Normal motion: views arriving faster than the choreography never leave the table trailing the game.
     scene = make(false);
+    // A table that arrives before the first frame (a page opened mid-game) shows no lobby hero, not even fading out:
+    // without the guard, one frame in normal motion (at most MAX_DT) leaves heroAmount at e^-1 or more: still drawn.
+    let heroOnFirstFrame = null;
+    const firstRender = scene.renderer.render;
+    scene.renderer.render = function (...args) {
+      if (heroOnFirstFrame === null) heroOnFirstFrame = scene.heroGroup.visible;
+      return firstRender.apply(this, args);
+    };
     const hands = Array.from({ length: 9 }, (_, t) => Array.from({ length: 9 - t }, (_, k) => ({ id: `t${t}k${k}`, type: k % 2 ? 'nigiri' : 'miso-soup', variant: 2 })));
     scene.setPlates(players([], 4), 'p0');
     scene.setHand(hands[0]);
     scene.setCovered(false);
+    try {
+      await wait(() => heroOnFirstFrame !== null, 'first frame');
+    } finally { scene.renderer.render = firstRender; }
+    results.push({ name: 'a table set before the first frame shows no lobby hero', ok: heroOnFirstFrame === false, heroOnFirstFrame });
     await wait(() => scene.steps.length === 0 && scene.trayDishes.size === 9, 'first hand');
     const played = [];
     let last = 0;
