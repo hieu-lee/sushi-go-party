@@ -1,6 +1,6 @@
 /**
- * A seat buddy: the dish an opponent chose (see avatars.ts) as a little character on their stool, with stubby arms and
- * feet, turning where they look, their name over its head and a speaker that pops up while they talk.
+ * A seat buddy: the dish an opponent chose (see avatars.ts) as a little character on their stool, turning where they
+ * look, their name over its head and a speaker that pops up while they talk.
  */
 import * as THREE from 'three';
 import type { Avatar, Look } from '../shared/avatars';
@@ -61,23 +61,20 @@ function contactTexture(): THREE.Texture {
   return tex;
 }
 
-const limbGeometry = new THREE.CapsuleGeometry(1, 1.1, 4, 12);
-const footGeometry = new THREE.SphereGeometry(1, 16, 10);
 const shadowGeometry = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
 
 const spriteMaterial = (map: THREE.Texture): THREE.SpriteMaterial =>
   new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false, toneMapped: false });
-const limbMaterial = (color: string): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
 // Opacity is animated per buddy (its hop), so each has its own.
 const shadowMaterial = (): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false, fog: false });
 
 /**
- * One object drawn with each kind of material a buddy owns (limbs, contact shadow, name tag and speaker), for a scene to
+ * One object drawn with each kind of material a buddy owns (contact shadow, name tag and speaker), for a scene to
  * compile with its renderer and keep until it is disposed: while they hold those shader programs, buddies built after
  * every seat was emptied (the next match) link none.
  */
 export function buddyProgramKeepers(speaker: THREE.Texture): THREE.Object3D[] {
-  return [new THREE.Mesh(footGeometry, limbMaterial('#ffffff')), new THREE.Mesh(shadowGeometry, shadowMaterial()), new THREE.Sprite(spriteMaterial(speaker))];
+  return [new THREE.Mesh(shadowGeometry, shadowMaterial()), new THREE.Sprite(spriteMaterial(speaker))];
 }
 
 /** Shortest signed turn from angle `a` to angle `b`. */
@@ -92,9 +89,6 @@ export class SeatAvatar {
   private readonly turn = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly food: THREE.Group;
-  /** Shoulder pivots (left, right): each holds an arm hanging from it. */
-  private readonly arms: THREE.Group[] = [];
-  private readonly limbMaterial: THREE.MeshStandardMaterial;
   private readonly shadow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly tag: THREE.Sprite;
   private readonly speaker: THREE.Sprite;
@@ -130,26 +124,6 @@ export class SeatAvatar {
       o.receiveShadow = true;
     });
     this.body.add(this.food);
-    // Stubby arms and feet in the buddy's limb colour, sized to its body.
-    this.limbMaterial = limbMaterial(look.limb);
-    const limb = Math.max(0.055, Math.min(width, this.height) * 0.075);
-    const [shoulderY, shoulderX, shoulderZ] = look.shoulder;
-    for (const side of [-1, 1]) {
-      const shoulder = new THREE.Group();
-      shoulder.position.set(side * (width / 2) * shoulderX, this.height * shoulderY, (depth / 2) * shoulderZ);
-      const arm = new THREE.Mesh(limbGeometry, this.limbMaterial);
-      arm.scale.set(limb, limb, limb);
-      arm.position.set(side * limb * 0.7, -limb * 0.8, 0);
-      arm.rotation.z = side * 0.6;
-      shoulder.add(arm);
-      this.body.add(shoulder);
-      this.arms.push(shoulder);
-      const foot = new THREE.Mesh(footGeometry, this.limbMaterial);
-      foot.scale.set(limb * 1.35, limb * 0.8, limb * 1.7);
-      foot.position.set(side * Math.min(width * 0.22, 0.3), limb * 0.55, depth * 0.38);
-      this.body.add(foot);
-    }
-    this.body.traverse((o) => (o.castShadow = false));
     this.shadow = new THREE.Mesh(shadowGeometry, shadowMaterial());
     this.shadow.scale.set(width * 0.62, 1, Math.max(depth, width * 0.6) * 0.62);
     this.shadow.position.y = 0.005;
@@ -239,14 +213,6 @@ export class SeatAvatar {
     this.talk = THREE.MathUtils.damp(this.talk, this.talking ? 1 : 0, 10, dt);
     const chatter = Math.abs(Math.sin(t * 11)) * this.talk * motion;
     this.body.rotation.set(lean, 0, Math.sin(t * 0.8) * 0.035 * motion);
-    // Arms swing gently; while talking they gesture, the right one more, out of step.
-    this.arms.forEach((arm, i) => {
-      const side = i === 0 ? -1 : 1;
-      const idle = Math.sin(t * 1.6 + i * 1.3) * 0.12 * motion;
-      const gesture = (0.35 + 0.35 * Math.sin(t * (i ? 7 : 5.5) + i)) * this.talk * (i ? 1.4 : 0.8) * motion;
-      arm.rotation.z = side * (idle + gesture + hop * 0.9);
-      arm.rotation.x = -gesture * 0.6;
-    });
     this.body.position.y = hop * 0.14 * this.height + chatter * 0.04;
     const squash = breathe + chatter * 0.03 - hop * 0.04;
     this.body.scale.set(1 - squash * 0.5, 1 + squash, 1 - squash * 0.5);
@@ -259,7 +225,6 @@ export class SeatAvatar {
 
   dispose(): void {
     releaseFood(this.food);
-    this.limbMaterial.dispose();
     this.shadow.material.dispose();
     this.tag.material.map?.dispose();
     this.tag.material.dispose();

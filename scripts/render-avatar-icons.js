@@ -36,7 +36,7 @@ export default async function renderAvatarIcons({ size = 256 } = {}) {
     });
     const center = box.getCenter(new THREE.Vector3());
     const extent = box.getSize(new THREE.Vector3());
-    const radius = Math.max(extent.x, extent.y) * 0.62;
+    const radius = Math.max(extent.x, extent.y) * 0.74;
     const dist = radius / Math.tan(THREE.MathUtils.degToRad(13));
     camera.position.set(center.x, center.y + dist * 0.22, center.z + dist);
     camera.lookAt(center);

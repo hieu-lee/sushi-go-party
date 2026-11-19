@@ -39,7 +39,7 @@ dispose()
 * Passing: a full hand change closes the dome, the belt advances one seat to the left (towards the next player in seat
   order), the tray arriving from the right is filled and opens (if not covered). Partial changes (spoon swaps, round
   end, new round) update in place with pop-in/shrink-out.
-* Opponent seats: placemat, wooden riser with long plate (dishes face the camera), dessert shelf on a stand, bar stool with the player's seat buddy (a bare food character with stubby arms and feet, name tag and speaker overhead), teacup.
+* Opponent seats: placemat, wooden riser with long plate (dishes face the camera), dessert shelf on a stand, bar stool with the player's seat buddy (a bare food character, name tag and speaker overhead), teacup.
 * Idle (no players): hero platter centred between the landing copy and host panel (salmon/egg/squid nigiri, maki,
   uramaki, wasabi), six domed trays and plated decor circling, chopsticks on a rest, soy dish, tea.
 * Room: garden window (generated texture), sumi-e scroll (generated texture), shoji walls, shelf ceramics, emerald
