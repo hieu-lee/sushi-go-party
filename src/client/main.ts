@@ -297,9 +297,11 @@ const voice = new VoiceChat(connection, { container: appRoot });
 let scene: SushiScene | null = null;
 /**
  * The player looks around with a locked mouse: a dialog takes the cursor for a moment, and closing it with a click
- * locks the mouse again. Esc (the browser's own release) ends it until the next click on the table.
+ * locks the mouse again. Shift on its own, or Esc (the browser's own release), ends it until the next click on the table.
  */
 let lookWanted = false;
+/** The first look around says how to get the cursor back (the hint saying it is not read out by itself). */
+let lookExplained = false;
 try {
   scene = new SushiScene(stageEl, (id) => onScenePick(id), {
     onOpenTray: () => {
@@ -315,6 +317,10 @@ try {
     onLookLock: (locked, byPlayer) => {
       if (locked) {
         lookWanted = true;
+        if (!lookExplained) {
+          lookExplained = true;
+          announce("Looking around with the mouse. Tap Shift to get the cursor back.", true);
+        }
         // Keys go to the table while looking (see lookKeys), not to a button that kept focus.
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       } else if (byPlayer) lookWanted = false;
@@ -741,8 +747,10 @@ function button(attrs: {
   disabled?: boolean;
   pressed?: boolean;
   autofocus?: boolean;
+  /** The key that presses it from anywhere at the table (announced as aria-keyshortcuts). */
+  shortcut?: string;
 }): string {
-  return `<button type="button" class="${attrs.cls ?? ""}" data-action="${attrs.action}"${attrs.key === undefined ? "" : ` data-key="${escape(attrs.key)}"`} aria-label="${escape(attrs.label)}"${attrs.disabled ? " disabled" : ""}${attrs.pressed === undefined ? "" : ` aria-pressed="${attrs.pressed}"`}${attrs.autofocus ? " data-autofocus" : ""}>${attrs.body ?? ""}</button>`;
+  return `<button type="button" class="${attrs.cls ?? ""}" data-action="${attrs.action}"${attrs.key === undefined ? "" : ` data-key="${escape(attrs.key)}"`} aria-label="${escape(attrs.label)}"${attrs.shortcut ? ` aria-keyshortcuts="${attrs.shortcut}"` : ""}${attrs.disabled ? " disabled" : ""}${attrs.pressed === undefined ? "" : ` aria-pressed="${attrs.pressed}"`}${attrs.autofocus ? " data-autofocus" : ""}>${attrs.body ?? ""}</button>`;
 }
 
 function micButton(state: Readonly<VoiceState>): string {
@@ -788,6 +796,7 @@ function fullscreenToggle(): string {
     cls: "round-button tip",
     body: icon(on ? "shrink" : "expand"),
     pressed: on,
+    shortcut: "F",
   });
 }
 
@@ -795,6 +804,7 @@ function fullscreenToggle(): string {
 async function toggleFullscreen(): Promise<void> {
   if (!canFullscreen) return;
   const relock = scene?.pointerLocked ?? false;
+  const releases = cursorReleases;
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else await document.documentElement.requestFullscreen({ navigationUI: "hide" });
@@ -802,7 +812,7 @@ async function toggleFullscreen(): Promise<void> {
     toast("Full screen is not available here.", "error");
     return;
   }
-  if (relock && scene && !scene.pointerLocked) scene.lockPointer();
+  if (relock && releases === cursorReleases && scene && !scene.pointerLocked) scene.lockPointer();
 }
 
 /** `canEnd`: the host sees End game while a game is in progress. */
@@ -949,6 +959,8 @@ function handList(game: GameView): string {
 }
 
 function bonusToggles(game: GameView, me: PublicPlayer | undefined): string {
+  // S presses the spoon already chosen, else the first one (see tableKeyTarget).
+  const spoonKey = ui.spoon !== null && game.bonuses.spoon.includes(ui.spoon) ? ui.spoon : game.bonuses.spoon[0];
   return (["chopsticks", "spoon"] as const)
     .flatMap((kind) => game.bonuses[kind].map((id) => ({ kind, id })))
     .filter(({ kind }) => kind === "spoon" || game.hand.length >= 2)
@@ -962,6 +974,7 @@ function bonusToggles(game: GameView, me: PublicPlayer | undefined): string {
         label: `${DISHES[kind].name}${order ? ` ${order}` : ""}`,
         cls: "bonus-toggle tip tip-up",
         pressed: active,
+        shortcut: kind === "spoon" && id === spoonKey ? "S" : undefined,
         body: `${icon(kind === "chopsticks" ? "chopsticks" : "bowl")}${order ? `<span>${order}</span>` : ""}`,
       });
     })
@@ -1005,7 +1018,7 @@ function dockDraft(game: GameView, me: PublicPlayer | undefined): string {
         : waiting.length <= 2
           ? `Waiting for ${waiting.join(" & ")}`
           : `Waiting for ${waiting.length} players`;
-    return `<div class="game-dock" role="group" aria-label="Pick placed"><span class="dock-pick">${icon("check")}${escape(picked ? dishName(picked.type, picked.variant) : "Picked")}</span><small class="dock-wait" role="status">${escape(wait)}</small>${button({ action: "unpick", label: "Change my pick", cls: "secondary", body: "Change" })}</div>`;
+    return `<div class="game-dock" role="group" aria-label="Pick placed"><span class="dock-pick">${icon("check")}${escape(picked ? dishName(picked.type, picked.variant) : "Picked")}</span><small class="dock-wait" role="status">${escape(wait)}</small>${button({ action: "unpick", label: "Change my pick", cls: "secondary", body: "Change", shortcut: "C" })}</div>`;
   }
   if (game.hand.length === 0) return "";
   if (ui.covered) {
@@ -1667,6 +1680,7 @@ function render(): void {
   const scrolls = captureScrolls();
   const morePanelBefore = uiEl.querySelector("#more-panel");
   patchUi([...screen, region(banner), dialogRegion(dialog, room)]);
+  watchLookHint();
   restoreScrolls(scrolls);
   const seatRail = uiEl.querySelector(".seatbar");
   if (seatRail && seatRail !== railBefore) seatRail.scrollLeft = seatScroll;
@@ -1831,12 +1845,37 @@ function syncLook(game: GameView | null, dialogOpen: boolean): void {
   }
 }
 
-/** Keys while looking with a locked mouse: the dock's main button, its numbered extras and the menu. */
+/** Table keys that work with or without the locked mouse: C changes a placed pick, S toggles the spoon. */
+function tableKeyTarget(key: string): HTMLElement | null {
+  switch (key.toLowerCase()) {
+    case "c":
+      return uiEl.querySelector<HTMLElement>('.game-dock [data-action="unpick"]:not(:disabled)');
+    case "s":
+      // The spoon already chosen (so S turns it off again), else the first one.
+      return (
+        uiEl.querySelector<HTMLElement>('.game-dock [data-action="toggle-spoon"][aria-pressed="true"]:not(:disabled)') ??
+        uiEl.querySelector<HTMLElement>('.game-dock [data-action="toggle-spoon"]:not(:disabled)')
+      );
+    default:
+      return null;
+  }
+}
+
+/** No shortcut modifier held: Ctrl, Cmd, Alt, or AltGr (which Firefox on Linux reports apart from Ctrl and Alt). */
+function unmodified(event: KeyboardEvent): boolean {
+  return !event.ctrlKey && !event.metaKey && !event.altKey && !event.getModifierState("AltGraph");
+}
+
+/** Keys while looking with a locked mouse: the dock's main button, its numbered extras, C, S and the menu. */
 function lookKeys(event: KeyboardEvent): void {
-  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-  // A control reached with Tab keeps its own keys.
-  if (event.target instanceof Element && event.target.closest("button, input, select, textarea, a[href]")) return;
+  if (event.repeat || !unmodified(event)) return;
+  // A dialog just opened (the lock is released a moment later): nothing behind it reacts meanwhile.
+  if (uiEl.querySelector("[role=dialog]")) return;
   const key = event.key;
+  const inControl = event.target instanceof Element ? event.target.closest("button, input, select, textarea, a[href]") : null;
+  // A text field keeps every key, and a button or link reached with Tab keeps Space and Enter: letters and digits mean
+  // nothing to one, so they still reach the table.
+  if (inControl && (inControl.matches("input, select, textarea") || key === " " || key === "Enter")) return;
   const target =
     key === " " || key === "Enter"
       ? uiEl.querySelector<HTMLElement>(".tray-access, .game-dock .primary:not(:disabled)")
@@ -1846,11 +1885,90 @@ function lookKeys(event: KeyboardEvent): void {
           ? uiEl.querySelector<HTMLElement>('[data-action="open-menu"]')
           : key === "f" || key === "F"
             ? uiEl.querySelector<HTMLElement>('[data-action="fullscreen"]')
-            : null;
+            : tableKeyTarget(key);
   if (!target) return;
   event.preventDefault();
-  target.click();
+  shortcutClick(target);
 }
+
+/** A shortcut presses its button; the spoon toggle, unfocused, also says what it did (its pressed state is silent). */
+function shortcutClick(target: HTMLElement): void {
+  // Every shortcut's button is outside Table options, so pressing it closes them (see the outside-click handler):
+  // focus moves to their toggle first, which is also where a dialog the key opens (M) gives it back.
+  if (document.activeElement instanceof Element && document.activeElement.closest("#more-panel")) focusMoreToggle();
+  // A focused toggle keeps focus through the render, and a screen reader reads its new pressed state itself.
+  const focused = document.activeElement === target;
+  target.click();
+  if (focused || target.dataset.action !== "toggle-spoon") return;
+  const label = target.getAttribute("aria-label") ?? "Spoon";
+  announce(ui.spoon === target.dataset.key ? `${label} on` : `${label} off`, true);
+}
+
+/**
+ * Shift pressed and released on its own (not Shift+Tab, not a capital letter, not Shift+click) gives the cursor back
+ * while looking. Browsers keep Esc as their own release, which in full screen also leaves full screen.
+ *
+ * Only events between the Shift press and its release count: a held-key set would stick whenever the browser keeps a
+ * keyup from the page (Caps Lock, Cmd chords on macOS, a key that opens a native dropdown), and stop every later tap.
+ */
+/** The Shift key (by its code: left or right) pressed on its own and still down, or null. */
+let shiftAlone: string | null = null;
+/** Pointers (mouse, fingers, pens) with a button or contact held right now, so Shift during one is a combination. */
+const pointersDown = new Set<number>();
+/** Counts cursors given back with Shift, so a full-screen switch still in flight does not lock the mouse again. */
+let cursorReleases = 0;
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.repeat && event.code === shiftAlone) return;
+    // Any other key (or a held key repeating) spoils a pending tap, as does Shift with a modifier or a pointer button.
+    const alone = !event.repeat && event.key === "Shift" && pointersDown.size === 0 && unmodified(event);
+    shiftAlone = alone ? event.code : null;
+  },
+  true,
+);
+/** Each pointer reports only its own buttons: a finger lifting says nothing about a mouse still held. */
+function trackPointer(event: PointerEvent): void {
+  if (event.buttons === 0 || event.type === "pointercancel") pointersDown.delete(event.pointerId);
+  else pointersDown.add(event.pointerId);
+}
+for (const type of ["pointerdown", "pointerup", "pointercancel"] as const)
+  document.addEventListener(
+    type,
+    (event) => {
+      trackPointer(event);
+      shiftAlone = null;
+    },
+    true,
+  );
+// Moving (which looking does all the time) does not spoil a tap, but its buttons correct a release the page missed.
+document.addEventListener("pointermove", trackPointer, { capture: true, passive: true });
+// Shift with the wheel scrolls sideways: a combination too.
+document.addEventListener(
+  "wheel",
+  () => {
+    shiftAlone = null;
+  },
+  { capture: true, passive: true },
+);
+// Keys and buttons released outside the page never report it.
+window.addEventListener("blur", () => {
+  pointersDown.clear();
+  shiftAlone = null;
+});
+document.addEventListener(
+  "keyup",
+  (event) => {
+    // Another key let go (held through the press) spoils it, as do the other Shift (shiftKey) and AltGr still down.
+    const tap = event.code === shiftAlone && !event.shiftKey && !event.getModifierState("AltGraph");
+    shiftAlone = null;
+    if (!tap || !scene?.pointerLocked) return;
+    lookWanted = false;
+    cursorReleases += 1;
+    scene.releasePointer();
+  },
+  true,
+);
 
 /** What the keys do while looking, from the dock just rendered (see lookKeys). */
 function lookHint(dock: string): string {
@@ -1864,13 +1982,54 @@ function lookHint(dock: string): string {
       : dock.includes('data-action="next-round"')
         ? "next round"
         : "";
-  const keys: [string, string][] = [["Click", "aim"]];
-  if (main) keys.push(["Space", main]);
-  if (dock.includes("bonus-toggle")) keys.push(["1–9", "extras"]);
-  keys.push(["M", "menu"]);
-  if (canFullscreen) keys.push(["F", "full screen"]);
-  keys.push(["Esc", "cursor"]);
-  return `<p class="look-hint" aria-hidden="true">${keys.map(([k, v]) => `<kbd>${k}</kbd>${v}`).join("")}</p>`;
+  // `drop`: the order optional hints give way in when the line is too long for the window (see fitLookHint). Shift,
+  // the way out, always stays.
+  const keys: [string, string, number][] = [["Click", "aim", 1]];
+  if (main) keys.push(["Space", main, 5]);
+  if (dock.includes("bonus-toggle")) keys.push(["1–9", "extras", 2]);
+  keys.push(["M", "menu", 4]);
+  if (canFullscreen) keys.push(["F", "full screen", 3]);
+  if (dock.includes('data-action="unpick"')) keys.push(["C", "change", 7]);
+  if (dock.includes('data-action="toggle-spoon"')) keys.push(["S", "spoon", 6]);
+  // Only the way out is read to a screen reader: the other pairs repeat buttons (F, C and S carry aria-keyshortcuts)
+  // or work only while looking with the mouse.
+  const pairs = keys.map(([k, v, drop]) => `<span data-drop="${drop}" aria-hidden="true"><kbd>${k}</kbd>${v}</span>`);
+  const shift = `<span><span aria-hidden="true"><kbd>Shift</kbd>cursor</span><span class="sr-only">Tap Shift to get the cursor back.</span></span>`;
+  return `<p class="look-hint">${pairs.join("")}${shift}</p>`;
+}
+
+/**
+ * Keeps the look hint on one line inside the window, hiding optional hints in their `data-drop` order. Runs when the
+ * window (#ui) or the text size changes: Shift's own pair, never hidden, changes size with the text.
+ */
+function fitLookHint(hint: HTMLElement): void {
+  const optional = [...hint.querySelectorAll<HTMLElement>("[data-drop]")].sort(
+    (a, b) => Number(a.dataset.drop) - Number(b.dataset.drop),
+  );
+  for (const item of optional) item.hidden = false;
+  const gap = parseFloat(getComputedStyle(hint).columnGap) || 0;
+  const widths = optional.map((item) => item.offsetWidth + gap);
+  let over = hint.offsetWidth - (uiEl.clientWidth - 24);
+  optional.forEach((item, i) => {
+    item.hidden = over > 0;
+    over -= widths[i]!;
+  });
+}
+
+/** The look hint's Shift pair, watched for text size changes (see fitLookHint); null when no hint has one. */
+let hintShift: HTMLElement | null = null;
+const hintFitter = new ResizeObserver(() => {
+  if (hintShift?.isConnected) fitLookHint(hintShift.parentElement as HTMLElement);
+});
+hintFitter.observe(uiEl);
+
+/** After a render: a new look hint is watched, and so fitted before it is painted. */
+function watchLookHint(): void {
+  const shift = uiEl.querySelector<HTMLElement>(".look-hint > :not([data-drop])");
+  if (shift === hintShift) return;
+  if (hintShift) hintFitter.unobserve(hintShift);
+  hintShift = shift;
+  if (shift) hintFitter.observe(shift);
 }
 
 let menuCloseTimer: number | undefined;
@@ -2371,7 +2530,12 @@ const handlers = {
     render();
   },
   play: () => void confirmed(submitPick()),
-  unpick: () => void cueIfStillPlaying(runGame(() => connection.act({ type: "unpick" })), "deselect"),
+  unpick: async () => {
+    const endsBefore = gamesEnded;
+    const ok = await cueIfStillPlaying(runGame(() => connection.act({ type: "unpick" })), "deselect");
+    // Focus may sit elsewhere (C pressed from another control): say that the tray is open again.
+    if (ok && gamesEnded === endsBefore && currentGame()?.game.myPick === null) announce("Pick reopened. Choose a dish.", true);
+  },
   choose: (el) => void confirmed(chooseCard(el.dataset.key ?? "")),
   "toggle-takeout": (el) => {
     const id = el.dataset.key;
@@ -2544,17 +2708,22 @@ document.addEventListener("keydown", (event) => {
     lookKeys(event);
     return;
   }
-  if (
-    (event.key === "f" || event.key === "F") &&
+  const dialog = uiEl.querySelector("[role=dialog]");
+  // A plain key press on the table: not typing, no dialog and no shortcut modifier.
+  const plain =
     !event.repeat &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
+    unmodified(event) &&
     !(event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable]")) &&
-    !uiEl.querySelector("[role=dialog]")
-  ) {
+    dialog === null;
+  if (plain && (event.key === "f" || event.key === "F")) {
     event.preventDefault();
     void toggleFullscreen();
+    return;
+  }
+  const tableTarget = plain ? tableKeyTarget(event.key) : null;
+  if (tableTarget) {
+    event.preventDefault();
+    shortcutClick(tableTarget);
     return;
   }
   if (event.key === "Escape" && ui.moreOpen) {
@@ -2564,7 +2733,6 @@ document.addEventListener("keydown", (event) => {
     focusMoreToggle();
     return;
   }
-  const dialog = uiEl.querySelector("[role=dialog]");
   if (!(dialog instanceof HTMLElement)) return;
   if (event.key === "Escape") {
     const id = dialog.dataset.dialog;

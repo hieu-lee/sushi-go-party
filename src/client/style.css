@@ -114,6 +114,8 @@ svg {
   bottom: 6px;
   transform: translateX(-50%);
   margin: 0;
+  display: flex;
+  gap: 10px;
   white-space: nowrap;
   padding: 2px 10px;
   border-radius: 9px;
@@ -128,9 +130,6 @@ svg {
   margin-right: 3px;
   border-radius: 4px;
   background: #fff9eb33;
-}
-.look-hint kbd:not(:first-child) {
-  margin-left: 10px;
 }
 @media (pointer: coarse) {
   .look-hint {
