@@ -208,7 +208,7 @@ interface UiState {
   useWasabi: boolean;
   choiceKey: string;
   choiceSel: string[];
-  entryError: string | null;
+  entryError: { field: "name" | "code"; message: string } | null;
   lastEnded: ConnectionState["ended"];
   lastVoiceMessage: string | null;
   /** Null until the first game view, so a reload or reconnect never replays old reveals. */
@@ -892,13 +892,9 @@ function topbar(
 
 function landing(connectionState: Readonly<ConnectionState>): string {
   const last = connectionState.view ? null : connection.lastRoomCode();
-  const resume =
-    last && last !== ui.joinCode
-      ? `<button class="small-button" type="button" data-action="resume" data-key="${escape(last)}">Back to table ${escape(last)}</button>`
-      : "";
-  return landingPanel(ui.name, ui.joinCode, ui.avatar, ui.codeDraft).replace(
-    "</form>",
-    `${ui.entryError ? `<p class="choice-error" role="alert">${escape(ui.entryError)}</p>` : ""}${resume}</form>`,
+  return landingPanel(
+    ui.name, ui.joinCode, ui.avatar, ui.codeDraft, ui.entryError,
+    last && last !== ui.joinCode ? last : null,
   );
 }
 
@@ -1501,8 +1497,8 @@ function captureFocus(): FocusSnapshot | null {
   return { fid, selection };
 }
 
-function revealSeatFocus(event: FocusEvent): void {
-  if (event.target instanceof HTMLElement && event.target.matches(".seatbar .seat"))
+function revealControlFocus(event: FocusEvent): void {
+  if (event.target instanceof HTMLElement && event.target.matches(".seatbar .seat, .buddy-grid input:focus-visible"))
     event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
@@ -1630,6 +1626,19 @@ function restoreScrolls(before: Map<string, { el: Element; top: number; left: nu
   }
 }
 
+function revealSelectedAvatar(): void {
+  const picker = uiEl.querySelector<HTMLElement>(".buddy-grid");
+  if (!picker || picker.scrollWidth <= picker.clientWidth) return;
+  const selected = picker.querySelector("input:checked");
+  if (!selected) return;
+  const frame = picker.getBoundingClientRect();
+  const tile = selected.getBoundingClientRect();
+  const left = tile.left - frame.left - 4;
+  const right = tile.right - frame.right + 4;
+  if (left < 0) picker.scrollLeft += left;
+  else if (right > 0) picker.scrollLeft += right;
+}
+
 /** Same rail and seat count: only the seats whose markup changed are parsed and swapped in place. */
 function patchSeats(was: ShownRegion, want: Region): boolean {
   const rail = was.nodes[0];
@@ -1742,6 +1751,46 @@ function watchMenuHeader(paper: HTMLElement | null): void {
   for (const row of paper.querySelectorAll(".dish-row")) menuHeaderObserver.observe(row, box);
 }
 
+let watchedLanding: { toolbar: HTMLElement; heading: HTMLElement; form: HTMLFormElement } | null = null;
+
+function measureLandingOverlay() {
+  if (!watchedLanding) return null;
+  const { toolbar, heading, form } = watchedLanding;
+  const formRect = form.getBoundingClientRect();
+  const headingRect = heading.getBoundingClientRect();
+  const headingRight = headingRect.left + Math.max(headingRect.width, heading.scrollWidth);
+  const covered = headingRight > formRect.left && headingRect.left < formRect.right &&
+    headingRect.bottom > formRect.top && headingRect.top < formRect.bottom;
+  heading.style.opacity = covered ? "0" : "";
+  const toolbarBottom = toolbar.getBoundingClientRect().bottom;
+  return {
+    top: covered ? toolbarBottom : Math.max(toolbarBottom, headingRect.bottom),
+    formLeft: formRect.left,
+    formTop: formRect.top,
+  };
+}
+
+function refreshLandingOverlay(): void {
+  const overlay = measureLandingOverlay();
+  scene?.setLandingOverlay(overlay);
+}
+
+const landingObserver = new ResizeObserver(refreshLandingOverlay);
+
+function watchLandingOverlay(active: boolean): void {
+  const toolbar = active ? uiEl.querySelector<HTMLElement>(".topbar") : null;
+  const heading = active ? uiEl.querySelector<HTMLElement>(".hero-copy h1") : null;
+  const form = active ? uiEl.querySelector<HTMLFormElement>("#entry-form") : null;
+  if ((watchedLanding?.toolbar ?? null) === toolbar && (watchedLanding?.heading ?? null) === heading &&
+      (watchedLanding?.form ?? null) === form) return;
+  landingObserver.disconnect();
+  watchedLanding = toolbar && heading && form ? { toolbar, heading, form } : null;
+  if (watchedLanding) {
+    for (const element of Object.values(watchedLanding)) landingObserver.observe(element, { box: "border-box" });
+  }
+  refreshLandingOverlay();
+}
+
 function render(): void {
   renderedMusicMuted = music.muted;
   const state = connection.state;
@@ -1799,6 +1848,7 @@ function render(): void {
   patchUi([...screen, region(banner), dialogRegion(dialog, room)]);
   watchLookHint();
   restoreScrolls(scrolls);
+  if (!room && !scrolls.has("landing-avatars")) revealSelectedAvatar();
   const seatRail = uiEl.querySelector(".seatbar");
   if (seatRail && seatRail !== railBefore) seatRail.scrollLeft = seatScroll;
   if (dialog !== null && wasOpen === dialog)
@@ -1892,6 +1942,7 @@ function render(): void {
     seatRail.scrollLeft = seatScroll;
   lastDialog = dialog;
 
+  watchLandingOverlay(!room);
   syncScene(room, game, dialog !== null);
   syncLook(game, dialog !== null);
   syncShiftBlocked();
@@ -2336,15 +2387,17 @@ async function enter(
   const code = normalizeCode(codeRaw);
   if (kind !== "resume") {
     if (!name) {
-      ui.entryError = "Tell us what to call you.";
+      ui.entryError = { field: "name", message: "Tell us what to call you." };
       render();
       uiEl.querySelector<HTMLElement>("#player-name")?.focus();
       return;
     }
     if (kind === "join" && !validCode(code)) {
-      ui.entryError = "That table code does not look right.";
+      ui.entryError = { field: "code", message: "That table code does not look right." };
       render();
-      uiEl.querySelector<HTMLElement>("#room-code")?.focus();
+      const field = uiEl.querySelector<HTMLElement>("#room-code");
+      field?.focus();
+      field?.scrollIntoView({ block: "nearest", inline: "nearest" });
       return;
     }
     ui.name = name.slice(0, NAME_MAX);
@@ -2881,7 +2934,7 @@ uiEl.addEventListener("click", (event) => {
   if (isAction(name)) void handlers[name](target);
 });
 
-uiEl.addEventListener("focusin", revealSeatFocus);
+uiEl.addEventListener("focusin", revealControlFocus);
 
 uiEl.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -3239,7 +3292,9 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) showMusicChange();
 });
 window.addEventListener("resize", () => {
-  scene?.resize();
+  const overlay = measureLandingOverlay();
+  scene?.resize(overlay);
+  if (uiEl.classList.contains("landing-screen")) revealSelectedAvatar();
 });
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
@@ -3247,6 +3302,7 @@ window.addEventListener("pageshow", (event) => {
 window.addEventListener("pagehide", () => {
   music.dispose();
   voice.dispose();
+  landingObserver.disconnect();
   scene?.dispose();
   scoreShow.dispose();
   fx.dispose();

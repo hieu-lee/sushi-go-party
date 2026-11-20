@@ -26,7 +26,7 @@ import { createRenderer, halfFloatTargets, pickQuality, PostChain, TONE_MAPPING,
 import { sfx, type SfxName } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
-  canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, CEILING_Y, createEnvironment, FRONT_Z, HERO_PLATEAU, nightFill, PALETTE, PERIMETER, RestaurantKit, rng, seigaiha, woodGrain,
+  canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, CEILING_Y, createEnvironment, FRONT_Z, nightFill, PALETTE, PERIMETER, PLATTER_WELL_Y, recomputeLatheNormals, RestaurantKit, rng, seigaiha, woodGrain,
 } from './restaurant';
 import {
   ChopstickRig, copyPose, ease, FoodFx, HAND_GAP, lerpPose, makePose, STICK_LEN, STICK_R1, stickRadius, TIP_R1, traitsOf,
@@ -88,6 +88,8 @@ const TRAY_D = 1.72;
 const TRAY_RIM_W = 0.09;
 const TRAY_RIM_TOP = 0.205;
 const DISH_SCALE = 0.5;
+const HERO_PLATTER_HEIGHT_SCALE = 1.4;
+const HERO_WELL_Y = PLATTER_WELL_Y * HERO_PLATTER_HEIGHT_SCALE;
 const DOME_Y = BELT_Y + 0.2; // dome rim rests on the tray rim
 /** Tray floor (where the kaiten plates stand) above BELT_Y. */
 const TRAY_FLOOR = 0.08;
@@ -109,9 +111,9 @@ const OWN_MAT_DEPTH = 1.25;
 const STICK_TIP = new THREE.Vector3(-0.35, COUNTER_Y + 0.15, 0.05);
 /** The rest never slides closer than this to the stick points. */
 const REST_S_MIN = 0.15;
-/** Clearance left between the figure rest's hip and the resting sticks. */
+/** Clearance left between the ceramic rest and the resting sticks. */
 const REST_GAP = 0.002;
-/** Conservative half extents (x, z) of the figure rest once turned to cross the sticks. */
+/** Conservative half extents (x, z) of the ceramic rest once turned to cross the sticks. */
 const REST_HALF_X = 0.12, REST_HALF_Z = 0.25;
 const SOY_R = 0.31, TEA_R = 0.16;
 /** Opponent dessert shelf on its stand: top height above the counter and seat-space depth. */
@@ -121,8 +123,6 @@ const SHELF_Y = 0.62, SHELF_Z = 0.9;
  * the buddy to show over the counter from across the restaurant. Its legs stand on the floor (STOOL_FLOOR).
  */
 const STOOL_Y = 0.45, STOOL_Z = 2.3, CUSHION_TOP = STOOL_Y + 0.18, STOOL_FLOOR = -1.62;
-/** Plateau height of the own and opponent body-form platters (their local y). */
-const PLATEAU_Y = 0.07;
 /** Kaiten plate in the tray: its scale, the well height (holder units) and the food scale on it. */
 const KAITEN_SCALE = 1.75;
 const KAITEN_WELL = 0.03 * KAITEN_SCALE;
@@ -392,12 +392,14 @@ interface Layout {
   plateAt: THREE.Vector3;
   plateYaw: number;
   plateCols: number;
-  /** Own plate scale (portrait shrinks it slightly so the whole figure stays in frame). */
+  /** Own platter scale in the current viewport. */
   plateScale: number;
   restAt: THREE.Vector3;
   /** Yaw of the resting chopsticks: 0 runs them along the counter edge (portrait), 0.25 angles them back (desktop). */
   restYaw: number;
 }
+
+type LandingOverlay = { top: number; formTop: number; formLeft: number };
 
 const LANDING_SOUND: Readonly<Record<Landing, SfxName>> = { steam: 'steam', jiggle: 'jiggle', settle: 'settle', clack: 'clack' };
 
@@ -575,10 +577,9 @@ export class SushiScene {
     this.rebuildTrays(6);
     this.buildDecor();
 
-    this.layout = this.computeLayout();
-    this.applyCamera(1);
     this.bindEvents();
     this.resize();
+    this.applyCamera(1);
     copyPose(this.stickPose, this.restPose(this.stickGoal));
     // The first frame would link every program of the room in one long task (seconds on a cold shader cache), and the
     // page cannot paint its UI before that frame ends. Linking in parallel first keeps the main thread free meanwhile.
@@ -743,7 +744,7 @@ export class SushiScene {
     this.requestFrame();
   }
 
-  resize(): void {
+  resize(overlay: LandingOverlay | null = this.landingOverlay): void {
     const w = Math.max(1, this.container.clientWidth || window.innerWidth);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     const coarse = window.matchMedia('(pointer: coarse)').matches;
@@ -755,6 +756,8 @@ export class SushiScene {
     this.camera.fov = this.layout.fov;
     this.camera.updateProjectionMatrix();
     this.placeOwnPlate();
+    this.landingOverlay = overlay;
+    this.fitLandingView();
     this.shadowsStale = true;
     this.requestFrame();
   }
@@ -766,6 +769,7 @@ export class SushiScene {
     cancelAnimationFrame(this.raf);
     this.cancelIdle?.();
     for (const off of this.disposers.splice(0)) off();
+    this.landingOverlay = null;
     if (this.locked) document.exitPointerLock();
     this.container.classList.remove('looking');
     this.dot.remove();
@@ -999,34 +1003,41 @@ export class SushiScene {
    * Own seat: plate, chopsticks, tea, soy dish
    * ------------------------------------------------------------------------------------------- */
 
-  private plateGlaze = new THREE.MeshPhysicalMaterial({ color: PALETTE.ivory, roughness: 0.26, clearcoat: 1, clearcoatRoughness: 0.1 });
-
   private matMaterial: THREE.MeshStandardMaterial | null = null;
 
-  /** Woven bamboo placemat (sudare) for a seat. */
+  /** Woven rush placemat with a stitched fabric binding. */
   private placemat(width: number, depth: number): THREE.Mesh<RoundedBoxGeometry, THREE.MeshStandardMaterial> {
     this.matMaterial ??= new THREE.MeshStandardMaterial({
       map: canvasTex(256, 512, (ctx, w, h) => {
-        ctx.fillStyle = '#cdbb84';
+        ctx.fillStyle = '#b8a279';
         ctx.fillRect(0, 0, w, h);
         const r = rng(91);
-        const slat = 14;
-        for (let y = 0; y < h; y += slat) {
-          const g = ctx.createLinearGradient(0, y, 0, y + slat);
-          const tone = 0.92 + r() * 0.1;
-          g.addColorStop(0, `rgba(120,98,52,0.55)`);
-          g.addColorStop(0.25, `rgba(${Math.round(232 * tone)},${Math.round(214 * tone)},${Math.round(160 * tone)},1)`);
-          g.addColorStop(0.8, `rgba(${Math.round(214 * tone)},${Math.round(192 * tone)},${Math.round(136 * tone)},1)`);
-          g.addColorStop(1, 'rgba(110,88,46,0.7)');
+        for (let y = 0; y < h; y += 8) {
+          const g = ctx.createLinearGradient(0, y, 0, y + 8);
+          g.addColorStop(0, '#9e8c63');
+          g.addColorStop(0.26, r() > 0.5 ? '#d9c593' : '#d1bd8c');
+          g.addColorStop(0.66, '#c7b380');
+          g.addColorStop(1, '#ae986b');
           ctx.fillStyle = g;
-          ctx.fillRect(0, y, w, slat);
+          ctx.fillRect(0, y, w, 8);
+          for (let x = (y % 16 ? -5 : 0); x < w; x += 10) {
+            ctx.fillStyle = 'rgba(98,87,60,0.24)';
+            ctx.fillRect(x, y + 4 + r() * 1.5, 4 + r() * 4, 1);
+            ctx.fillStyle = 'rgba(244,232,185,0.31)';
+            ctx.fillRect(x + 1, y + 3, 3 + r() * 3, 0.8);
+          }
         }
-        ctx.fillStyle = PALETTE.emerald;
-        for (const x of [w * 0.18, w * 0.82]) ctx.fillRect(x - 2, 0, 4, h);
-        ctx.fillRect(0, 0, 8, h);
-        ctx.fillRect(w - 8, 0, 8, h);
+        for (const x of [0, w * 0.165, w * 0.835 - 9, w - 9]) {
+          ctx.fillStyle = '#315b4b';
+          ctx.fillRect(x, 0, 9, h);
+          ctx.fillStyle = '#557360';
+          ctx.fillRect(x + 1.5, 0, 1, h);
+          ctx.fillRect(x + 6.5, 0, 1, h);
+          ctx.fillStyle = '#9d9b77';
+          for (let y = 2; y < h; y += 7) ctx.fillRect(x + 4, y, 1, 3);
+        }
       }),
-      roughness: 0.7,
+      roughness: 0.89,
     });
     const mat = new THREE.Mesh(new RoundedBoxGeometry(width, 0.025, depth, 2, 0.01), this.matMaterial);
     mat.receiveShadow = true;
@@ -1043,18 +1054,17 @@ export class SushiScene {
     mat.position.y = MAT_Y;
     this.ownMatUv = Float32Array.from(mat.geometry.getAttribute('uv').array);
     this.scene.add(mat);
-    // Own plate: a glazed reclining-figure platter whose flat plateau grows with the dish grid. It is hidden while idle,
-    // so placeOwnPlate sculpts it on the first seated layout instead of at start-up.
+    // The platter's well is sized to the active dish grid at the first seated layout.
     this.ownPlate = new THREE.Group();
-    this.ownPlateMesh = new THREE.Mesh(this.kit.own(new THREE.BufferGeometry()), this.kit.mat('figure'));
+    this.ownPlateMesh = new THREE.Mesh(this.kit.own(new THREE.BufferGeometry()), this.kit.mat('stoneware'));
     this.ownPlateMesh.castShadow = this.ownPlateMesh.receiveShadow = true;
     this.ownPlate.add(this.ownPlateMesh);
     this.ownPlate.position.y = COUNTER_Y;
     this.ownPlate.visible = false;
     this.scene.add(this.ownPlate);
 
-    // Chopsticks across the hip of a tiny reclining-figure rest; placeOwnPlate sets its height so the hip meets them.
-    const rest = new THREE.Mesh(this.kit.figureRest(), this.kit.mat('figure'));
+    // placeOwnPlate scales the ceramic saddle to meet the chopsticks.
+    const rest = new THREE.Mesh(this.kit.chopstickRest(), this.kit.mat('stoneware'));
     rest.name = 'chopstick-rest';
     rest.castShadow = true;
     this.scene.add(rest);
@@ -1067,14 +1077,30 @@ export class SushiScene {
     tea.scale.setScalar(0.62);
     tea.name = 'own-tea';
     this.scene.add(tea);
-    const soy = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [0.2, 0], [0.21, 0.012], [0.24, 0.012], [0.3, 0.06], [0.29, 0.07], [0.27, 0.066], [0.22, 0.032], [0, 0.03]].map(([a, b]) => new THREE.Vector2(a, b)), 40), this.kit.mat('ivory'));
+    const soyGeo = new THREE.LatheGeometry([
+      [0, 0.007], [0.166, 0.007], [0.176, 0], [0.196, 0], [0.208, 0.012], [0.235, 0.018],
+      [0.267, 0.042], [0.296, 0.065], [0.299, 0.073], [0.29, 0.081], [0.278, 0.076],
+      [0.255, 0.059], [0.214, 0.034], [0.174, 0.027], [0, 0.027],
+    ].map(([r, y]) => new THREE.Vector2(r, y)), 40);
+    const p = soyGeo.getAttribute('position');
+    const colors = new Float32Array(p.count * 3);
+    const glaze = new THREE.Color(), ivory = new THREE.Color('#f2e9d6'), green = new THREE.Color('#3a6d59'), clay = new THREE.Color('#c19769');
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const theta = Math.atan2(x, z);
+      const wave = 1 + 0.022 * Math.cos(theta * 5) * Math.min(1, y / 0.062);
+      p.setXYZ(i, x * wave, y + Math.max(0, y - 0.063) * 0.19 * Math.cos(theta * 5), z * wave);
+      const ring = THREE.MathUtils.smoothstep(y + 0.002 * Math.cos(theta * 7), 0.062, 0.076);
+      glaze.copy(ivory).lerp(green, ring).lerp(clay, 1 - THREE.MathUtils.smoothstep(y, 0.002, 0.017));
+      colors.set([glaze.r, glaze.g, glaze.b], i * 3);
+    }
+    soyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    recomputeLatheNormals(soyGeo);
+    const soy = new THREE.Mesh(soyGeo, this.kit.mat('figure'));
     soy.name = 'own-soy';
     soy.castShadow = soy.receiveShadow = true;
-    const soyRim = new THREE.Mesh(new THREE.TorusGeometry(0.293, 0.008, 6, 40).rotateX(Math.PI / 2), this.kit.mat('emerald'));
-    soyRim.position.y = 0.068;
-    const soyPool = new THREE.Mesh(new THREE.CircleGeometry(0.22, 28).rotateX(-Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: '#2a1206', roughness: 0.05, clearcoat: 1 }));
-    soyPool.position.y = 0.035;
-    soy.add(soyRim, soyPool);
+    const pool = new THREE.LatheGeometry([new THREE.Vector2(0.232, 0.043), new THREE.Vector2(0.206, 0.039), new THREE.Vector2(0, 0.038)], 32);
+    soy.add(new THREE.Mesh(pool, new THREE.MeshPhysicalMaterial({ color: '#381b0d', roughness: 0.14, clearcoat: 0.8 })));
     this.scene.add(soy);
 
     // Kept desserts: a lacquer tray on the left end of the platter (see placeOwnPlate).
@@ -1172,7 +1198,7 @@ export class SushiScene {
     // The plateau keeps a 0.14 margin around every slot footprint.
     const width = cols * SLOT_X + 0.3;
     const depth = rows * SLOT_Z + 0.2;
-    // Sculpt only for the applied seated layout: on the first seated frame reconcile runs before updateCamera swaps
+    // Size the platter for the seated layout: on the first seated frame reconcile runs before updateCamera swaps
     // the idle layout out, and updateCamera calls this again once it has.
     if (seated && !this.wasIdle) this.ownPlateMesh.geometry = this.kit.ownPlatter({ width, depth });
     const counterZ = BELT_R + COUNTER_INNER;
@@ -1193,12 +1219,12 @@ export class SushiScene {
     const plateBack = plateZ + foot.minZ;
     const plateFront = plateZ + foot.maxZ;
 
-    // Figure rest: under the resting sticks at restAt, or slid along them to the nearest spot clear of the platter;
-    // its height is scaled so the hip meets the sticks with REST_GAP to spare.
+    // Ceramic rest: under the resting sticks at restAt, or slid along them to the nearest spot clear of the platter;
+    // its height is scaled to meet the sticks with REST_GAP to spare.
     // Desktop: the pair rests diagonally to the right of the platter. Portrait: parallel to the counter edge, in front of
     // the platter (pushed forward as rows are added), so it never lies over the rightmost dishes.
     const dir = this.restDir.set(0, 1, 0).applyEuler(new THREE.Euler(0, L.restYaw, -Math.PI / 2 + 0.02));
-    this.layoutItems(this.ownItems, cols - keptCols, SLOT_X, SLOT_Z, PLATEAU_Y, (keptCols * SLOT_X) / 2);
+    this.layoutItems(this.ownItems, cols - keptCols, SLOT_X, SLOT_Z, PLATTER_WELL_Y, (keptCols * SLOT_X) / 2);
     const restAt = this.restAt.copy(L.restAt);
     if (L.restYaw === 0) restAt.z = Math.max(restAt.z, plateFront + 0.1 - STICK_TIP.z);
     else {
@@ -1260,7 +1286,7 @@ export class SushiScene {
     if (rest) {
       const base = onMat(restZ, REST_HALF_Z) ? MAT_TOP : COUNTER_Y;
       rest.position.set(restX, base, restZ);
-      rest.rotation.y = Math.atan2(-dir.z, dir.x); // local x along the sticks, so they cross its hip
+      rest.rotation.y = Math.atan2(-dir.z, dir.x); // local x follows the chopsticks
       rest.scale.set(1, (stickBottom - base - REST_GAP) / this.kit.restSupport(), 1);
     }
     const tea = this.scene.getObjectByName('own-tea');
@@ -1275,10 +1301,13 @@ export class SushiScene {
       const soyX = soyZ - SOY_R < restZ + REST_HALF_Z ? Math.max(restAt.x + 0.25, restX + REST_HALF_X + SOY_R) : restAt.x + 0.25;
       soy.position.set(soyX, onMat(soyZ, SOY_R) ? MAT_TOP : COUNTER_Y, soyZ);
     }
-    if (this.heroFigure) this.heroFigure.scale.setScalar(this.camera.aspect < 0.9 ? 0.74 : 1);
+    if (this.heroDisplay) {
+      const blend = this.portraitLandingBlend();
+      this.heroDisplay.scale.setScalar(blend === null ? 1 : THREE.MathUtils.lerp(0.54, 0.74, blend));
+    }
     // Dessert tray: the leftmost grid column, as deep as the dish rows.
     const trayDepth = rows * SLOT_Z - 0.06;
-    this.ownBoard.position.set((-(cols - 1) / 2) * SLOT_X, PLATEAU_Y, 0);
+    this.ownBoard.position.set((-(cols - 1) / 2) * SLOT_X, PLATTER_WELL_Y, 0);
     this.ownBoard.userData.depthScale = trayDepth / DESSERT_BOARD.depth;
     this.ownBoard.visible = seated;
     this.layoutKept(this.ownKept, { ...DESSERT_BOARD, depth: trayDepth }, OWN_KEPT_BASE);
@@ -1294,43 +1323,47 @@ export class SushiScene {
    * Idle hero composition
    * ------------------------------------------------------------------------------------------- */
 
-  private heroFigure: THREE.Group | null = null;
+  private heroDisplay: THREE.Group | null = null;
+  private readonly heroBounds = new THREE.Box3();
 
   /** Every hero mesh (see HeroLook). */
   private readonly heroLooks: HeroLook[] = [];
   /** Each transparent copy (see heroLooks) with the material it copies, whose opacity it fades from. */
   private readonly heroFades: { solid: THREE.Material; copy: THREE.Material }[] = [];
 
-  /** Idle hero: sushi composed along a large reclining-figure platter laid diagonally across the counter. */
+  /** Stoneware sushi service on the landing counter. */
   private buildHero(): void {
     this.heroGroup = new THREE.Group();
-    const figure = new THREE.Group();
-    const platter = new THREE.Mesh(this.kit.heroFigure(), this.kit.mat('figure'));
+    const display = new THREE.Group();
+    const platter = new THREE.Mesh(this.kit.ownPlatter({ width: 3.52, depth: 1.5 }), this.kit.mat('stoneware'));
+    platter.scale.y = HERO_PLATTER_HEIGHT_SCALE;
     platter.castShadow = platter.receiveShadow = true;
-    figure.add(platter);
-    const items: [string, number | undefined, number, number, number][] = [
-      ['maki-roll', 2, -0.66, -0.24, 0.0],
-      ['nigiri', 1, 0.04, -0.24, -0.4],
-      ['nigiri', 3, 0.64, -0.24, -0.15],
-      ['uramaki', 3, -0.38, 0.24, -0.55],
-      ['nigiri', 2, 0.34, 0.24, -0.2],
+    display.add(platter);
+    const wellY = HERO_WELL_Y;
+    const items: [string, number, number, number, number][] = [
+      ['maki-roll', 2, -0.88, -0.34, 0.13],
+      ['nigiri', 1, -0.04, -0.35, -0.24],
+      ['nigiri', 3, 0.85, -0.31, 0.13],
+      ['uramaki', 3, -0.58, 0.31, -0.38],
+      ['nigiri', 2, 0.43, 0.31, -0.17],
     ];
-    const s = 0.62;
+    const scale = 0.68;
     for (const [type, variant, x, z, yaw] of items) {
-      const f = createFood(type, variant);
-      f.scale.setScalar(s);
-      f.rotation.y = yaw;
-      figure.add(f);
-      // Rest the exact lowest point (rice grains included) on the plateau, allowing for the 2% idle breathing scale.
-      f.position.set(x, HERO_PLATEAU - foodBounds(type, variant).min.y * s * 1.02, z);
-      f.userData.baseScale = s;
-      f.userData.phase = x * 3;
-      this.heroItems.push(f);
+      const food = createFood(type, variant);
+      food.scale.setScalar(scale);
+      food.rotation.y = yaw;
+      display.add(food);
+      const foot = foodBounds(type, variant).min.y;
+      food.position.set(x, wellY - foot * scale, z);
+      food.userData.baseScale = scale;
+      food.userData.phase = x * 3;
+      food.userData.foot = foot;
+      this.heroItems.push(food);
     }
     const garnish = new Batch();
-    addGarnish(garnish, this.kit, new THREE.Matrix4().makeTranslation(-0.86, HERO_PLATEAU, 0.33), 3);
-    addGarnish(garnish, this.kit, new THREE.Matrix4().makeRotationY(2.4).setPosition(0.82, HERO_PLATEAU, 0.3), 9);
-    garnish.flush(figure);
+    addGarnish(garnish, this.kit, new THREE.Matrix4().makeTranslation(-1.28, wellY, 0.31), 3);
+    addGarnish(garnish, this.kit, new THREE.Matrix4().makeRotationY(2.4).setPosition(1.25, wellY, 0.26), 9);
+    garnish.flush(display);
     // Transparency is part of a material's shader program, so the fade swaps in copies that are always transparent
     // (see compileHeroFade) rather than flipping the shared materials, which the table's dishes use too.
     const copies = new Map<THREE.Material, THREE.Material>();
@@ -1344,12 +1377,13 @@ export class SushiScene {
       }
       return copy;
     };
-    figure.traverse((o) => {
+    display.traverse((o) => {
       if (o instanceof THREE.Mesh) this.heroLooks.push({ mesh: o, solid: o.material, fading: Array.isArray(o.material) ? o.material.map(fading) : fading(o.material), casts: o.castShadow });
     });
-    figure.rotation.y = 0.3;
-    this.heroFigure = figure;
-    this.heroGroup.add(figure);
+    display.rotation.y = 0.2;
+    this.heroBounds.setFromObject(display).expandByScalar(0.025);
+    this.heroDisplay = display;
+    this.heroGroup.add(display);
     this.heroGroup.position.set(-0.1, COUNTER_Y, BELT_R + BELT_W / 2 + 1.25);
     this.scene.add(this.heroGroup);
   }
@@ -1363,28 +1397,27 @@ export class SushiScene {
   private makeDomeMaterial(): THREE.MeshPhysicalMaterial {
     if (this.domeMaterial) return this.domeMaterial;
     // Lathe UV: v = 0 at the rim, v = 1 at the apex; canvas y runs the other way (flipY).
-    const tex = canvasTex(1024, 512, (ctx, w, h) => {
-      ctx.fillStyle = PALETTE.ivory;
+    const tex = canvasTex(1024, 256, (ctx, w, h) => {
+      const slip = ctx.createLinearGradient(0, 0, 0, h);
+      slip.addColorStop(0, '#e7d9bc');
+      slip.addColorStop(0.31, '#f8efdf');
+      slip.addColorStop(0.63, '#f1e5cd');
+      slip.addColorStop(1, '#f5ead2');
+      ctx.fillStyle = slip;
       ctx.fillRect(0, 0, w, h);
       const r = rng(77);
-      for (let i = 0; i < 1600; i++) {
-        ctx.fillStyle = r() > 0.5 ? '#ddd2bb' : '#fffaf0';
-        ctx.globalAlpha = 0.35;
-        ctx.fillRect(r() * w, r() * h, 1.5, 1.5);
+      for (let i = 0; i < 2080; i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(169,140,102,0.21)' : 'rgba(255,252,231,0.36)';
+        ctx.fillRect(r() * w, r() * h, 0.6 + r(), 0.6 + r());
       }
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = PALETTE.emerald;
-      ctx.fillRect(0, h * 0.955, w, h * 0.045);
-      seigaiha(ctx, 0, h * 0.73, w, h * 0.22, 26, '#2a7262', PALETTE.ivory);
-      ctx.fillStyle = PALETTE.coral;
-      ctx.fillRect(0, h * 0.715, w, h * 0.012);
-      ctx.fillStyle = '#c9a25b';
-      ctx.fillRect(0, h * 0.698, w, h * 0.005);
-      ctx.fillStyle = PALETTE.emerald;
-      ctx.fillRect(0, h * 0.04, w, h * 0.01);
-      // Coral glaze collar where the torso-form knob sits.
-      ctx.fillStyle = PALETTE.coral;
-      ctx.fillRect(0, 0, w, h * 0.022);
+      seigaiha(ctx, 0, h * 0.785, w, h * 0.17, 16, '#466e5b', '#ebdfc7');
+      ctx.fillStyle = '#2d5949';
+      ctx.fillRect(0, h * 0.95, w, h * 0.05);
+      ctx.fillRect(0, h * 0.78, w, h * 0.013);
+      ctx.fillStyle = '#ad7955';
+      ctx.fillRect(0, h * 0.757, w, h * 0.009);
+      ctx.fillStyle = '#ae6650';
+      ctx.fillRect(0, 0, w, h * 0.035);
     });
     tex.wrapT = THREE.ClampToEdgeWrapping;
     this.domeMaterial = this.kit.own(new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.06 }));
@@ -1410,6 +1443,7 @@ export class SushiScene {
   }
 
   private makeTray(): Tray {
+    const baseDepth = 0.06;
     if (!this.trayGeometries) {
       const frame = new THREE.Shape();
       const w = TRAY_L / 2, d = TRAY_D / 2, r = 0.14;
@@ -1428,47 +1462,62 @@ export class SushiScene {
       const hole = new THREE.Path();
       rounded(hole, w - TRAY_RIM_W, d - TRAY_RIM_W, r * 0.6);
       frame.holes.push(hole);
-      const rim = new THREE.ExtrudeGeometry(frame, { depth: 0.12, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015, bevelSegments: 2 }).rotateX(-Math.PI / 2);
+      const rimDepth = 0.12, rimBevel = 0.015;
+      const rim = new THREE.ExtrudeGeometry(frame, { depth: rimDepth, bevelEnabled: true, bevelSize: rimBevel, bevelThickness: rimBevel, bevelSegments: 2 }).rotateX(-Math.PI / 2);
       const baseShape = new THREE.Shape();
       rounded(baseShape, w, d, r);
-      const base = new THREE.ExtrudeGeometry(baseShape, { depth: 0.06, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 }).rotateX(-Math.PI / 2);
+      const base = new THREE.ExtrudeGeometry(baseShape, { depth: baseDepth, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 }).rotateX(-Math.PI / 2);
       const inner = new THREE.PlaneGeometry(TRAY_L - 0.16, TRAY_D - 0.16).rotateX(-Math.PI / 2);
       // Brass corner fittings (kanagu) wrapping each rim corner, plus two small carrying grips on the short ends.
       const trimParts: THREE.BufferGeometry[] = [];
+      const corner = new THREE.Shape();
+      corner.absarc(0, 0, r - 0.008, 0, Math.PI / 2, false);
+      corner.absarc(0, 0, r - 0.047, Math.PI / 2, 0, true);
+      corner.closePath();
+      const brassCorner = new THREE.ExtrudeGeometry(corner, { depth: 0.006, bevelEnabled: false, curveSegments: 5 });
+      const cornerY = baseDepth + rimDepth + rimBevel - 0.003;
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          trimParts.push(new THREE.BoxGeometry(0.22, 0.012, 0.05).translate(sx * (w - 0.13), 0.195, sz * (d - 0.035)));
-          trimParts.push(new THREE.BoxGeometry(0.05, 0.012, 0.22).translate(sx * (w - 0.035), 0.195, sz * (d - 0.13)));
+          const quadrant = sz < 0 ? (sx > 0 ? 0 : 1) : (sx < 0 ? 2 : 3);
+          trimParts.push(brassCorner.clone().rotateZ(quadrant * Math.PI / 2)
+            .rotateX(-Math.PI / 2).translate(sx * (w - r), cornerY, sz * (d - r)));
           trimParts.push(new THREE.BoxGeometry(0.012, 0.1, 0.16).translate(sx * (w + 0.016), 0.13, sz * (d - 0.12)));
           trimParts.push(new THREE.CylinderGeometry(0.012, 0.012, 0.006, 10).rotateZ(Math.PI / 2).translate(sx * (w + 0.024), 0.13, sz * (d - 0.12)));
         }
         trimParts.push(new THREE.TorusGeometry(0.09, 0.012, 6, 16, Math.PI).rotateY(Math.PI / 2).translate(sx * (w + 0.02), 0.13, 0));
       }
-      const trim = mergeGeometries(trimParts.map((g) => g.toNonIndexed()));
-      trimParts.forEach((g) => g.dispose());
+      brassCorner.dispose();
+      const unindexedTrim = trimParts.map((geometry) => {
+        if (!geometry.index) return geometry;
+        const unindexed = geometry.toNonIndexed();
+        geometry.dispose();
+        return unindexed;
+      });
+      const trim = mergeGeometries(unindexedTrim);
+      unindexedTrim.forEach((geometry) => geometry.dispose());
       const profile: THREE.Vector2[] = [];
       for (let i = 0; i <= 24; i++) {
         const a = (i / 24) * (Math.PI / 2);
         profile.push(new THREE.Vector2(Math.cos(a) * 1, 0.02 + Math.pow(Math.sin(a), DOME_CURVE) * DOME_RISE));
       }
-      profile.unshift(new THREE.Vector2(1.02, 0.02));
-      profile.unshift(new THREE.Vector2(1.02, -0.01));
-      const dome = new THREE.LatheGeometry(profile, 96);
-      const rx = DOME_RX, rz = DOME_RZ;
-      const dp = dome.getAttribute('position');
-      for (let i = 0; i < dp.count; i++) {
-        const [x, z] = SushiScene.domePlan(dp.getX(i), dp.getZ(i), rx, rz);
-        dp.setXYZ(i, x, dp.getY(i), z);
-      }
-      dome.computeVertexNormals();
-      // Gilded foot ring following the dome's superellipse rim.
-      const ringPts: THREE.Vector3[] = [];
-      for (let i = 0; i < 96; i++) {
-        const a = (i / 96) * Math.PI * 2;
-        const [x, z] = SushiScene.domePlan(Math.cos(a) * 1.028, Math.sin(a) * 1.028, rx, rz);
-        ringPts.push(new THREE.Vector3(x, 0.004, z));
-      }
-      const band = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ringPts, true), 96, 0.014, 6, true);
+      const skirtRadius = 1.02;
+      profile.unshift(new THREE.Vector2(skirtRadius, -0.01), new THREE.Vector2(skirtRadius, 0.02));
+      const latheCloche = (points: THREE.Vector2[]): THREE.LatheGeometry => {
+        const geometry = new THREE.LatheGeometry(points, 64);
+        const positions = geometry.getAttribute('position');
+        for (let i = 0; i < positions.count; i++) {
+          const [x, z] = SushiScene.domePlan(positions.getX(i), positions.getZ(i), DOME_RX, DOME_RZ);
+          positions.setXYZ(i, x, positions.getY(i), z);
+        }
+        recomputeLatheNormals(geometry);
+        return geometry;
+      };
+      const dome = latheCloche(profile);
+      // Share the skirt's angular samples so the band overlaps it along each facet.
+      const band = latheCloche([
+        [-0.006, -0.008], [0.006, -0.008], [0.018, -0.002], [0.018, 0.01],
+        [0.006, 0.016], [-0.006, 0.016], [-0.006, -0.008],
+      ].map(([offset, y]) => new THREE.Vector2(skirtRadius + offset, y)));
       const proxy = new THREE.BoxGeometry(TRAY_L, 0.7, TRAY_D).translate(0, 0.35, 0);
       if (!trim) throw new Error('tray trim merge failed');
       this.trayGeometries = { base, rim, inner, trim, dome, band, proxy };
@@ -1495,7 +1544,7 @@ export class SushiScene {
     const base = new THREE.Mesh(G.base, Mt.lacquer);
     base.position.y = BELT_Y;
     const rim = new THREE.Mesh(G.rim, Mt.lacquer);
-    rim.position.y = BELT_Y + 0.06;
+    rim.position.y = BELT_Y + baseDepth;
     const inner = new THREE.Mesh(G.inner, Mt.inner);
     inner.position.y = BELT_Y + TRAY_FLOOR;
     const trim = new THREE.Mesh(G.trim, this.kit.mat('brass'));
@@ -1574,25 +1623,35 @@ export class SushiScene {
     });
   }
 
-  private smallPlateGeo: { base: THREE.BufferGeometry; band: THREE.BufferGeometry } | null = null;
-  private readonly plateBandMats = new Map<string, THREE.Material>();
+  private smallPlateGeo: THREE.BufferGeometry | null = null;
+  private readonly smallPlateMats = new Map<string, THREE.Material>();
 
   /** Kaiten plate: footed ivory porcelain with a raised rim and a band in the dish family colour. Well at y = 0.03. */
-  private smallPlate(color: string): THREE.Group {
-    this.smallPlateGeo ??= {
-      base: this.kit.own(new THREE.LatheGeometry([[0, 0.004], [0.16, 0.004], [0.17, 0], [0.2, 0], [0.21, 0.012], [0.27, 0.026], [0.31, 0.058], [0.306, 0.067], [0.292, 0.066], [0.25, 0.04], [0.226, 0.032], [0.2, 0.03], [0, 0.03]].map(([a, b]) => new THREE.Vector2(a, b)), 48)),
-      band: this.kit.own(new THREE.TorusGeometry(0.3, 0.012, 6, 40).rotateX(Math.PI / 2).translate(0, 0.062, 0)),
-    };
-    let band = this.plateBandMats.get(color);
-    if (!band) {
-      band = this.kit.own(new THREE.MeshPhysicalMaterial({ color, roughness: 0.3, clearcoat: 1 }));
-      this.plateBandMats.set(color, band);
+  private smallPlate(color: string): THREE.Mesh {
+    this.smallPlateGeo ??= this.kit.own(new THREE.LatheGeometry([
+      [0, 0.004], [0.162, 0.004], [0.173, 0], [0.2, 0], [0.21, 0.01], [0.241, 0.02],
+      [0.276, 0.031], [0.299, 0.047], [0.31, 0.057], [0.309, 0.065], [0.302, 0.071], [0.29, 0.071],
+      [0.279, 0.063], [0.258, 0.047], [0.225, 0.033], [0.2, 0.03], [0, 0.03],
+    ].map(([r, y]) => new THREE.Vector2(r, y)), 36));
+    let mat = this.smallPlateMats.get(color);
+    if (!mat) {
+      const tex = this.kit.own(canvasTex(64, 32, (ctx, w, h) => {
+        ctx.fillStyle = '#f3ebd8';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#bd966d';
+        ctx.fillRect(0, h * 0.76, w, h * 0.18);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, h * 0.274, w, h * 0.246);
+        ctx.globalAlpha = 0.54;
+        ctx.fillRect(0, h * 0.216, w, h * 0.035);
+      }));
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      mat = this.kit.own(new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.26, clearcoat: 1, clearcoatRoughness: 0.1 }));
+      this.smallPlateMats.set(color, mat);
     }
-    const g = new THREE.Group();
-    const base = new THREE.Mesh(this.smallPlateGeo.base, this.plateGlaze);
-    base.castShadow = base.receiveShadow = true;
-    g.add(base, new THREE.Mesh(this.smallPlateGeo.band, band));
-    return g;
+    const ceramic = new THREE.Mesh(this.smallPlateGeo, mat);
+    ceramic.castShadow = ceramic.receiveShadow = true;
+    return ceramic;
   }
 
   /* ---------------------------------------------------------------------------------------------
@@ -1794,7 +1853,7 @@ export class SushiScene {
       this.positionSeat(seat, seatIndex);
       this.syncKept(seat.kept, seat.board, p.desserts, seat.items, 'low', !fresh);
       this.syncItems(seat.items, seat.plate, p.played, 0.42, 'low', !fresh, seat);
-      this.layoutItems(seat.items, 8, 0.43, 0.48, PLATEAU_Y);
+      this.layoutItems(seat.items, 8, 0.43, 0.48, PLATTER_WELL_Y);
       this.layoutKept(seat.kept, SEAT_BOARD, SEAT_KEPT_BASE);
     });
     for (const id of [...this.seats.keys()]) if (!keep.has(id)) this.removeSeat(id);
@@ -1817,7 +1876,7 @@ export class SushiScene {
   private seatFurniture: THREE.Group | null = null;
 
   /**
-   * Opponent seat template (cloned per seat): placemat, a joined hinoki geta stand lifting a torso-fragment platter above
+   * Opponent seat template (cloned per seat): placemat, a joined hinoki stand lifting its stoneware platter above
    * the domed trays, a hot-water tap and condiment caddy at the belt edge, and a stool with a seigaiha cushion.
    */
   private makeSeatFurniture(): THREE.Group {
@@ -1831,26 +1890,41 @@ export class SushiScene {
     const K = this.kit;
     const top = COUNTER_Y + 0.3;
     const at = (x: number, y: number, z: number, yaw = 0): THREE.Matrix4 => new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z);
-    b.add(new RoundedBoxGeometry(3.8, 0.07, 1.2, 2, 0.02), K.mat('hinoki'), at(0, top - 0.035, 0.05), { uv: { scale: 1.6, grain: 0 }, cast: true });
+    const shelfThickness = 0.055, legHeight = top - shelfThickness - MAT_TOP;
+    b.add(new RoundedBoxGeometry(3.8, shelfThickness, 1.2, 1, 0.02), K.mat('hinoki'), at(0, top - shelfThickness / 2, 0.05), { uv: { scale: 1.6, grain: 0 }, cast: true });
     for (const x of [-1.5, 1.5]) {
-      b.add(new RoundedBoxGeometry(0.16, 0.24, 1.08, 2, 0.02), K.mat('walnut'), at(x, COUNTER_Y + 0.025 + 0.12, 0.05), { uv: { scale: 1, grain: 1 }, cast: true });
-      for (const z of [-0.36, 0.46]) b.add(new THREE.BoxGeometry(0.1, 0.004, 0.06), K.mat('walnut'), at(x, top + 0.001, z), { cast: false });
+      b.add(new RoundedBoxGeometry(0.17, legHeight, 0.8, 1, 0.022), K.mat('walnut'), at(x, MAT_TOP + legHeight / 2, 0.05), { uv: { scale: 1, grain: 1 }, cast: true });
+      for (const z of [-0.35, 0.45]) b.add(new THREE.BoxGeometry(0.086, 0.045, 0.022), K.mat('hinoki'), at(x, COUNTER_Y + 0.127, z));
     }
     // Fittings stay near the seat centre: at 8 seats the neighbours' ends reach into the own seat's counter.
     addHotWaterTap(b, K, at(0.95, COUNTER_Y, -0.68));
     addCaddy(b, K, at(-0.95, COUNTER_Y, -0.68));
-    // Stool: walnut seat on four splayed legs with a brass foot ring.
-    b.add(new THREE.CylinderGeometry(0.55, 0.5, 0.12, 32), K.mat('walnut'), at(0, STOOL_Y, STOOL_Z), { uv: { scale: 1, grain: 0 } });
-    b.add(new THREE.CylinderGeometry(0.5, 0.53, 0.12, 32), K.mat('cushion'), at(0, STOOL_Y + 0.12, STOOL_Z), { uv: { scale: 0.9, grain: 0 } });
+    const stoolProfile = (pts: [number, number][]): THREE.LatheGeometry => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), 28);
+    const shell = stoolProfile([[0, -0.096], [0.37, -0.096], [0.443, -0.081], [0.498, -0.043], [0.534, -0.02],
+      [0.552, 0.017], [0.549, 0.045], [0.528, 0.064], [0.496, 0.07], [0, 0.07]]);
+    const cushion = stoolProfile([[0, 0.058], [0.48, 0.058], [0.513, 0.07], [0.527, 0.091], [0.518, 0.114],
+      [0.523, 0.122], [0.514, 0.133], [0.482, 0.154], [0.39, 0.172], [0.29, 0.18], [0, 0.18]]);
+    b.add(shell, K.mat('walnut'), at(0, STOOL_Y, STOOL_Z), { uv: { scale: 0.95, grain: 0 } });
+    b.add(cushion, K.mat('cushion'), at(0, STOOL_Y, STOOL_Z), { uv: { scale: 0.73, grain: 0 } });
+    const heelY = STOOL_FLOOR + 0.06, seatY = STOOL_Y - 0.044;
+    const heelR = 0.468, mortiseR = 0.329;
+    const railY = STOOL_FLOOR + 0.58;
+    const railR = THREE.MathUtils.lerp(heelR, mortiseR, (railY - heelY) / (seatY - heelY));
+    const foot = new THREE.CylinderGeometry(0.044, 0.049, 0.04, 10);
+    const leg = new THREE.CylinderGeometry(0.06, 0.038, 1, 10);
+    const up = new THREE.Vector3(0, 1, 0);
     for (let i = 0; i < 4; i++) {
       const a = Math.PI / 4 + (i * Math.PI) / 2;
-      const top = STOOL_Y - 0.03;
-      const leg = new THREE.CylinderGeometry(0.045, 0.035, top - STOOL_FLOOR, 10);
-      const m = new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.34, (top + STOOL_FLOOR) / 2, STOOL_Z + Math.sin(a) * 0.34)
-        .multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)), -0.12));
+      const x = Math.cos(a), z = Math.sin(a);
+      const bottom = new THREE.Vector3(x * heelR, heelY, STOOL_Z + z * heelR);
+      const end = new THREE.Vector3(x * mortiseR, seatY, STOOL_Z + z * mortiseR);
+      const d = end.clone().sub(bottom);
+      const rotation = new THREE.Quaternion().setFromUnitVectors(up, d.clone().normalize());
+      const m = new THREE.Matrix4().compose(bottom.clone().lerp(end, 0.5), rotation, new THREE.Vector3(1, d.length(), 1));
       b.add(leg, K.mat('walnut'), m, { uv: { scale: 1, grain: 1 } });
+      b.add(foot, K.mat('steelDark'), at(bottom.x, heelY - 0.02, bottom.z));
     }
-    b.add(new THREE.TorusGeometry(0.36, 0.018, 8, 32).rotateX(Math.PI / 2), K.mat('brass'), at(0, STOOL_FLOOR + 0.45, STOOL_Z));
+    b.add(new THREE.TorusGeometry(railR, 0.022, 7, 32).rotateX(Math.PI / 2), K.mat('brass'), at(0, railY, STOOL_Z));
     // Dessert shelf stand: two walnut posts on the counter behind the platter.
     for (const x of [-0.62, 0.62]) b.add(new RoundedBoxGeometry(0.05, SHELF_Y, 0.05, 1, 0.01), K.mat('walnut'), at(x, COUNTER_Y + SHELF_Y / 2, SHELF_Z), { uv: { scale: 1, grain: 1 } });
     b.flush(root);
@@ -1863,7 +1937,7 @@ export class SushiScene {
     plate.name = 'seat-plate';
     plate.position.set(0, top, 0.05);
     plate.rotation.y = Math.PI; // dishes face the middle of the restaurant (towards the camera)
-    const platter = new THREE.Mesh(K.seatPlatter(), K.mat('figure'));
+    const platter = new THREE.Mesh(K.seatPlatter(), K.mat('stoneware'));
     platter.receiveShadow = true;
     plate.add(platter);
     root.add(plate);
@@ -3156,7 +3230,7 @@ export class SushiScene {
   private readonly rimH = new THREE.Vector3();
   private readonly pinchPoints: number[] = [];
 
-  /** The pair lying across the figure rest. */
+  /** The pair lying across the ceramic rest. */
   private restPose(out: StickPose): StickPose {
     out.tip.set(this.restAt.x + STICK_TIP.x, STICK_TIP.y, this.restAt.z + STICK_TIP.z);
     out.axis.set(this.restDir.z, 0, -this.restDir.x).normalize().negate();
@@ -3279,7 +3353,8 @@ export class SushiScene {
     // The beckoning cat's paw dips forward and back up, about once a second.
     for (const p of this.beckoning) p.rotation.x = -0.36 * (1 - Math.cos(this.time * 6)) * motion;
     const h0 = this.heroAmount;
-    const heroGoal = this.idle() ? 1 : 0;
+    // Shown on the idle table, while the landing panels leave it room (see setLandingOverlay).
+    const heroGoal = this.idle() && this.landingFits ? 1 : 0;
     // Before the first frame nobody saw the hero (a page opened mid-game): nothing to fade.
     this.heroAmount = this.drawn ? damp(this.heroAmount, heroGoal, 4, dt) : heroGoal;
     // The last hundredth is invisible either way; snapping it ends the fade there.
@@ -3290,7 +3365,10 @@ export class SushiScene {
     this.heroItems.forEach((f) => {
       const s = Number(f.userData.baseScale ?? 1);
       const ph = Number(f.userData.phase ?? 0);
-      f.scale.set(s, s * (1 + Math.sin(this.time * 2.1 + ph) * 0.02 * motion), s);
+      const stretch = s * (1 + Math.sin(this.time * 2.1 + ph) * 0.02 * motion);
+      const foot = Number(f.userData.foot ?? 0);
+      f.position.y = HERO_WELL_Y - foot * stretch;
+      f.scale.set(s, stretch, s);
     });
   }
 
@@ -3345,18 +3423,113 @@ export class SushiScene {
    * Camera
    * ------------------------------------------------------------------------------------------- */
 
+  private portraitLandingBlend(): number | null {
+    const width = this.container.clientWidth || window.innerWidth;
+    if (this.camera.aspect > 0.9 && width > 700) return null;
+    return THREE.MathUtils.smoothstep(this.container.clientHeight || window.innerHeight, 568, 800);
+  }
+
+  private landingOverlay: LandingOverlay | null = null;
+  private landingFits = true;
+  // Normalized projection X and Y offsets and a zoom factor. The seat view uses the identity values.
+  private readonly landingView = new THREE.Vector3(0, 0, 1);
+  private readonly landingTarget = new THREE.Vector3(0, 0, 1);
+
+  setLandingOverlay(overlay: LandingOverlay | null): void {
+    const current = this.landingOverlay;
+    if (this.disposed || (current?.top === overlay?.top && current?.formTop === overlay?.formTop && current?.formLeft === overlay?.formLeft)) return;
+    this.landingOverlay = overlay;
+    this.refreshLandingView();
+  }
+
+  private refreshLandingView(): void {
+    const fitted = this.landingFits;
+    this.fitLandingView();
+    if (fitted === this.landingFits && this.landingView.equals(this.landingTarget)) return;
+    if (this.compiling) this.applyLandingView(1);
+    this.requestFrame();
+  }
+
+  private fitLandingView(): void {
+    this.landingFits = true;
+    this.landingTarget.set(0, 0, 1);
+    if (!this.landingOverlay || !this.heroDisplay || !this.idle()) return;
+    const { width, height, x, y } = this.container.getBoundingClientRect();
+    if (width === 0 || height === 0) return;
+    const overlay = this.landingOverlay;
+    // Allow room around the platter for the resting camera's pointer parallax.
+    const margin = 10 + 0.016 * Math.min(width, height);
+    const top = overlay.top - y + margin;
+    const above = { right: width - margin, bottom: overlay.formTop - y - margin };
+    const beside = { right: overlay.formLeft - x - margin, bottom: height - margin };
+
+    const L = this.layout;
+    const camera = new THREE.PerspectiveCamera(L.fov, this.camera.aspect, this.camera.near, this.camera.far);
+    const dist = this.layoutDistance();
+    camera.position.copy(L.target).add(new THREE.Vector3(0, Math.sin(L.pitch) * dist, Math.cos(L.pitch) * dist));
+    camera.lookAt(L.target);
+    camera.updateMatrixWorld();
+    const projected = new THREE.Box2();
+    const point = new THREE.Vector3(), pixel = new THREE.Vector2();
+    const { min, max } = this.heroBounds;
+    for (const bx of [min.x, max.x]) for (const by of [min.y, max.y]) for (const bz of [min.z, max.z]) {
+      point.set(bx, by, bz).multiplyScalar(this.heroDisplay.scale.x);
+      point.x += this.heroGroup.position.x;
+      point.y += COUNTER_Y;
+      point.z += this.heroGroup.position.z;
+      point.project(camera);
+      projected.expandByPoint(pixel.set((1 + point.x) * width / 2, (1 - point.y) * height / 2));
+    }
+    const size = projected.getSize(new THREE.Vector2());
+    const center = projected.getCenter(new THREE.Vector2());
+    const zoomAbove = Math.min((above.right - margin) / size.x, (above.bottom - top) / size.y);
+    const zoomBeside = Math.min((beside.right - margin) / size.x, (beside.bottom - top) / size.y);
+    const available = zoomAbove >= zoomBeside ? above : beside;
+    const zoom = Math.min(1, Math.max(zoomAbove, zoomBeside));
+    this.landingFits = zoom >= 0.25;
+    if (!this.landingFits) return;
+    const halfWidth = size.x * zoom / 2, halfHeight = size.y * zoom / 2;
+    const centerX = THREE.MathUtils.clamp(center.x, margin + halfWidth, available.right - halfWidth);
+    const centerY = THREE.MathUtils.clamp(center.y, top + halfHeight, available.bottom - halfHeight);
+    this.landingTarget.set((center.x - centerX / zoom) / width, (center.y - centerY / zoom) / height, zoom);
+  }
+
+  private applyLandingView(blend: number): void {
+    const view = this.landingView, target = this.landingTarget;
+    if (view.equals(target)) return;
+    view.lerp(target, blend);
+    if (view.distanceToSquared(target) < 1e-8) view.copy(target);
+    else this.cameraMoving = true;
+    if (view.x === 0 && view.y === 0 && view.z === 1) this.camera.clearViewOffset();
+    else {
+      const aspect = this.camera.aspect;
+      this.camera.setViewOffset(aspect, 1, view.x * aspect, view.y, aspect / view.z, 1 / view.z);
+    }
+  }
+
   private computeLayout(): Layout {
     const aspect = this.camera.aspect || 1.6;
-    const portrait = aspect < 0.9;
+    const portrait = aspect <= 0.9;
     const nearZ = BELT_R; // own tray centre line
     const counterZ = BELT_R + BELT_W / 2 + 0.14;
     if (this.idle()) {
+      const blend = this.portraitLandingBlend();
+      const stacked = blend !== null;
+      const compactness = 1 - (blend ?? 1);
+      const fov = stacked ? 60 : 50, halfWidth = stacked ? 1.7 : 2.6;
+      // Frame the serving counter above the form and below the headline.
+      const target = stacked
+        ? new THREE.Vector3(0, -0.2 * compactness, BELT_R + COUNTER_OUTER + 0.1 + 0.26 * compactness)
+        : new THREE.Vector3(0, 0.75, counterZ + 0.55);
+      const height = this.container.clientHeight || window.innerHeight;
+      const framingWidth = THREE.MathUtils.lerp(390, 320, compactness);
+      const dist = stacked ? Math.max(4.2, halfWidth * height / (framingWidth * Math.tan(THREE.MathUtils.degToRad(fov / 2)))) : 4.6;
       return {
-        target: new THREE.Vector3(0, portrait ? 0.45 : 0.75, counterZ + 0.55),
-        pitch: portrait ? 0.72 : 0.3,
-        fov: portrait ? 60 : 50,
-        dist: portrait ? 4.2 : 4.6,
-        halfWidth: portrait ? 1.7 : 2.6,
+        target,
+        pitch: stacked ? 0.72 : 0.3,
+        fov,
+        dist,
+        halfWidth,
         plateAt: new THREE.Vector3(-2.2, 0, counterZ + 1.0),
         plateYaw: 0.1,
         plateCols: 6,
@@ -3372,8 +3545,7 @@ export class SushiScene {
         fov: 60,
         dist: 4.6,
         halfWidth: 1.72,
-        // Five slim columns at 0.8 scale keep the whole figure (head included) in frame and leave room for the
-        // dessert column without a fourth row.
+        // Five slim columns at 0.8 scale fit the platter and the dessert column without a fourth row.
         plateAt: new THREE.Vector3(0.22, 0, counterZ + 0.72),
         plateYaw: 0,
         plateCols: 5,
@@ -3397,7 +3569,7 @@ export class SushiScene {
     };
   }
 
-  private applyCamera(blend: number): void {
+  private layoutDistance(): number {
     const L = this.layout;
     const aspect = this.camera.aspect || 1.6;
     const half = THREE.MathUtils.degToRad(L.fov / 2);
@@ -3406,7 +3578,13 @@ export class SushiScene {
     // the ceiling: it stops a metre inside both (the own tray may then be cropped at the sides). Home and seat framings
     // both stay inside the room, so the glide between them does too.
     const inside = Math.min((FRONT_Z - 1 - L.target.z) / Math.cos(L.pitch), (CEILING_Y - 1 - L.target.y) / Math.sin(L.pitch));
-    const dist = Math.min(this.frameDistance(Math.max(L.dist, fitDist)), inside);
+    return Math.min(this.frameDistance(Math.max(L.dist, fitDist)), inside);
+  }
+
+  private applyCamera(blend: number): void {
+    const L = this.layout;
+    const dist = this.layoutDistance();
+    this.applyLandingView(blend);
     const pos = new THREE.Vector3(L.target.x + this.parallax.x * 0.25, L.target.y + Math.sin(L.pitch) * dist + this.parallax.y * 0.12, L.target.z + Math.cos(L.pitch) * dist);
     if (this.camPos.distanceToSquared(pos) > 1e-7 || this.camLook.distanceToSquared(L.target) > 1e-7) this.cameraMoving = true;
     this.camPos.lerp(pos, blend);
@@ -3433,7 +3611,7 @@ export class SushiScene {
     const h = this.renderer.domElement.clientHeight || window.innerHeight;
     const limit = -1 + (2 * DOCK_PX) / h;
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(L.fov / 2));
-    const near = this.frameV.set(L.plateAt.x, MAT_TOP + PLATEAU_Y, this.plateFront - 0.12);
+    const near = this.frameV.set(L.plateAt.x, MAT_TOP + PLATTER_WELL_Y, this.plateFront - 0.12);
     const ndcY = (d: number): number => {
       const cy = L.target.y + Math.sin(L.pitch) * d, cz = L.target.z + Math.cos(L.pitch) * d;
       // Camera basis for a pitch-only look at the target: forward f = -(0, sin, cos), up u = (0, cos, -sin).
@@ -3442,8 +3620,8 @@ export class SushiScene {
       const up = dy * Math.cos(L.pitch) - dz * Math.sin(L.pitch);
       return forward > 0 ? up / forward / tanHalf : -Infinity;
     };
-    // And its right end stays on screen (portrait, where the figure fills the width).
-    const right = this.frameR.set(this.plateRight, MAT_TOP + PLATEAU_Y, this.plateFront);
+    // Keep the platter's right edge in the portrait frame.
+    const right = this.frameR.set(this.plateRight, MAT_TOP + PLATTER_WELL_Y, this.plateFront);
     const aspect = this.camera.aspect || 1;
     const ndcX = (d: number): number => {
       const cy = L.target.y + Math.sin(L.pitch) * d, cz = L.target.z + Math.cos(L.pitch) * d;
@@ -3469,6 +3647,8 @@ export class SushiScene {
       this.camera.fov = this.layout.fov;
       this.camera.updateProjectionMatrix();
       this.placeOwnPlate();
+      this.fitLandingView();
+      if (!idleNow) this.applyLandingView(1);
       this.shadowsStale = true;
     }
     // Seated, the player looks around themselves (see look.ts): the pointer no longer sways the camera.

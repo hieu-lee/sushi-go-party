@@ -2,11 +2,10 @@
  * Restaurant set dressing for the seated kaiten scene (`scene.ts` owns gameplay, animation and picking).
  *
  * - World constants and the stadium (oval) geometry shared with the belt logic.
- * - Body-form ceramics: stylised reclining adult figures in glazed ceramic, meshed from signed distance fields with
- *   naive surface nets. Serving plateaus are exact planes, so dishes always rest on a flat glazed surface.
+ * - Footed stoneware, drawn glazes and hand-shaped tableware.
  * - A static batcher that merges set pieces per material (few draw calls for a richly detailed room).
  * - `RestaurantKit` caches and owns every set-dressing geometry, material and texture; `dispose()` frees them.
- * - Builders for the warm environment map, lights, layered architecture, counter, belt channel and chef island.
+ * - Builders for lantern lighting, layered architecture, the counter, belt channel and chef island.
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -38,7 +37,8 @@ const ISLAND_TOP = COUNTER_Y + 0.02;
 export const PALETTE = { emerald: '#1f5e4f', ivory: '#f5eedd', coral: '#d9603f', wood: '#d9b48a', cream: '#efe4cc' } as const;
 
 /** Lantern positions (x, y, z, glaze). Those in SHADOW_LANTERNS and FILL_LANTERNS carry real lights. */
-const LANTERNS: readonly (readonly [number, number, number, string])[] = [
+type PaperColor = typeof PALETTE.ivory | typeof PALETTE.coral;
+const LANTERNS: readonly (readonly [number, number, number, PaperColor])[] = [
   [-4.6, 3.3, -0.8, PALETTE.coral], [0, 3.55, -2.2, PALETTE.ivory], [4.6, 3.3, -0.8, PALETTE.coral],
   [-7.2, 3.9, -6.5, PALETTE.ivory], [7.2, 3.9, -6.5, PALETTE.ivory], [-2.5, 4.1, -7.4, PALETTE.coral], [2.5, 4.1, -7.4, PALETTE.coral],
   [-7.4, 3.6, 3.2, PALETTE.coral], [7.4, 3.6, 3.2, PALETTE.coral],
@@ -78,34 +78,61 @@ export function woodGrain(base: string, dark: string, light: string, seed: numbe
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, w, h);
     const r = rng(seed);
-    for (let i = 0; i < 140; i++) {
-      ctx.strokeStyle = r() > 0.5 ? dark : light;
-      ctx.globalAlpha = 0.18 + r() * 0.3;
-      ctx.lineWidth = 0.8 + r() * 2.4;
-      const y = r() * h;
-      const amp = 2 + r() * 6;
-      const f = 0.004 + r() * 0.01;
+    const count = Math.max(1, planks);
+    const board = h / count;
+    for (let i = 0; i < count; i++) {
+      const y0 = i * board;
+      ctx.save();
       ctx.beginPath();
-      for (let x = 0; x <= w; x += 8) {
-        const yy = y + Math.sin(x * f + i) * amp + Math.sin(x * f * 3.1) * amp * 0.3;
-        if (x === 0) ctx.moveTo(x, yy);
-        else ctx.lineTo(x, yy);
+      ctx.rect(0, y0, w, board);
+      ctx.clip();
+      ctx.fillStyle = i % 2 ? light : dark;
+      ctx.globalAlpha = planks ? r() * 0.15 : 0.03;
+      ctx.fillRect(0, y0, w, board);
+
+      const knotX = w * (0.23 + r() * 0.54);
+      const knotY = y0 + board * (0.3 + r() * 0.4);
+      const knotWidth = w * (0.035 + r() * 0.025);
+      const curl = 0.5 + r() * 3;
+      const fibers = Math.max(28, Math.round(board * 0.95));
+      for (let j = 0; j < fibers; j++) {
+        const y = y0 + r() * board;
+        const dy = y - knotY;
+        const warp = Math.sign(dy) * board * 0.17 * Math.exp(-Math.abs(dy) / (board * 0.13));
+        const wave = (0.014 + r() * 0.026) * board;
+        ctx.strokeStyle = r() > 0.57 ? light : dark;
+        ctx.globalAlpha = 0.08 + r() * 0.19;
+        ctx.lineWidth = 0.35 + r() ** 2 * 2.1;
+        ctx.beginPath();
+        for (let k = 0; k <= 48; k++) {
+          const x = (k / 48) * w;
+          const theta = (k / 48) * Math.PI * 2;
+          const grain = Math.sin(theta + curl + y * 0.085) + 0.28 * Math.sin(theta * 3 - y * 0.12);
+          const dx = (x - knotX) / knotWidth;
+          ctx.lineTo(x, y + wave * grain + warp * Math.exp(-dx * dx));
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
-    }
-    for (let i = 0; i < 6; i++) {
-      ctx.globalAlpha = 0.25;
-      ctx.fillStyle = dark;
-      ctx.beginPath();
-      ctx.ellipse(r() * w, r() * h, 6 + r() * 10, 2 + r() * 3, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.strokeStyle = dark;
+      for (let j = 1; j <= 3; j++) {
+        ctx.globalAlpha = 0.26 - j * 0.04;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.ellipse(knotX, knotY, knotWidth * j * 0.37, board * j * 0.026, -0.055, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     if (planks > 0) {
-      ctx.globalAlpha = 0.5;
+      ctx.save();
+      ctx.globalAlpha = 0.46;
       ctx.fillStyle = dark;
-      for (let i = 1; i < planks; i++) ctx.fillRect(0, (i * h) / planks - 1, w, 2);
+      for (let i = 0; i < count; i++) ctx.fillRect(0, i * board, w, 1.2);
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = light;
+      for (let i = 0; i < count; i++) ctx.fillRect(0, i * board + 1.2, w, 0.8);
+      ctx.restore();
     }
-    ctx.globalAlpha = 1;
   };
 }
 
@@ -201,330 +228,22 @@ function tf(x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy 
 const lathe = (profile: readonly (readonly [number, number])[], segments = 32): THREE.LatheGeometry =>
   new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 
-/* ------------------------------------------------------------------------------------------------
- * Signed distance sculpting (naive surface nets)
- * ---------------------------------------------------------------------------------------------- */
-
-type Vec3 = readonly [number, number, number];
-type Field = (x: number, y: number, z: number) => number;
-/** Vertex glaze: write a linear-space colour for a surface point with unit normal (nx, ny, nz). */
-type Paint = (x: number, y: number, z: number, nx: number, ny: number, nz: number, out: THREE.Color) => void;
-
-interface Bounds {
-  readonly lo: Vec3;
-  readonly hi: Vec3;
-}
-
-/** Sculpting primitives with conservative bounds (used to skip far parts when blending). Data, not closures, so the
- * blend loop stays monomorphic. */
-type Part =
-  | (Bounds & { readonly kind: 'capsule'; readonly a: Vec3; readonly d: Vec3; readonly dd: number; readonly ra: number; readonly rb: number })
-  | (Bounds & { readonly kind: 'ellipsoid'; readonly c: Vec3; readonly r: Vec3; readonly cy: number; readonly sy: number; readonly cp: number; readonly sp: number })
-  | (Bounds & { readonly kind: 'field'; readonly f: Field });
-
-function smin(a: number, b: number, k: number): number {
-  const h = Math.max(k - Math.abs(a - b), 0) / k;
-  return Math.min(a, b) - h * h * k * 0.25;
-}
-
-const smax = (a: number, b: number, k: number): number => -smin(-a, -b, k);
-
-/** Tapered capsule (round cone approximation) from a (radius ra) to b (radius rb). */
-function capsule(a: Vec3, b: Vec3, ra: number, rb = ra): Part {
-  const d: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-  const r = Math.max(ra, rb);
-  return {
-    kind: 'capsule', a, d, dd: Math.max(1e-9, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), ra, rb,
-    lo: [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.min(a[2], b[2]) - r],
-    hi: [Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r, Math.max(a[2], b[2]) + r],
-  };
-}
-
-/** Ellipsoid (bound approximation) at c with radii r, rotated by pitch `rotX` then yaw `rotY`. */
-function ellipsoid(c: Vec3, r: Vec3, rotX = 0, rotY = 0): Part {
-  const m = Math.max(r[0], r[1], r[2]);
-  return {
-    kind: 'ellipsoid', c, r, cy: Math.cos(rotY), sy: Math.sin(rotY), cp: Math.cos(rotX), sp: Math.sin(rotX),
-    lo: [c[0] - m, c[1] - m, c[2] - m],
-    hi: [c[0] + m, c[1] + m, c[2] + m],
-  };
-}
-
-const fieldPart = (f: Field, lo: Vec3, hi: Vec3): Part => ({ kind: 'field', f, lo, hi });
-
-function evalPart(p: Part, x: number, y: number, z: number): number {
-  switch (p.kind) {
-    case 'capsule': {
-      const px = x - p.a[0], py = y - p.a[1], pz = z - p.a[2];
-      const h = Math.min(1, Math.max(0, (px * p.d[0] + py * p.d[1] + pz * p.d[2]) / p.dd));
-      const dx = px - p.d[0] * h, dy = py - p.d[1] * h, dz = pz - p.d[2] * h;
-      return Math.sqrt(dx * dx + dy * dy + dz * dz) - (p.ra + (p.rb - p.ra) * h);
-    }
-    case 'ellipsoid': {
-      const px = x - p.c[0], py = y - p.c[1], pz = z - p.c[2];
-      const qx = p.cy * px - p.sy * pz;
-      const qz = p.sy * px + p.cy * pz;
-      const ax = qx / p.r[0], ay = (p.cp * py + p.sp * qz) / p.r[1], az = (-p.sp * py + p.cp * qz) / p.r[2];
-      const k0 = Math.sqrt(ax * ax + ay * ay + az * az);
-      const bx = ax / p.r[0], by = ay / p.r[1], bz = az / p.r[2];
-      const k1 = Math.sqrt(bx * bx + by * by + bz * bz);
-      return k1 > 1e-9 ? (k0 * (k0 - 1)) / k1 : -Math.min(p.r[0], p.r[1], p.r[2]);
-    }
-    case 'field':
-      return p.f(x, y, z);
-    default: {
-      const exhaustive: never = p;
-      return exhaustive;
-    }
+/** Smooth over the duplicate vertices at a full lathe's texture seam. */
+export function recomputeLatheNormals(geometry: THREE.LatheGeometry): void {
+  geometry.computeVertexNormals();
+  const normals = geometry.getAttribute('normal');
+  const rows = geometry.parameters.points.length;
+  const seam = normals.count - rows;
+  const normal = new THREE.Vector3(), last = new THREE.Vector3();
+  for (let i = 0; i < rows; i++) {
+    normal.fromBufferAttribute(normals, i).add(last.fromBufferAttribute(normals, seam + i)).normalize();
+    normals.setXYZ(i, normal.x, normal.y, normal.z);
+    normals.setXYZ(seam + i, normal.x, normal.y, normal.z);
   }
-}
-
-/**
- * A sculpture: parts smooth-unioned with blend radius `k`, then `clip` applied to the distance (a flat foot, or a
- * hard-unioned feature that must not blend). `clip` is evaluated everywhere; parts only near their bounds.
- */
-interface Sculpt {
-  readonly parts: readonly Part[];
-  readonly k: number;
-  readonly clip: (d: number, x: number, y: number, z: number) => number;
-}
-
-const FAR = 1e3;
-
-function evalSculpt(list: readonly Part[], s: Sculpt, x: number, y: number, z: number): number {
-  let d = FAR;
-  for (let i = 0; i < list.length; i++) {
-    const part = list[i];
-    if (!part) continue;
-    const v = evalPart(part, x, y, z);
-    d = i === 0 ? v : smin(d, v, s.k);
-  }
-  return s.clip(d, x, y, z);
-}
-
-/** Parts whose bounds come within `margin` of the box [lo, hi]. */
-function partsNear(parts: readonly Part[], lo: Vec3, hi: Vec3, margin: number): Part[] {
-  return parts.filter((p) => p.lo[0] <= hi[0] + margin && p.hi[0] >= lo[0] - margin && p.lo[1] <= hi[1] + margin && p.hi[1] >= lo[1] - margin && p.lo[2] <= hi[2] + margin && p.hi[2] >= lo[2] - margin);
-}
-
-/** Rounded vertical extrusion of a 2D plan field between y = 0 and y = h (flat top and bottom, edge radius r). */
-function extrude(plan: (x: number, z: number) => number, h: number, r: number, footInset: number): Field {
-  return (x, y, z) => {
-    const d2 = plan(x, z) + footInset * smoothstep(h, 0, y);
-    const qx = d2 + r;
-    const qy = Math.abs(y - h / 2) - h / 2 + r;
-    const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-    return Math.min(Math.max(qx, qy), 0) + Math.sqrt(ox * ox + oy * oy) - r;
-  };
-}
-
-const EDGE_A = [0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3];
-const EDGE_B = [1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7];
-const BLOCK = 4;
-/** Assumed bound on |grad field| for skipping far blocks (smooth blends and the foot taper stay below this). */
-const LIPSCHITZ = 2;
-
-/**
- * Mesh the zero set of `field` inside [lo, hi] with cells of size `cell` (naive surface nets). Blocks of nodes far from
- * the surface are filled from one sample. Each vertex takes one Newton step onto the surface and a field-gradient
- * normal; `paint` adds vertex colours.
- */
-function meshField(sculpt: Sculpt, lo: Vec3, hi: Vec3, cell: Vec3, paint?: Paint): THREE.BufferGeometry {
-  const [sx, sy, sz] = cell;
-  const nx = Math.ceil((hi[0] - lo[0]) / sx) + 1;
-  const ny = Math.ceil((hi[1] - lo[1]) / sy) + 1;
-  const nz = Math.ceil((hi[2] - lo[2]) / sz) + 1;
-  const nxy = nx * ny;
-  const values = new Float32Array(nxy * nz);
-  const half = (BLOCK - 1) / 2;
-  const diag = Math.sqrt(sx * sx + sy * sy + sz * sz);
-  const skip = LIPSCHITZ * (Math.sqrt((half * sx) ** 2 + (half * sy) ** 2 + (half * sz) ** 2) + Math.max(sx, sy, sz));
-  // Each block blends only the parts near it: exact within a few cells of the surface, sign-correct everywhere.
-  const margin = sculpt.k + 4 * diag;
-  const bnx = Math.ceil(nx / BLOCK), bny = Math.ceil(ny / BLOCK);
-  const blockParts: Part[][] = [];
-  const blockOf = (i: number, j: number, k: number): Part[] => blockParts[Math.floor(i / BLOCK) + bnx * (Math.floor(j / BLOCK) + bny * Math.floor(k / BLOCK))] ?? [];
-  for (let bk = 0; bk < nz; bk += BLOCK) {
-    for (let bj = 0; bj < ny; bj += BLOCK) {
-      for (let bi = 0; bi < nx; bi += BLOCK) {
-        const k1 = Math.min(nz, bk + BLOCK), j1 = Math.min(ny, bj + BLOCK), i1 = Math.min(nx, bi + BLOCK);
-        const list = partsNear(sculpt.parts, [lo[0] + bi * sx, lo[1] + bj * sy, lo[2] + bk * sz], [lo[0] + (i1 - 1) * sx, lo[1] + (j1 - 1) * sy, lo[2] + (k1 - 1) * sz], margin);
-        blockParts.push(list);
-        // Always evaluate (an empty list still applies `clip`, which may add hard-unioned features).
-        const centre = evalSculpt(list, sculpt, lo[0] + (bi + half) * sx, lo[1] + (bj + half) * sy, lo[2] + (bk + half) * sz);
-        const far = Math.abs(centre) > skip;
-        for (let k = bk; k < k1; k++) {
-          for (let j = bj; j < j1; j++) {
-            const row = nx * j + nxy * k;
-            for (let i = bi; i < i1; i++) values[row + i] = far ? centre : evalSculpt(list, sculpt, lo[0] + i * sx, lo[1] + j * sy, lo[2] + k * sz);
-          }
-        }
-      }
-    }
-  }
-  const cnx = nx - 1, cny = ny - 1, cnz = nz - 1;
-  const cellVertex = new Int32Array(cnx * cny * cnz).fill(-1);
-  const pos: number[] = [];
-  const cellBlock: Part[][] = [];
-  const corner = new Float32Array(8);
-  const offsets = [0, 1, nx, nx + 1, nxy, nxy + 1, nxy + nx, nxy + nx + 1];
-  for (let k = 0; k < cnz; k++) {
-    for (let j = 0; j < cny; j++) {
-      for (let i = 0; i < cnx; i++) {
-        const base = i + nx * j + nxy * k;
-        let mask = 0;
-        for (let c = 0; c < 8; c++) {
-          const v = values[base + (offsets[c] ?? 0)] ?? 1;
-          corner[c] = v;
-          if (v < 0) mask |= 1 << c;
-        }
-        if (mask === 0 || mask === 255) continue;
-        let ax = 0, ay = 0, az = 0, n = 0;
-        for (let e = 0; e < 12; e++) {
-          const c0 = EDGE_A[e] ?? 0, c1 = EDGE_B[e] ?? 0;
-          const v0 = corner[c0] ?? 0, v1 = corner[c1] ?? 0;
-          if (v0 < 0 === v1 < 0) continue;
-          const t = v0 / (v0 - v1);
-          const x0 = c0 & 1, y0 = (c0 >> 1) & 1, z0 = (c0 >> 2) & 1;
-          ax += x0 + ((c1 & 1) - x0) * t;
-          ay += y0 + (((c1 >> 1) & 1) - y0) * t;
-          az += z0 + (((c1 >> 2) & 1) - z0) * t;
-          n++;
-        }
-        cellVertex[i + cnx * (j + cny * k)] = pos.length / 3;
-        cellBlock.push(blockOf(i, j, k));
-        pos.push(lo[0] + (i + ax / n) * sx, lo[1] + (j + ay / n) * sy, lo[2] + (k + az / n) * sz);
-      }
-    }
-  }
-  const count = pos.length / 3;
-  const positions = new Float32Array(pos);
-  const normals = new Float32Array(count * 3);
-  const colors = paint ? new Float32Array(count * 3) : null;
-  const e = Math.min(sx, sy, sz) * 0.35;
-  const maxStep = Math.min(sx, sy, sz) * 0.35;
-  const color = new THREE.Color();
-  for (let v = 0; v < count; v++) {
-    const o = v * 3;
-    const list = cellBlock[v] ?? [];
-    const field = (fx: number, fy: number, fz: number): number => evalSculpt(list, sculpt, fx, fy, fz);
-    let x = positions[o] ?? 0, y = positions[o + 1] ?? 0, z = positions[o + 2] ?? 0;
-    const gx = field(x + e, y, z) - field(x - e, y, z);
-    const gy = field(x, y + e, z) - field(x, y - e, z);
-    const gz = field(x, y, z + e) - field(x, y, z - e);
-    const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
-    const f = field(x, y, z);
-    const grad = gl / (2 * e);
-    const step = Math.max(-maxStep, Math.min(maxStep, f / grad));
-    x -= (gx / gl) * step;
-    y -= (gy / gl) * step;
-    z -= (gz / gl) * step;
-    positions[o] = x;
-    positions[o + 1] = y;
-    positions[o + 2] = z;
-    normals[o] = gx / gl;
-    normals[o + 1] = gy / gl;
-    normals[o + 2] = gz / gl;
-    if (paint && colors) {
-      paint(x, y, z, gx / gl, gy / gl, gz / gl, color);
-      colors[o] = color.r;
-      colors[o + 1] = color.g;
-      colors[o + 2] = color.b;
-    }
-  }
-  const index: number[] = [];
-  const cellAt = (i: number, j: number, k: number): number => cellVertex[i + cnx * (j + cny * k)] ?? -1;
-  const P = (i: number, c: number): number => positions[i * 3 + c] ?? 0;
-  const N = (i: number, c: number): number => normals[i * 3 + c] ?? 0;
-  /** Triangle (p, q, r) faces the same way as its vertex normals (not folded by the projection step). */
-  const facesOut = (p: number, q: number, r: number): boolean => {
-    const ux = P(q, 0) - P(p, 0), uy = P(q, 1) - P(p, 1), uz = P(q, 2) - P(p, 2);
-    const vx = P(r, 0) - P(p, 0), vy = P(r, 1) - P(p, 1), vz = P(r, 2) - P(p, 2);
-    const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
-    return fx * (N(p, 0) + N(q, 0) + N(r, 0)) + fy * (N(p, 1) + N(q, 1) + N(r, 1)) + fz * (N(p, 2) + N(q, 2) + N(r, 2)) > 0;
-  };
-  // The four cells around a grid edge are passed in an order whose winding faces +axis (checked per axis in the
-  // calls below), so orientation comes from the grid topology alone: flip when the inside is on the +axis side.
-  // Of the two diagonals, prefer one that leaves neither triangle folded, then the shorter one.
-  const quad = (a: number, b: number, c: number, d: number, outwardPositive: boolean): void => {
-    if (a < 0 || b < 0 || c < 0 || d < 0) return;
-    const q = outwardPositive ? b : d, s = outwardPositive ? d : b;
-    const d1x = P(a, 0) - P(c, 0), d1y = P(a, 1) - P(c, 1), d1z = P(a, 2) - P(c, 2);
-    const d2x = P(q, 0) - P(s, 0), d2y = P(q, 1) - P(s, 1), d2z = P(q, 2) - P(s, 2);
-    const splitAC = facesOut(a, q, c) && facesOut(a, c, s);
-    const splitQS = facesOut(a, q, s) && facesOut(q, c, s);
-    const shorterAC = d1x * d1x + d1y * d1y + d1z * d1z <= d2x * d2x + d2y * d2y + d2z * d2z;
-    if (splitAC === splitQS ? shorterAC : splitAC) index.push(a, q, c, a, c, s);
-    else index.push(a, q, s, q, c, s);
-  };
-  for (let k = 0; k < nz; k++) {
-    for (let j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
-        const node = i + nx * j + nxy * k;
-        const inside = (values[node] ?? 1) < 0;
-        // Cell orders: x edge (j,k),(j-1,k),(j-1,k-1),(j,k-1); y edge (i,k),(i,k-1),(i-1,k-1),(i-1,k);
-        // z edge (i,j),(i-1,j),(i-1,j-1),(i,j-1). Each winds counter-clockwise seen from +axis.
-        if (i < cnx && j > 0 && k > 0 && j < cny && k < cnz && inside !== (values[node + 1] ?? 1) < 0) {
-          quad(cellAt(i, j, k), cellAt(i, j - 1, k), cellAt(i, j - 1, k - 1), cellAt(i, j, k - 1), inside);
-        }
-        if (j < cny && i > 0 && k > 0 && i < cnx && k < cnz && inside !== (values[node + nx] ?? 1) < 0) {
-          quad(cellAt(i, j, k), cellAt(i, j, k - 1), cellAt(i - 1, j, k - 1), cellAt(i - 1, j, k), inside);
-        }
-        if (k < cnz && i > 0 && j > 0 && i < cnx && j < cny && inside !== (values[node + nxy] ?? 1) < 0) {
-          quad(cellAt(i, j, k), cellAt(i - 1, j, k), cellAt(i - 1, j - 1, k), cellAt(i, j - 1, k), inside);
-        }
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  if (colors) g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  g.setIndex(index);
-  g.computeBoundingBox();
-  g.computeBoundingSphere();
-  return g;
-}
-
-/**
- * Resize a platter mesh like a nine-slice: the plateau core scales, the rim, arms and hips translate with the edges,
- * and the head end (left of the plateau) keeps its shape. Normals are corrected for the core scaling.
- */
-function stretchPlatter(master: THREE.BufferGeometry, from: PlatterSize, to: PlatterSize): THREE.BufferGeometry {
-  const g = master.clone();
-  const a0 = from.width / 2, b0 = from.depth / 2;
-  const cx0 = a0 - 0.2, cx1 = to.width / 2 - 0.2, cz0 = b0 - 0.15, cz1 = to.depth / 2 - 0.15;
-  const sx = cx1 / cx0, sz = cz1 / cz0;
-  const remap = (v: number, c0: number, c1: number, scale: number): number => (v < -c0 ? v - (c1 - c0) : v > c0 ? v + (c1 - c0) : v * scale);
-  // The head end blends from rigid (w = 0) to the stretched plateau (w = 1) over [w0, w1].
-  const w0 = -a0 - 0.2, w1 = -a0;
-  const p = g.getAttribute('position');
-  const n = g.getAttribute('normal');
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), z = p.getZ(i);
-    const t = Math.min(1, Math.max(0, (x - w0) / (w1 - w0)));
-    const w = t * t * (3 - 2 * t);
-    const dw = (6 * t * (1 - t)) / (w1 - w0);
-    const zc = remap(z, cz0, cz1, sz);
-    p.setXYZ(i, remap(x, cx0, cx1, sx), p.getY(i), z + (zc - z) * w);
-    // Normals transform by the inverse transpose of the map's Jacobian (x scale, z scale and the x-z shear).
-    const jx = Math.abs(x) < cx0 ? sx : 1;
-    const jz = 1 + ((Math.abs(z) < cz0 ? sz : 1) - 1) * w;
-    const jxz = (zc - z) * dw;
-    const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
-    const ux = nx / jx - (nz * jxz) / (jx * jz), uz = nz / jz;
-    const len = Math.sqrt(ux * ux + ny * ny + uz * uz) || 1;
-    n.setXYZ(i, ux / len, ny / len, uz / len);
-  }
-  p.needsUpdate = true;
-  n.needsUpdate = true;
-  g.computeBoundingBox();
-  g.computeBoundingSphere();
-  return g;
 }
 
 /* ------------------------------------------------------------------------------------------------
- * Body-form ceramics
+ * Glazed ceramics
  * ---------------------------------------------------------------------------------------------- */
 
 const GLAZE = {
@@ -534,6 +253,7 @@ const GLAZE = {
   emeraldPool: new THREE.Color('#123f35'),
   coral: new THREE.Color('#d9603f'),
   celadon: new THREE.Color('#b4cdbd'),
+  ochre: new THREE.Color('#c39b70'),
 };
 
 const gauss = (t: number): number => Math.exp(-t * t);
@@ -558,180 +278,113 @@ function mottle(x: number, z: number, out: THREE.Color): void {
   out.lerp(GLAZE.ivoryWarm, n * 0.55);
 }
 
-/** Emerald hair over the side of a head centred at `c` facing away from `dir`; the face stays ivory. Soft edge. */
-function hairGlaze(x: number, y: number, z: number, c: Vec3, r: number, dir: Vec3, out: THREE.Color, color = GLAZE.emerald): void {
-  const dx = x - c[0], dy = y - c[1], dz = z - c[2];
-  if (dx * dx + dy * dy + dz * dz > r * r * 2.1) return;
-  const t = (dx * dir[0] + dy * dir[1] + dz * dir[2]) / r + 0.12 * Math.sin(Math.atan2(dz, dx) * 3 + 1.3);
-  out.lerp(color, smoothstep(-0.18, 0.22, t));
-}
+/** Height of the flat well on each serving platter. */
+export const PLATTER_WELL_Y = 0.07;
 
-/** Soft glaze region: lerp towards `color` inside the ellipsoid (c, r), fading over its outer 30%. */
-function glazeBlob(x: number, y: number, z: number, c: Vec3, r: Vec3, color: THREE.Color, out: THREE.Color): void {
-  const d = Math.sqrt(((x - c[0]) / r[0]) ** 2 + ((y - c[1]) / r[1]) ** 2 + ((z - c[2]) / r[2]) ** 2);
-  if (d < 1.3) out.lerp(color, smoothstep(1.3, 0.9, d));
-}
-
-/** Wrist bangle: a short coral band across a forearm at `w` (forearm runs along x). */
-function bangle(x: number, y: number, z: number, w: Vec3, out: THREE.Color): void {
-  if (Math.abs(x - w[0]) < 0.03 && Math.hypot(y - w[1], z - w[2]) < 0.12) out.copy(GLAZE.coral);
-}
-
-/**
- * Reclining figure platter: a flat glazed serving plateau (top at `height`) whose outline swells into shoulders, waist
- * and hips. With `head` (the own plate), the head rests on its side on a bed of hair beyond the left (-x) end and the
- * near (+z) side carries the shoulder, arm and hip; the far side stays a nearly straight edge so the plate keeps the
- * old footprint towards the belt. Without `head` the piece is a symmetric torso fragment with a truncated neck. The
- * right (+x) end is a truncated thigh cleft inside the plateau footprint, so nothing reaches past the chopstick rest.
- */
-function torsoPlatter(size: PlatterSize, height: number, head: boolean, cell: Vec3): THREE.BufferGeometry {
-  const a = size.width / 2, b = size.depth / 2, H = height;
-  const bulge = head ? Math.min(0.15, 0.18 * b + 0.03) : 0.09;
-  const xs = -a + 0.16, xh = -a + size.width * 0.62;
-  const sw = 0.32, hw = Math.max(0.28, size.width * 0.15);
-  const farBulge = head ? 0.015 : bulge;
-  const plan = (x: number, z: number): number => {
-    const ts = (x - xs) / sw, th = (x - xh) / hw;
-    const gs = gauss(ts), gh = gauss(th);
-    const k = z >= 0 ? bulge : farBulge;
-    const half = b + k * 0.8 * gs + k * gh;
-    const slope = k * 0.8 * gs * (-2 * ts) / sw + k * gh * (-2 * th) / hw;
-    const side = (Math.abs(z) - half) / Math.sqrt(1 + slope * slope);
-    const shaped = smax(side, Math.abs(x) - a, 0.2);
-    const cx = x - (a + 0.04);
-    return smax(shaped, 0.085 - Math.sqrt(cx * cx + z * z), 0.05);
-  };
-  const reach = b + bulge + 0.12;
-  const hipR: Vec3 = [Math.min(0.34, size.width * 0.11), H * 0.5 + 0.028, bulge * 0.9];
-  const parts: Part[] = [fieldPart(extrude(plan, H, 0.026, 0.04), [-a - 0.05, -0.01, -reach], [a + 0.05, H + 0.01, reach])];
-  const headC: Vec3 = [-a - 0.31, 0.125, 0.03];
-  const bun: Vec3 = [-a - 0.47, 0.14, -0.06];
-  const comb: Vec3 = [-a - 0.44, 0.215, -0.05];
-  const wristNear: Vec3 = [xh - 0.2, 0.038, b + 0.1];
-  if (head) {
-    parts.push(
-      ellipsoid([-a + 0.03, 0.05, b + bulge * 0.45], [0.15, 0.08, 0.12]),
-      ellipsoid([xh, H * 0.45, b + bulge * 0.55], hipR),
-      // Neck, then the head resting on its side on a bed of flowing hair.
-      capsule([-a - 0.04, 0.06, 0], [-a - 0.2, 0.095, 0.02], 0.08, 0.072),
-      ellipsoid(headC, [0.17, 0.125, 0.14], 0, 0.25),
-      ellipsoid([-a - 0.44, 0.04, -0.06], [0.15, 0.04, 0.13], 0, -0.35),
-      ellipsoid(bun, [0.08, 0.075, 0.08]),
-      ellipsoid(comb, [0.06, 0.018, 0.024], 0, 0.5),
-      // The near arm rests along the front edge with the hand on the hip.
-      capsule([-a + 0.06, 0.062, b + 0.07], [-a + size.width * 0.3, 0.045, b + 0.09], 0.05, 0.036),
-      capsule([-a + size.width * 0.3, 0.045, b + 0.09], wristNear, 0.036, 0.03),
-      ellipsoid([xh - 0.08, 0.036, b + 0.085], [0.095, 0.026, 0.046], 0, -0.1),
-    );
-  } else {
-  }
-  // Opponent fragment: a truncated neck rooted inside the slab end below the plateau, joined with a hard union so the
-  // junction never lifts the plateau under the outermost opponent dish (3.5 cm from the slab end).
-  const neck = capsule([-a + 0.03, 0.03, 0], [-a - 0.24, 0.045, 0], 0.03, 0.07);
-  const neckCut = (x: number, y: number, z: number): number => smax(evalPart(neck, x, y, z), -a - 0.2 - x, 0.012);
-  const sculpt: Sculpt = { parts, k: 0.055, clip: (d, x, y, z) => smax(head ? d : Math.min(d, neckCut(x, y, z)), -y, 0.006) };
-  const hairDir: Vec3 = [-0.8, 0.15, -0.58];
-  const paint: Paint = (x, y, z, nx, _ny, _nz, out) => {
-    out.copy(GLAZE.ivory);
-    mottle(x, z, out);
-    dripGlaze(x, y, z, H * 0.42, out);
-    if (!head) {
-      if (x < -a - 0.18 && nx < -0.7) out.copy(GLAZE.coral);
-      return;
+/** Footed stoneware with a flat well and a rolled, hand-glazed lip. */
+function sushiPlatter({ width, depth }: PlatterSize): THREE.BufferGeometry {
+  const halfX = width / 2, halfZ = depth / 2, well = PLATTER_WELL_Y;
+  const positions: number[] = [], index: number[] = [];
+  const cornerSteps = 6, edgeSteps = 9;
+  const stride = 4 * (cornerSteps + edgeSteps);
+  const ring = (pad: number, y: number, scale = 1): void => {
+    // The long sides have a slimmer roll, so the rotated three-row platter stays on the counter.
+    const hw = halfX + pad, hd = halfZ + (pad <= 0.04 ? pad : 0.04 + (pad - 0.04) * 0.3);
+    const r = Math.min(0.118, hw * 0.4, hd * 0.4);
+    const corners = [[hw - r, hd - r], [-hw + r, hd - r], [-hw + r, -hd + r], [hw - r, -hd + r]];
+    const first = positions.length / 3;
+    const vertex = (x: number, z: number): void => {
+      const phase = Math.atan2(z / hd, x / hw);
+      const cut = 1 + 0.0028 * Math.sin(phase * 3 + 0.7) + 0.0015 * Math.sin(phase * 7);
+      const lip = Math.max(0, y - well) * 0.12 * Math.sin(phase * 5 + 0.8);
+      positions.push(x * cut * scale, y + lip, z * cut * scale);
+    };
+    for (const [corner, [cx, cz]] of corners.entries()) {
+      const a = corner * Math.PI / 2, b = a + Math.PI / 2;
+      for (let i = 0; i <= cornerSteps; i++) {
+        const angle = a + (b - a) * i / cornerSteps;
+        vertex(cx + r * Math.cos(angle), cz + r * Math.sin(angle));
+      }
+      const [nx, nz] = corners[(corner + 1) % corners.length];
+      for (let i = 1; i < edgeSteps; i++) {
+        const t = i / edgeSteps;
+        vertex(THREE.MathUtils.lerp(cx, nx, t) + r * Math.cos(b), THREE.MathUtils.lerp(cz, nz, t) + r * Math.sin(b));
+      }
     }
-    hairGlaze(x, y, z, headC, 0.15, hairDir, out);
-    glazeBlob(x, y, z, [-a - 0.44, 0.04, -0.06], [0.16, 0.07, 0.14], GLAZE.emerald, out);
-    glazeBlob(x, y, z, bun, [0.085, 0.08, 0.085], GLAZE.emerald, out);
-    glazeBlob(x, y, z, comb, [0.065, 0.026, 0.03], GLAZE.coral, out);
-    bangle(x, y, z, wristNear, out);
+    if (first === 0) return;
+    const prev = first - stride;
+    for (let i = 0; i < stride; i++) {
+      const next = (i + 1) % stride;
+      index.push(prev + i, first + i, prev + next, prev + next, first + i, first + next);
+    }
   };
-  const lo: Vec3 = [-a - 0.7, -0.02, -reach - 0.04];
-  const hi: Vec3 = [a + 0.08, head ? 0.32 : H + 0.08, reach + 0.04];
-  return meshField(sculpt, head ? lo : [-a - 0.3, -0.02, -reach], hi, cell, paint);
+
+  const profile = [
+    [-0.064, 0.008], [-0.058, 0], [-0.034, 0], [-0.024, 0.013],
+    [0.015, 0.023], [0.056, 0.042], [0.084, 0.072], [0.081, 0.089], [0.065, 0.097],
+    [0.052, 0.092], [0.044, 0.079], [0.04, well],
+  ];
+  for (const [pad, y] of profile) ring(pad, y);
+  ring(0.04, well, 0.78);
+  ring(0.04, well, 0.44);
+  const bottom = positions.length / 3, top = bottom + 1, last = bottom - stride;
+  positions.push(0, 0.008, 0, 0, well, 0);
+  for (let i = 0; i < stride; i++) {
+    const next = (i + 1) % stride;
+    index.push(bottom, i, next, top, last + next, last + i);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  paintGeometry(g, (x, y, z, out) => {
+    mottle(x, z, out.copy(GLAZE.ivory));
+    const brush = Math.sin(z * 17 + 0.6) * 0.044 + Math.sin(z * 35 + x * 6) * 0.018;
+    const end = smoothstep(0.74, 1.03, Math.abs(x) / halfX + brush + (x < 0 ? 0.052 : 0));
+    const lip = smoothstep(0.073, 0.096, y);
+    out.lerp(GLAZE.celadon, Math.max(end * 0.87, lip * 0.38));
+    out.lerp(GLAZE.emerald, end ** 2 * (0.64 + lip * 0.22));
+    out.lerp(GLAZE.ochre, (1 - smoothstep(0.012, 0.032, y)) * 0.83);
+  });
+  return g;
 }
 
-/**
- * Full reclining figure platter for the idle hero shot (unit scale, plateau top at HERO_PLATEAU): upper body propped on
- * the far elbow with the head raised, near arm resting along the front with the hand on the hip, one knee raised.
- */
-export const HERO_PLATEAU = 0.18;
-
-function heroFigure(cell: Vec3): THREE.BufferGeometry {
-  const H = HERO_PLATEAU;
-  const plan = (x: number, z: number): number => {
-    const th = (x - 0.5) / 0.38;
-    const gh = gauss(th);
-    const half = 0.6 + 0.16 * gh;
-    const slope = 0.16 * gh * (-2 * th) / 0.38;
-    const side = (Math.abs(z) - half) / Math.sqrt(1 + slope * slope);
-    const shaped = smax(side, Math.abs(x - 0.05) - 1.3, 0.26);
-    const cx = x - 1.42;
-    return smax(shaped, 0.12 - Math.sqrt(cx * cx + z * z), 0.06);
-  };
-  const headC: Vec3 = [-1.71, 0.71, 0.08];
-  const bun: Vec3 = [-1.83, 0.84, -0.03];
-  const comb: Vec3 = [-1.79, 0.93, 0.0];
-  const wristN: Vec3 = [0.2, 0.125, 0.8];
-  const wristF: Vec3 = [-0.45, 0.055, -0.82];
-  const parts: Part[] = [
-    fieldPart(extrude(plan, H, 0.06, 0.08), [-1.45, -0.01, -0.95], [1.55, H + 0.01, 0.95]),
-    // Shoulder girdle rising at the head end, propped on the far elbow; one smooth mass, no ball joints.
-    ellipsoid([-1.46, 0.25, 0], [0.26, 0.26, 0.66]),
-    capsule([-1.5, 0.42, 0.03], [-1.64, 0.56, 0.06], 0.11, 0.096),
-    ellipsoid(headC, [0.165, 0.205, 0.165], -0.15, 0.3),
-    ellipsoid(bun, [0.085, 0.08, 0.085]),
-    ellipsoid(comb, [0.07, 0.022, 0.028], 0, 0.5),
-    capsule([-1.48, 0.34, -0.55], [-1.08, 0.08, -0.78], 0.078, 0.058),
-    capsule([-1.08, 0.08, -0.78], wristF, 0.058, 0.05),
-    ellipsoid([-0.3, 0.045, -0.83], [0.14, 0.045, 0.065], 0, 0.15),
-    capsule([-1.48, 0.33, 0.56], [-0.7, 0.13, 0.8], 0.078, 0.058),
-    capsule([-0.7, 0.13, 0.8], wristN, 0.058, 0.05),
-    ellipsoid([0.37, 0.11, 0.78], [0.15, 0.046, 0.068], 0, -0.25),
-    ellipsoid([0.5, 0.1, 0.72], [0.42, 0.14, 0.15]),
-    ellipsoid([0.5, 0.1, -0.72], [0.42, 0.14, 0.15]),
-    capsule([1.25, 0.14, 0.25], [1.78, 0.5, 0.27], 0.2, 0.135),
-    capsule([1.78, 0.5, 0.27], [2.3, 0.085, 0.22], 0.12, 0.07),
-    ellipsoid([2.42, 0.055, 0.2], [0.16, 0.055, 0.075], 0, 0.15),
-    capsule([1.25, 0.12, -0.24], [1.86, 0.13, -0.28], 0.19, 0.13),
-    capsule([1.86, 0.13, -0.28], [2.38, 0.07, -0.22], 0.115, 0.068),
-    ellipsoid([2.5, 0.055, -0.2], [0.16, 0.055, 0.075], 0, -0.1),
+/** Glazed bridge rest with a shallow saddle under the sticks. */
+function chopstickRest(): THREE.BufferGeometry {
+  const profile = [
+    [-0.237, 0.03, 0.039, 0.083], [-0.223, 0.052, 0.015, 0.119], [-0.192, 0.072, 0, 0.132],
+    [-0.141, 0.079, 0, 0.124], [-0.092, 0.081, 0.011, 0.112], [-0.05, 0.083, 0.017, 0.104],
+    [0, 0.085, 0.02, 0.102], [0.05, 0.083, 0.017, 0.104], [0.094, 0.08, 0.012, 0.113],
+    [0.146, 0.076, 0, 0.122], [0.187, 0.069, 0, 0.129], [0.219, 0.049, 0.014, 0.114], [0.231, 0.029, 0.036, 0.082],
   ];
-  const sculpt: Sculpt = { parts, k: 0.1, clip: (d, _x, y) => smax(d, -y, 0.008) };
-  const hairDir: Vec3 = [-0.62, 0.62, -0.48];
-  const paint: Paint = (x, y, z, _nx, _ny, _nz, out) => {
-    out.copy(GLAZE.ivory);
-    mottle(x * 0.8, z * 0.8, out);
-    dripGlaze(x, y, z, 0.07, out);
-    // An emerald drape falls over the far hip and thigh.
-    const drape = -0.52 - 0.05 * Math.sin(x * 4) - 0.04 * Math.sin(x * 9 + 1);
-    if (x > 0.05 && x < 1.75 && y > 0.06) out.lerp(GLAZE.emerald, smoothstep(drape + 0.04, drape - 0.04, z));
-    // Pale celadon hair: on the landing the raised head sits behind the small DOM copy, which needs a light ground.
-    hairGlaze(x, y, z, headC, 0.18, hairDir, out, GLAZE.celadon);
-    glazeBlob(x, y, z, bun, [0.09, 0.085, 0.09], GLAZE.celadon, out);
-    glazeBlob(x, y, z, comb, [0.075, 0.03, 0.034], GLAZE.coral, out);
-    bangle(x, y, z, wristN, out);
-    bangle(x, y, z, wristF, out);
-  };
-  return meshField(sculpt, [-2.0, -0.02, -1.02], [2.72, 1.05, 1.02], cell, paint);
-}
-
-/** Tiny reclining figure chopstick rest lying along z: head, torso, a raised hip that carries the sticks, bent knees. */
-
-function figureRest(): THREE.BufferGeometry {
-  const parts: Part[] = [
-    ellipsoid([0, 0.07, 0], [0.058, 0.07, 0.1]),
-    capsule([0, 0.042, -0.13], [0, 0.05, 0.02], 0.042),
-    ellipsoid([0, 0.05, -0.19], [0.046, 0.045, 0.052], -0.3),
-    capsule([0, 0.05, 0.05], [0, 0.085, 0.13], 0.036, 0.03),
-    capsule([0, 0.085, 0.13], [0, 0.028, 0.21], 0.028, 0.022),
-  ];
-  const sculpt: Sculpt = { parts, k: 0.03, clip: (d, _x, y) => smax(d, -y, 0.004) };
-  const paint: Paint = (_x, y, z, _nx, _ny, _nz, out) => {
-    out.copy(GLAZE.coral);
-    if (z < -0.17 && y > 0.04 + (z + 0.2) * 0.4) out.copy(GLAZE.emerald);
-    if (y < 0.012) out.copy(GLAZE.emeraldPool);
-  };
-  return meshField(sculpt, [-0.08, -0.01, -0.26], [0.08, 0.17, 0.26], [0.009, 0.009, 0.009], paint);
+  const circle = 16, positions: number[] = [], index: number[] = [];
+  for (const [row, [z, width, base, top]] of profile.entries()) {
+    for (let i = 0; i < circle; i++) {
+      const angle = i * Math.PI * 2 / circle;
+      const f = Math.max(0, (Math.cos(angle) + 0.88) / 1.88);
+      positions.push(width * Math.sin(angle), THREE.MathUtils.lerp(base, top, f ** 0.69), z);
+      if (row === 0) continue;
+      const prev = (row - 1) * circle, thisRing = row * circle, next = (i + 1) % circle;
+      index.push(prev + i, thisRing + i, prev + next, prev + next, thisRing + i, thisRing + next);
+    }
+  }
+  const bottom = positions.length / 3, last = bottom - circle;
+  positions.push(0, 0.063, profile[0][0], 0, 0.06, profile[profile.length - 1][0]);
+  for (let i = 0; i < circle; i++) {
+    const next = (i + 1) % circle;
+    index.push(bottom, i, next, bottom + 1, last + next, last + i);
+  }
+  const rest = new THREE.BufferGeometry();
+  rest.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  rest.setIndex(index);
+  rest.computeVertexNormals();
+  paintGeometry(rest, (x, y, z, out) => {
+    const dip = Math.abs(z) + 0.013 * Math.sin(x * 90 + y * 24) + (z < 0 ? 0.014 : 0);
+    out.copy(GLAZE.ivory).lerp(GLAZE.celadon, smoothstep(0.072, 0.16, dip));
+    out.lerp(GLAZE.emerald, smoothstep(0.117, 0.226, dip) * 0.85);
+    out.lerp(GLAZE.ochre, 1 - smoothstep(0.004, 0.025, y));
+  });
+  return rest;
 }
 
 /**
@@ -747,7 +400,7 @@ function torsoLathe(profile: readonly (readonly [number, number])[], depthScale:
     p.setX(i, p.getX(i) + hipShift * gauss((y - hipY) / (hipY * 0.6)));
     p.setZ(i, p.getZ(i) * depthScale);
   }
-  g.computeVertexNormals();
+  recomputeLatheNormals(g);
   return g;
 }
 
@@ -863,33 +516,33 @@ const MATERIALS = {
   cedar: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, woodGrain('#6a4128', '#432716', '#835638', 61)), roughness: 0.62 }),
   walnut: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, woodGrain('#4d301e', '#2e1b10', '#64412a', 67)), roughness: 0.5 }),
   hinoki: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, woodGrain('#e2c294', '#bd9160', '#f3dab3', 71)), roughness: 0.5 }),
-  boards: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, boardsDraw), roughness: 0.7 }),
-  ceiling: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, woodGrain('#7d5435', '#54351f', '#93684a', 73, 4)), roughness: 0.8 }),
-  floor: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, woodGrain('#6f4a31', '#47301e', '#86603f', 3, 6)), roughness: 0.72 }),
-  lacquer: () => new THREE.MeshPhysicalMaterial({ color: PALETTE.emerald, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.1 }),
+  boards: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, woodGrain('#d8ba90', '#9b714d', '#f1d6ac', 107, 5)), roughness: 0.72 }),
+  ceiling: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, woodGrain('#7d5435', '#54351f', '#93684a', 73, 5)), roughness: 0.8 }),
+  floor: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, floorDraw), roughness: 0.76 }),
+  lacquer: () => new THREE.MeshPhysicalMaterial({ color: '#235849', roughness: 0.32, clearcoat: 0.85, clearcoatRoughness: 0.15 }),
   lacquerBlack: () => new THREE.MeshPhysicalMaterial({ color: '#1d1512', roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 }),
   lacquerRed: () => new THREE.MeshPhysicalMaterial({ color: '#9e2a1d', roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 }),
-  brass: () => new THREE.MeshStandardMaterial({ color: '#c9a25b', metalness: 1, roughness: 0.32 }),
-  steel: () => new THREE.MeshStandardMaterial({ color: '#c8cbc9', metalness: 0.9, roughness: 0.26 }),
+  brass: () => new THREE.MeshStandardMaterial({ color: '#cba769', metalness: 0.9, roughness: 0.36 }),
+  steel: () => new THREE.MeshStandardMaterial({ color: '#c6cbc7', metalness: 0.88, roughness: 0.67, roughnessMap: canvasTex(128, 64, brushedDraw, false) }),
   steelDark: () => new THREE.MeshStandardMaterial({ color: '#56595a', metalness: 0.7, roughness: 0.45 }),
   rubber: () => new THREE.MeshStandardMaterial({ color: '#2b2826', roughness: 0.8 }),
-  slat: () => new THREE.MeshStandardMaterial({ color: '#e6ded0', roughness: 0.34, metalness: 0.1 }),
-  // Night outside: the paper only shows the lanterns' light.
-  washi: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, washiDraw), color: '#fff7e6', roughness: 0.9 }),
-  // The kitchen beyond the doorway is closed for the night: only a faint spill of the dining room's lanterns.
-  kitchen: () => new THREE.MeshBasicMaterial({ map: canvasTex(64, 256, kitchenDraw), color: new THREE.Color(0.12, 0.12, 0.12), fog: false }),
+  slat: () => new THREE.MeshStandardMaterial({ color: '#d9d6cb', roughness: 0.46, metalness: 0.2 }),
+  washi: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, washiDraw), color: '#f2e9d6', roughness: 0.94 }),
+  kitchen: () => new THREE.MeshStandardMaterial({ color: '#2e241b', roughness: 0.98 }),
+  windowNight: () => new THREE.MeshBasicMaterial({ map: canvasTex(64, 64, sideWindowDraw), fog: false }),
   shade: () => new THREE.MeshStandardMaterial({ color: '#24170f', roughness: 1 }),
-  stone: () => new THREE.MeshStandardMaterial({ color: '#8f8a7c', roughness: 0.85 }),
-  bamboo: () => new THREE.MeshStandardMaterial({ color: '#86a54f', roughness: 0.45 }),
-  sudare: () => new THREE.MeshStandardMaterial({ map: canvasTex(64, 256, sudareDraw), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.7 }),
-  leaf: () => new THREE.MeshStandardMaterial({ color: '#4d8a3c', roughness: 0.6, side: THREE.DoubleSide }),
-  blossom: () => new THREE.MeshStandardMaterial({ color: '#f08a78', roughness: 0.6, emissive: '#5a1d10', emissiveIntensity: 0.25 }),
+  stone: () => new THREE.MeshStandardMaterial({ color: '#97958c', roughness: 0.9, vertexColors: true }),
+  bamboo: () => new THREE.MeshStandardMaterial({ roughness: 0.52, vertexColors: true }),
+  sudare: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 128, sudareDraw), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.72 }),
+  leaf: () => new THREE.MeshStandardMaterial({ roughness: 0.58, side: THREE.DoubleSide, vertexColors: true }),
+  blossom: () => new THREE.MeshStandardMaterial({ roughness: 0.72, side: THREE.DoubleSide, vertexColors: true }),
   branch: () => new THREE.MeshStandardMaterial({ color: '#4a3020', roughness: 0.8 }),
   glass: () => new THREE.MeshPhysicalMaterial({ color: '#e8f4f2', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, depthWrite: false, envMapIntensity: 1.4, side: THREE.DoubleSide }),
-  bottleGreen: () => new THREE.MeshPhysicalMaterial({ color: '#2c5b3c', roughness: 0.08, clearcoat: 1, transparent: true, opacity: 0.92 }),
-  bottleAmber: () => new THREE.MeshPhysicalMaterial({ color: '#7a3d12', roughness: 0.08, clearcoat: 1, transparent: true, opacity: 0.92 }),
+  bottleGreen: () => new THREE.MeshPhysicalMaterial({ color: '#284a38', roughness: 0.14, clearcoat: 1 }),
+  bottleAmber: () => new THREE.MeshPhysicalMaterial({ color: '#754625', roughness: 0.13, clearcoat: 1 }),
   label: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 128, labelDraw), roughness: 0.85 }),
   figure: () => new THREE.MeshPhysicalMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.07 }),
+  stoneware: () => new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.39, clearcoat: 0.36, clearcoatRoughness: 0.23 }),
   ivory: () => new THREE.MeshPhysicalMaterial({ color: PALETTE.ivory, roughness: 0.26, clearcoat: 1, clearcoatRoughness: 0.1 }),
   emerald: () => new THREE.MeshPhysicalMaterial({ color: '#1e6352', roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.08 }),
   coral: () => new THREE.MeshPhysicalMaterial({ color: PALETTE.coral, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }),
@@ -903,7 +556,7 @@ const MATERIALS = {
   hamachi: () => new THREE.MeshPhysicalMaterial({ map: canvasTex(256, 128, fishDraw('#f2d2bf', '#e88f87', 6)), roughness: 0.35, clearcoat: 0.7 }),
   whitefish: () => new THREE.MeshPhysicalMaterial({ map: canvasTex(256, 128, fishDraw('#f7ebe3', '#f0b9b2', 11)), roughness: 0.3, clearcoat: 0.8 }),
   tamago: () => new THREE.MeshStandardMaterial({ map: canvasTex(64, 128, tamagoDraw), roughness: 0.55 }),
-  ikura: () => new THREE.MeshPhysicalMaterial({ color: '#f2581e', roughness: 0.05, clearcoat: 1, emissive: '#5a1400', emissiveIntensity: 0.35 }),
+  ikura: () => new THREE.MeshPhysicalMaterial({ color: '#e65a23', roughness: 0.16, clearcoat: 1 }),
   gari: () => new THREE.MeshPhysicalMaterial({ color: '#f4b3a8', roughness: 0.3, clearcoat: 0.6, side: THREE.DoubleSide }),
   shiso: () => new THREE.MeshStandardMaterial({ map: canvasTex(128, 128, shisoDraw), roughness: 0.55, side: THREE.DoubleSide }),
   lemon: () => new THREE.MeshStandardMaterial({ map: canvasTex(128, 128, lemonDraw), roughness: 0.45 }),
@@ -912,8 +565,8 @@ const MATERIALS = {
   blade: () => new THREE.MeshStandardMaterial({ color: '#d9dcdc', metalness: 1, roughness: 0.18 }),
   rope: () => new THREE.MeshStandardMaterial({ color: '#c94a32', roughness: 0.8 }),
   straw: () => new THREE.MeshStandardMaterial({ map: canvasTex(128, 128, strawDraw), roughness: 0.9 }),
-  towel: () => new THREE.MeshStandardMaterial({ color: '#f7f3ea', roughness: 0.95 }),
-  cushion: () => new THREE.MeshStandardMaterial({ map: canvasTex(128, 128, cushionDraw), roughness: 0.9 }),
+  towel: () => new THREE.MeshStandardMaterial({ map: canvasTex(128, 64, towelDraw), roughness: 0.95 }),
+  cushion: () => new THREE.MeshStandardMaterial({ map: canvasTex(128, 128, cushionDraw), roughness: 0.95 }),
   runner: () => new THREE.MeshStandardMaterial({ map: canvasTex(192, 512, runnerDraw), roughness: 0.95 }),
   tatami: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, tatamiDraw), roughness: 0.85 }),
   tataki: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, tatakiDraw), roughness: 0.9 }),
@@ -921,8 +574,6 @@ const MATERIALS = {
   fuda: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, fudaDraw), roughness: 0.75 }),
   kanban: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, kanbanDraw), roughness: 0.55 }),
   norenFront: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, norenDraw), roughness: 0.9, side: THREE.DoubleSide }),
-  chochinIvory: () => chochinMaterial(PALETTE.ivory, 0.7),
-  chochinCoral: () => chochinMaterial(PALETTE.coral, 0.9),
   neko: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, nekoDraw), roughness: 0.24 }),
 } satisfies Record<string, () => THREE.Material>;
 
@@ -932,111 +583,136 @@ function plasterDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void 
   ctx.fillStyle = '#f3e8d2';
   ctx.fillRect(0, 0, w, h);
   const r = rng(101);
-  for (let i = 0; i < 2600; i++) {
-    ctx.fillStyle = r() > 0.5 ? 'rgba(160,128,88,0.07)' : 'rgba(255,250,240,0.12)';
-    const s = 1 + r() * 7;
-    ctx.beginPath();
-    ctx.ellipse(r() * w, r() * h, s, s * (0.4 + r() * 0.6), r() * 3, 0, Math.PI * 2);
-    ctx.fill();
+  for (let i = 0; i < 32; i++) {
+    const x = r() * w, y = r() * h, radius = 25 + r() * 54;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    g.addColorStop(0, i % 2 ? 'rgba(180,150,108,0.11)' : 'rgba(255,251,240,0.24)');
+    g.addColorStop(1, 'rgba(235,220,193,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
   }
-  ctx.strokeStyle = 'rgba(140,100,60,0.18)';
-  for (let i = 0; i < 90; i++) {
-    ctx.lineWidth = 0.6;
-    ctx.beginPath();
-    const x = r() * w, y = r() * h;
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + (r() - 0.5) * 16, y + (r() - 0.5) * 16);
-    ctx.stroke();
+  for (let i = 0; i < 4900; i++) {
+    ctx.fillStyle = i % 2 ? 'rgba(139,111,77,0.16)' : 'rgba(255,252,243,0.32)';
+    const size = 0.5 + r() * 1.45;
+    ctx.fillRect(r() * w, r() * h, size * 1.45, size);
   }
 }
 
-/** Light hinoki wainscot boards: the lower walls sit behind the landing copy and must stay light, as in the baseline. */
-function boardsDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const r = rng(107);
-  const boards = 4;
-  for (let b = 0; b < boards; b++) {
-    const x0 = (b * w) / boards;
-    const tone = 0.92 + r() * 0.08;
-    ctx.fillStyle = `rgb(${Math.round(232 * tone)},${Math.round(206 * tone)},${Math.round(166 * tone)})`;
-    ctx.fillRect(x0, 0, w / boards, h);
-    for (let i = 0; i < 26; i++) {
-      ctx.strokeStyle = r() > 0.5 ? 'rgba(150,110,70,0.22)' : 'rgba(255,240,215,0.3)';
-      ctx.lineWidth = 0.8 + r() * 1.6;
-      const x = x0 + r() * (w / boards);
-      ctx.beginPath();
-      for (let y = 0; y <= h; y += 16) ctx.lineTo(x + Math.sin(y * 0.02 + i) * 3, y);
-      ctx.stroke();
-    }
-    ctx.fillStyle = 'rgba(110,74,44,0.55)';
-    ctx.fillRect(x0, 0, 3, h);
-    ctx.fillStyle = 'rgba(255,240,215,0.25)';
-    ctx.fillRect(x0 + 3, 0, 2, h);
+function floorDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  woodGrain('#754e36', '#472d20', '#966a49', 3, 7)(ctx, w, h);
+  const r = rng(79);
+  for (let i = 0; i < 7; i++) {
+    const x = (0.08 + r() * 0.84) * w;
+    const y = i * h / 7;
+    ctx.fillStyle = 'rgba(53,35,24,0.52)';
+    ctx.fillRect(x, y, 1.7, h / 7);
+    ctx.fillStyle = 'rgba(208,152,107,0.21)';
+    ctx.fillRect(x + 1.7, y, 1, h / 7);
+  }
+}
+
+function paperFibres(ctx: CanvasRenderingContext2D, w: number, h: number, count: number, seed: number): void {
+  const r = rng(seed);
+  for (let i = 0; i < count; i++) {
+    ctx.strokeStyle = i % 2 ? 'rgba(141,110,72,0.18)' : 'rgba(255,252,240,0.4)';
+    ctx.lineWidth = 0.35 + r() * 0.65;
+    ctx.beginPath();
+    const x = r() * w, y = r() * h, a = r() * Math.PI, length = 2 + r() ** 2 * 14;
+    const dx = Math.cos(a) * length, dy = Math.sin(a) * length;
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + dx * 0.6, y + dy * 0.5 + 2, x + dx, y + dy);
+    ctx.stroke();
   }
 }
 
 function washiDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#fffaf0';
-  ctx.fillRect(0, 0, w, h);
-  const r = rng(109);
-  ctx.strokeStyle = 'rgba(200,170,120,0.22)';
-  for (let i = 0; i < 160; i++) {
-    ctx.lineWidth = 0.5 + r();
-    ctx.beginPath();
-    const x = r() * w, y = r() * h, a = r() * Math.PI;
-    ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(x + Math.cos(a) * 12, y + Math.sin(a) * 12 + 6, x + Math.cos(a) * 24, y + Math.sin(a) * 24);
-    ctx.stroke();
-  }
-}
-
-/** The kitchen seen through the doorway, lighter towards the floor (dimmed to night by its material). */
-function kitchenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, '#6b4630');
-  g.addColorStop(0.45, '#d4ab7d');
-  g.addColorStop(1, '#f4dcb2');
+  const g = ctx.createRadialGradient(w * 0.53, h * 0.42, h * 0.06, w * 0.48, h * 0.46, h * 0.75);
+  g.addColorStop(0, '#fffaee');
+  g.addColorStop(0.64, '#f0e6ce');
+  g.addColorStop(1, '#ded0b2');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
+  paperFibres(ctx, w, h, 670, 109);
+}
+
+function sideWindowDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#172330');
+  g.addColorStop(1, '#0c131a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function brushedDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const r = rng(102);
+  for (let y = 0; y < h; y++) {
+    const value = 136 + Math.round(r() * 53);
+    ctx.fillStyle = `rgb(${value},${value},${value})`;
+    ctx.fillRect(0, y, w, 1);
+  }
+  for (let i = 0; i < 220; i++) {
+    ctx.fillStyle = i % 2 ? 'rgba(240,240,240,0.22)' : 'rgba(51,51,51,0.18)';
+    ctx.fillRect(r() * w, r() * h, 4 + r() * 28, 0.75);
+  }
 }
 
 function sudareDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.clearRect(0, 0, w, h);
   const r = rng(113);
   for (let y = 0; y < h; y += 8) {
-    const tone = 0.85 + r() * 0.2;
-    ctx.fillStyle = `rgb(${Math.round(196 * tone)},${Math.round(160 * tone)},${Math.round(98 * tone)})`;
-    ctx.fillRect(0, y, w, 5);
+    const g = ctx.createLinearGradient(0, y, 0, y + 6);
+    g.addColorStop(0, '#e4c58b');
+    g.addColorStop(0.45, r() > 0.5 ? '#b7905a' : '#c4a56b');
+    g.addColorStop(1, '#7c6040');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y, w, 6);
+    ctx.fillStyle = 'rgba(76,55,34,0.16)';
+    for (let i = 0; i < 6; i++) ctx.fillRect(r() * w, y + 1 + r() * 4, 18 + r() * 48, 0.6);
   }
-  ctx.fillStyle = '#6b4a2a';
-  for (const x of [w * 0.25, w * 0.75]) ctx.fillRect(x - 1, 0, 2, h);
+  for (const x of [w * 0.18, w * 0.5, w * 0.82]) {
+    ctx.fillStyle = '#665039';
+    ctx.fillRect(x - 1.5, 0, 3, h);
+    ctx.fillStyle = '#c4ac7c';
+    for (let y = 2; y < h; y += 8) ctx.fillRect(x - 0.45, y, 1, 4);
+  }
 }
 
 function labelDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#f2e9d6';
-  ctx.fillRect(0, 0, w, h);
-  const bands: [string, number][] = [[PALETTE.emerald, 0.12], [PALETTE.coral, 0.37], [PALETTE.emerald, 0.62], ['#2a1d16', 0.87]];
-  for (const [color, x] of bands) {
+  washiDraw(ctx, w, h);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 36px "Yu Mincho", "Noto Serif CJK JP", serif';
+  for (const [i, color] of [PALETTE.emerald, PALETTE.coral, '#404942', '#7b4840'].entries()) {
+    const x = (i + 0.5) * w / 4;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(x - 25, 10, 50, h - 20);
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(x * w, h * 0.42, h * 0.16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillRect(x * w - 3, h * 0.62, 6, h * 0.26);
+    ctx.fillText('酒', x, h * 0.4);
+    ctx.fillRect(x - 9, h * 0.62, 18, 18);
+    ctx.strokeStyle = '#f1dfbf';
+    ctx.strokeRect(x - 5, h * 0.62 + 4, 10, 10);
   }
-  ctx.fillStyle = PALETTE.coral;
-  ctx.fillRect(0, 0, w, 6);
-  ctx.fillRect(0, h - 6, w, 6);
 }
 
 function iceDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#dfeff0';
+  ctx.fillStyle = '#c6d4d2';
   ctx.fillRect(0, 0, w, h);
   const r = rng(127);
-  for (let i = 0; i < 900; i++) {
-    ctx.fillStyle = r() > 0.5 ? 'rgba(255,255,255,0.85)' : 'rgba(150,190,200,0.35)';
-    const s = 2 + r() * 6;
+  for (let i = 0; i < 610; i++) {
+    const x = r() * w, y = r() * h, s = 1 + r() ** 1.4 * 7;
     ctx.beginPath();
-    ctx.ellipse(r() * w, r() * h, s, s * 0.7, r() * 3, 0, Math.PI * 2);
+    ctx.moveTo(x - s, y - s * 0.2);
+    ctx.lineTo(x - s * 0.35, y - s * 0.68);
+    ctx.lineTo(x + s * (r() + 0.2), y - s * 0.31);
+    ctx.lineTo(x + s * 0.78, y + s * 0.32);
+    ctx.lineTo(x - s * 0.16, y + s * 0.76);
+    ctx.closePath();
+    ctx.fillStyle = r() > 0.35 ? 'rgba(242,247,241,0.64)' : 'rgba(91,131,140,0.26)';
     ctx.fill();
+    ctx.strokeStyle = 'rgba(248,254,251,0.62)';
+    ctx.lineWidth = 0.65;
+    ctx.stroke();
   }
 }
 
@@ -1044,14 +720,27 @@ function fishDraw(base: string, fat: string, lines: number): (ctx: CanvasRenderi
   return (ctx, w, h) => {
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, w, h);
+    const r = rng(219 + lines);
+    const grain = ctx.createLinearGradient(0, 0, 0, h);
+    grain.addColorStop(0, 'rgba(118,49,37,0.18)');
+    grain.addColorStop(0.45, 'rgba(255,222,193,0.2)');
+    grain.addColorStop(1, 'rgba(92,39,34,0.13)');
+    ctx.fillStyle = grain;
+    ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = fat;
-    for (let i = 0; i < lines; i++) {
-      ctx.lineWidth = 2 + (i % 3);
-      ctx.globalAlpha = 0.75;
+    for (let i = -1; i <= lines; i++) {
+      ctx.lineWidth = 1.1 + r() * 2.2;
+      ctx.globalAlpha = 0.45 + r() * 0.34;
       ctx.beginPath();
       const x = ((i + 0.5) * w) / lines;
-      ctx.moveTo(x - 18, 0);
-      ctx.quadraticCurveTo(x + 14, h / 2, x - 10, h);
+      ctx.moveTo(x - 22, 0);
+      ctx.bezierCurveTo(x - 13, h * 0.41, x + 15, h * 0.58, x + 21, h);
+      ctx.stroke();
+      ctx.globalAlpha *= 0.39;
+      ctx.lineWidth *= 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x - 17, 0);
+      ctx.bezierCurveTo(x, h * 0.41, x + 20, h * 0.64, x + 26, h);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -1104,48 +793,73 @@ function lemonDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
 }
 
 function strawDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#d8bf86';
+  ctx.fillStyle = '#b89b62';
   ctx.fillRect(0, 0, w, h);
   const r = rng(131);
-  for (let i = 0; i < 400; i++) {
-    ctx.strokeStyle = r() > 0.5 ? 'rgba(130,100,50,0.4)' : 'rgba(250,235,190,0.4)';
-    ctx.beginPath();
-    const x = r() * w;
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + (r() - 0.5) * 6, h);
-    ctx.stroke();
+  for (let y = 0; y < h; y += 8) {
+    for (let x = -6; x < w; x += 6) {
+      const at = x + (y % 16 ? 3 : 0);
+      ctx.fillStyle = r() > 0.5 ? '#d0b57c' : '#c0a46e';
+      ctx.fillRect(at, y, 5, 8);
+      ctx.fillStyle = 'rgba(88,61,36,0.38)';
+      ctx.fillRect(at, y + 6, 5, 2);
+      ctx.fillStyle = 'rgba(255,238,190,0.35)';
+      ctx.fillRect(at + 1, y + 1, 1, 5);
+    }
   }
+}
+
+function clothWeave(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.fillStyle = 'rgba(21,25,19,0.13)';
+  for (let y = 0; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+  ctx.fillStyle = 'rgba(255,240,210,0.13)';
+  for (let x = 0; x < w; x += 3) ctx.fillRect(x, 0, 1, h);
+}
+
+function towelDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.fillStyle = '#eee6d7';
+  ctx.fillRect(0, 0, w, h);
+  clothWeave(ctx, w, h);
+  ctx.fillStyle = 'rgba(89,86,66,0.14)';
+  for (const y of [h * 0.08, h * 0.16, h * 0.84, h * 0.92]) ctx.fillRect(0, y, w, 1.3);
 }
 
 function cushionDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  seigaiha(ctx, 0, 0, w, h, 16, '#2a7262', PALETTE.emerald);
+  seigaiha(ctx, 0, 0, w, h, 16, '#458671', '#24594d');
+  clothWeave(ctx, w, h);
 }
 
-/** One tile holds two tatami mats side by side: rush weave along the mat, dark cloth borders on the long edges. */
+/** Woven rush with patterned heri binding on the long edges. */
 function tatamiDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const r = rng(151);
-  for (let m = 0; m < 2; m++) {
-    const x0 = (m * w) / 2, mw = w / 2;
-    ctx.fillStyle = m ? '#cdc185' : '#c7bd80';
-    ctx.fillRect(x0, 0, mw, h);
-    for (let x = x0; x < x0 + mw; x += 2) {
-      ctx.fillStyle = r() > 0.5 ? 'rgba(120,108,52,0.2)' : 'rgba(252,242,196,0.18)';
-      ctx.fillRect(x, 0, 1, h);
-    }
-    ctx.fillStyle = 'rgba(110,98,48,0.12)';
-    for (let y = 0; y < h; y += 4) ctx.fillRect(x0, y, mw, 1);
-    ctx.fillStyle = '#22382f';
-    ctx.fillRect(x0, 0, 6, h);
-    ctx.fillRect(x0 + mw - 6, 0, 6, h);
+  ctx.fillStyle = '#cdc18b';
+  ctx.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 2) {
+    ctx.fillStyle = r() > 0.5 ? 'rgba(120,108,52,0.26)' : 'rgba(252,242,196,0.31)';
+    ctx.fillRect(x, 0, 1, h);
   }
-  ctx.fillStyle = 'rgba(80,62,30,0.4)';
-  ctx.fillRect(0, 0, w, 1);
+  for (let y = 0; y < h; y += 4) {
+    ctx.fillStyle = 'rgba(98,89,40,0.15)';
+    ctx.fillRect(0, y, w, 1);
+    ctx.fillStyle = 'rgba(243,233,177,0.22)';
+    for (let x = (y % 8 ? 1 : 4); x < w; x += 6) ctx.fillRect(x, y + 1, 3, 1);
+  }
+  for (const x of [0, w - 12]) {
+    ctx.fillStyle = '#263b33';
+    ctx.fillRect(x, 0, 12, h);
+    ctx.fillStyle = '#67816a';
+    ctx.fillRect(x + 2, 0, 1, h);
+    ctx.fillRect(x + 9, 0, 1, h);
+    ctx.fillStyle = '#87927a';
+    for (let y = 2; y < h; y += 7) ctx.fillRect(x + 5, y, 2, 2);
+  }
 }
 
 /** Woven runner from the entrance to the counter: emerald field, ivory and coral borders, wave bands at both ends. */
 function runnerDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.fillStyle = PALETTE.emerald;
   ctx.fillRect(0, 0, w, h);
+  clothWeave(ctx, w, h);
   const r = rng(197);
   for (let y = 0; y < h; y += 2) {
     ctx.fillStyle = r() > 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.05)';
@@ -1158,6 +872,9 @@ function runnerDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.strokeStyle = PALETTE.coral;
   ctx.lineWidth = 2;
   ctx.strokeRect(13, 46, w - 26, h - 92);
+  ctx.strokeStyle = '#53816c';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(17, 48, w - 34, h - 96);
 }
 
 /** Genkan paving: rounded granite setts in dark mortar. */
@@ -1311,24 +1028,33 @@ function norenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.fill();
 }
 
-/** Paper lantern: ribbed washi that glows in its own colour. */
-function chochinMaterial(color: string, glow: number): THREE.MeshStandardMaterial {
-  const t = canvasTex(64, 128, (ctx, w, h) => {
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#ffe6c0');
-    g.addColorStop(0.5, '#ffffff');
-    g.addColorStop(1, '#ffdcae');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#a47648';
-    for (let i = 0; i < 12; i++) ctx.fillRect(0, (i + 0.5) * (h / 12), w, 2);
-  });
-  return new THREE.MeshStandardMaterial({ map: t, color, emissive: color, emissiveMap: t, emissiveIntensity: glow, roughness: 0.8 });
+function lanternPaperDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#ffe6c0');
+  g.addColorStop(0.5, '#ffffff');
+  g.addColorStop(1, '#ffdcae');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  paperFibres(ctx, w, h, 310, 89);
+  for (let i = 0; i < 18; i++) {
+    const y = (i + 0.5) * (h / 18);
+    ctx.fillStyle = 'rgba(132,78,42,0.36)';
+    ctx.fillRect(0, y, w, 1.9);
+    ctx.fillStyle = 'rgba(255,251,227,0.48)';
+    ctx.fillRect(0, y + 1.9, w, 1);
+  }
+  ctx.fillStyle = 'rgba(160,110,63,0.24)';
+  ctx.fillRect(w * 0.77, 0, 1.5, h);
 }
 
-type CacheKey = 'heroFigure' | 'ownMaster' | 'seatPlatter' | 'figureRest' | 'knob' | 'torsoVase' | 'tokkuri' | 'slat';
-const OWN_MASTER: PlatterSize = { width: 3.1, depth: 0.8 };
-const OWN_MASTER_KEY = '3.100x0.800';
+function lanternPaper(kit: RestaurantKit, map: THREE.Texture, ivory: number, coral: number): Record<PaperColor, THREE.Material> {
+  const make = (color: PaperColor, glow: number): THREE.Material => kit.own(new THREE.MeshStandardMaterial({
+    map, color, emissive: color, emissiveMap: map, emissiveIntensity: glow, roughness: 0.8,
+  }));
+  return { [PALETTE.ivory]: make(PALETTE.ivory, ivory), [PALETTE.coral]: make(PALETTE.coral, coral) };
+}
+
+type CacheKey = 'seatPlatter' | 'chopstickRest' | 'knob' | 'torsoVase' | 'tokkuri' | 'slat';
 
 /** Owns every set-dressing geometry, material and texture it hands out. */
 export class RestaurantKit {
@@ -1361,44 +1087,31 @@ export class RestaurantKit {
     return g;
   }
 
-  /**
-   * Own plate: reclining figure platter (head propped on the far hand) whose flat plateau matches a dish grid of the
-   * given outline. One master is sculpted; other sizes are nine-slice stretches of it.
-   */
+  /** Serving platter sized to the current dish grid. */
   ownPlatter(size: PlatterSize): THREE.BufferGeometry {
     const key = `${size.width.toFixed(3)}x${size.depth.toFixed(3)}`;
     let g = this.platters.get(key);
     if (!g) {
-      const master = this.cached('ownMaster', () => torsoPlatter(OWN_MASTER, 0.07, true, [0.028, 0.0115, 0.028]));
-      g = key === OWN_MASTER_KEY ? master : stretchPlatter(master, OWN_MASTER, size);
+      g = sushiPlatter(size);
       this.platters.set(key, g);
     }
     return g;
   }
 
-  /**
-   * Opponent plate: torso fragment (silhouette and truncated neck, no relief) sized for the 8-column, two-row opponent
-   * grid and the 1.2-deep stand it sits on.
-   */
   seatPlatter(): THREE.BufferGeometry {
-    return this.cached('seatPlatter', () => torsoPlatter({ width: 3.56, depth: 1.0 }, 0.07, false, [0.055, 0.014, 0.055]));
+    return this.cached('seatPlatter', () => sushiPlatter({ width: 3.56, depth: 1.0 }));
   }
 
-  heroFigure(): THREE.BufferGeometry {
-    return this.cached('heroFigure', () => heroFigure([0.04, 0.019, 0.04]));
-  }
-
-
-  figureRest(): THREE.BufferGeometry {
-    return this.cached('figureRest', figureRest);
+  chopstickRest(): THREE.BufferGeometry {
+    return this.cached('chopstickRest', chopstickRest);
   }
 
   private restSupportHeight = 0;
 
-  /** Height of the rest (unscaled) under the two resting chopsticks: local lines z = ±0.05 across its hip. */
+  /** Height under the resting chopsticks at local z = ±0.05. */
   restSupport(): number {
     if (this.restSupportHeight === 0) {
-      const p = this.figureRest().getAttribute('position');
+      const p = this.chopstickRest().getAttribute('position');
       for (let i = 0; i < p.count; i++) {
         if (Math.abs(p.getX(i)) <= 0.07 && Math.abs(Math.abs(p.getZ(i)) - 0.05) <= 0.004) this.restSupportHeight = Math.max(this.restSupportHeight, p.getY(i));
       }
@@ -1406,20 +1119,24 @@ export class RestaurantKit {
     return this.restSupportHeight;
   }
 
-  /** Dome knob: a small standing torso in coral glaze, 0.27 tall, base at y = 0. */
+  /** Turned coral-glazed pull for the tray dome. */
   knob(): THREE.BufferGeometry {
-    return this.cached('knob', () => torsoLathe([[0, 0], [0.118, 0], [0.12, 0.014], [0.08, 0.032], [0.07, 0.05], [0.09, 0.1], [0.064, 0.158], [0.086, 0.2], [0.066, 0.226], [0.036, 0.238], [0.046, 0.258], [0.028, 0.278], [0, 0.282]], 0.78, 0.008, 0.11, 20));
+    return this.cached('knob', () => lathe([[0, 0], [0.101, 0], [0.12, 0.012], [0.118, 0.031], [0.09, 0.046],
+      [0.061, 0.077], [0.058, 0.111], [0.083, 0.134], [0.111, 0.162], [0.113, 0.19], [0.102, 0.219],
+      [0.08, 0.239], [0.043, 0.254], [0, 0.259]], 24));
   }
 
   /** Tall emerald torso vase with a flared lip (ikebana). Base at y = 0, height 0.92. */
   torsoVase(): THREE.BufferGeometry {
     return this.cached('torsoVase', () => {
-      const g = torsoLathe([[0, 0], [0.15, 0], [0.17, 0.03], [0.2, 0.14], [0.235, 0.3], [0.2, 0.46], [0.16, 0.56], [0.2, 0.68], [0.22, 0.74], [0.17, 0.82], [0.085, 0.86], [0.07, 0.88], [0.09, 0.92], [0.075, 0.925], [0.055, 0.9], [0, 0.88]], 0.74, 0.025, 0.3, 32);
+      const g = torsoLathe([[0, 0], [0.125, 0], [0.145, 0.012], [0.15, 0.039], [0.178, 0.067], [0.214, 0.172], [0.233, 0.302], [0.222, 0.383], [0.193, 0.49], [0.163, 0.577], [0.184, 0.645], [0.218, 0.725], [0.209, 0.777], [0.166, 0.821], [0.087, 0.863], [0.068, 0.888], [0.088, 0.911], [0.088, 0.922], [0.075, 0.925], [0.059, 0.905], [0.047, 0.87], [0, 0.854]], 0.74, 0.025, 0.3, 28);
       paintGeometry(g, (x, y, z, out) => {
-        out.copy(GLAZE.emerald);
-        const run = 0.74 - 0.05 * Math.max(0, Math.sin(Math.atan2(z, x) * 7)) ** 3 - 0.03 * Math.sin(Math.atan2(z, x) * 13);
-        if (y > run) out.copy(GLAZE.ivory).lerp(GLAZE.emerald, smoothstep(run + 0.03, run, y));
-        out.lerp(GLAZE.coral, smoothstep(0.845, 0.875, y));
+        const theta = Math.atan2(z, x);
+        const run = 0.708 - 0.05 * Math.max(0, Math.sin(theta * 7)) ** 3 - 0.026 * Math.sin(theta * 11);
+        out.copy(GLAZE.emerald).lerp(GLAZE.ivory, smoothstep(run - 0.015, run + 0.03, y));
+        out.lerp(GLAZE.coral, smoothstep(0.889, 0.921, y) * 0.75);
+        out.lerp(GLAZE.ochre, 1 - smoothstep(0.028, 0.059, y));
+        out.multiplyScalar(0.94 + 0.06 * Math.sin(y * 107 + Math.sin(theta * 3) * 0.19) ** 6);
       });
       return g;
     });
@@ -1569,8 +1286,8 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
     spot.shadow.mapSize.set(size, size);
     spot.shadow.camera.near = 0.5;
     spot.shadow.camera.far = 16;
-    spot.shadow.bias = -0.0004;
-    spot.shadow.normalBias = 0.03;
+    spot.shadow.bias = -0.00005;
+    spot.shadow.normalBias = 0.003;
     scene.add(spot, spot.target);
   });
   for (const [index, candela] of fill) {
@@ -1599,6 +1316,7 @@ const rbox = (w: number, h: number, d: number, r = 0.02): THREE.BufferGeometry =
 
 /** Back-wall posts. The corners stay open so the plaster behind the DOM wordmark (top left) remains light. */
 const BACK_POSTS = [-11, -7.6, -4.75, 4.75, 7.6, 11];
+const DOOR_X = -9.3, DOOR_W = 2.8, DOOR_H = 6.6;
 
 export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: LoadTexture): RoomHandles {
   const b = new Batch(false);
@@ -1607,20 +1325,28 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   const midY = (CEILING_Y + FLOOR_Y) / 2;
   // Side walls and ceiling run from just behind the back wall to the front wall.
   const roomD = FRONT_Z - (BACK_Z - 1), roomZ = (FRONT_Z + BACK_Z - 1) / 2;
+  const backBaseboardZ = BACK_Z + 0.075, backBaseboardDepth = 0.09;
+  const sideBaseboardStart = backBaseboardZ + backBaseboardDepth / 2;
   // Floor, ceiling, walls
   b.add(new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), K('floor'), tf(0, FLOOR_Y, 0), { uv: { scale: 4, grain: 0 }, cast: false });
-  b.add(new THREE.PlaneGeometry(26, wallH), K('plaster'), tf(0, midY, BACK_Z), { uv: { scale: 5, grain: 0 }, cast: false });
+  for (const [left, right] of [[-13, DOOR_X - DOOR_W / 2], [DOOR_X + DOOR_W / 2, 13]]) {
+    const w = right - left, x = (left + right) / 2;
+    b.add(new THREE.PlaneGeometry(w, wallH), K('plaster'), tf(x, midY, BACK_Z), { uv: { scale: 5, grain: 0 } });
+    b.add(new THREE.PlaneGeometry(w, 2.5), K('boards'), tf(x, FLOOR_Y + 1.25, BACK_Z + 0.02), { uv: { scale: 2.4, grain: 1 } });
+    b.add(rbox(w, 0.12, 0.12, 0.02), K('cedar'), tf(x, FLOOR_Y + 2.52, BACK_Z + 0.08), { uv: { scale: 3, grain: 0 } });
+    b.add(box(w, 0.16, backBaseboardDepth), K('walnut'), tf(x, FLOOR_Y + 0.08, backBaseboardZ), { uv: { scale: 3, grain: 0 } });
+  }
+  b.add(new THREE.PlaneGeometry(DOOR_W, wallH - DOOR_H), K('plaster'), tf(DOOR_X, FLOOR_Y + (wallH + DOOR_H) / 2, BACK_Z), { uv: { scale: 5, grain: 0 } });
   for (const side of [-1, 1]) {
     b.add(new THREE.PlaneGeometry(roomD, wallH), K('plaster'), tf(side * 13, midY, roomZ, 0, -side * Math.PI / 2), { uv: { scale: 5, grain: 2 }, cast: false });
     b.add(new THREE.PlaneGeometry(roomD, 2.5), K('boards'), tf(side * 12.98, FLOOR_Y + 1.25, roomZ, 0, -side * Math.PI / 2), { uv: { scale: 2.4, grain: 1 }, cast: false });
     b.add(box(0.1, 0.12, roomD), K('cedar'), tf(side * 12.95, FLOOR_Y + 2.52, roomZ), { uv: { scale: 3, grain: 2 } });
     b.add(box(0.2, 0.26, roomD), K('cedar'), tf(side * 12.9, 6.15, roomZ), { uv: { scale: 3, grain: 2 } });
+    b.add(box(0.11, 0.16, FRONT_Z - sideBaseboardStart), K('walnut'), tf(side * 12.93, FLOOR_Y + 0.08, (FRONT_Z + sideBaseboardStart) / 2), { uv: { scale: 3, grain: 2 } });
     // Side posts start one bay out from the back corner.
     for (const z of [-5.2, 0.2, 5.6]) b.add(rbox(0.3, wallH, 0.32, 0.03), K('cedar'), tf(side * 12.85, midY, z), { uv: { scale: 3, grain: 1 } });
-    for (const z of [-9.2, -6.6, -3.8, -1.2]) shoji(b, kit, 2.45, 3.6, tf(side * 12.93, 2.4, z, 0, -side * Math.PI / 2));
+    for (const z of [-9.2, -6.6, -3.8, -1.2]) shoji(b, kit, 2.45, 3.6, tf(side * 12.93, 2.4, z, 0, -side * Math.PI / 2), true);
   }
-  b.add(new THREE.PlaneGeometry(26, 2.5), K('boards'), tf(0, FLOOR_Y + 1.25, BACK_Z + 0.02), { uv: { scale: 2.4, grain: 1 }, cast: false });
-  b.add(rbox(26, 0.12, 0.12, 0.02), K('cedar'), tf(0, FLOOR_Y + 2.52, BACK_Z + 0.08), { uv: { scale: 3, grain: 0 } });
   b.add(new THREE.PlaneGeometry(26, roomD).rotateX(Math.PI / 2), K('ceiling'), tf(0, CEILING_Y, roomZ), { uv: { scale: 4, grain: 0 }, cast: false });
   for (let z = BACK_Z + 1; z < FRONT_Z - 1; z += 3.6) b.add(rbox(26, 0.36, 0.42, 0.03), K('cedar'), tf(0, CEILING_Y - 0.25, z), { uv: { scale: 3, grain: 0 } });
   for (const x of [-11, -4.75, 4.75, 11]) b.add(rbox(0.3, 0.28, roomD, 0.03), K('cedar'), tf(x, CEILING_Y - 0.4, roomZ), { uv: { scale: 3, grain: 2 } });
@@ -1630,39 +1356,45 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   b.add(rbox(26, 0.26, 0.24, 0.02), K('cedar'), tf(0, 6.15, BACK_Z + 0.2), { uv: { scale: 3, grain: 0 } });
   for (const x of BACK_POSTS) {
     b.add(rbox(0.12, 0.1, 0.08, 0.01), K('walnut'), tf(x, 6.15, BACK_Z + 0.36));
-    b.add(rbox(0.36, 0.06, 0.06, 0.01), K('walnut'), tf(x, 6.33, BACK_Z + 0.32));
+    b.add(rbox(0.36, 0.06, 0.1, 0.01), K('walnut'), tf(x, 6.33, BACK_Z + 0.3));
   }
   b.add(new THREE.PlaneGeometry(26, 1.08), K('shade'), tf(0, 6.82, BACK_Z + 0.04), { cast: false });
   for (let i = 0; i < BACK_POSTS.length - 1; i++) {
     const x0 = (BACK_POSTS[i] ?? 0) + 0.16, x1 = (BACK_POSTS[i + 1] ?? 0) - 0.16;
     ranma(b, kit, x0, x1, 6.28, 7.02, BACK_Z + 0.12);
   }
-  buildWindow(scene, b, kit, loadTexture);
-  buildBackBar(scene, b, kit);
-  buildAlcove(b, kit, loadTexture, scene);
+  buildWindow(b, kit, loadTexture);
+  buildBackBar(b, kit);
+  buildAlcove(b, kit, loadTexture);
   buildShelves(b, kit);
   const norenStrips = buildDoorway(scene, b, kit);
   buildScreen(b, kit);
   // No planter in the back-left corner: that part of the room sits behind the DOM wordmark and must stay light.
-  for (const [x, z] of [[12.1, -10.9], [-11.6, 5.5]] as const) bamboo(b, kit, x, z);
-  const beckoning = buildFrontOfHouse(scene, b, kit);
+  for (const [x, z] of [[12.1, -10.3], [-11.6, 5.5]] as const) bamboo(b, kit, x, z);
+  const ribs = kit.own(canvasTex(128, 256, lanternPaperDraw));
+  const beckoning = buildFrontOfHouse(scene, b, kit, ribs);
   b.flush(scene);
-  return { lanterns: buildLanterns(scene, kit), norenStrips, beckoning };
+  return { lanterns: buildLanterns(scene, kit, ribs), norenStrips, beckoning };
 }
 
-function shoji(b: Batch, kit: RestaurantKit, w: number, h: number, m: THREE.Matrix4): void {
-  b.add(new THREE.PlaneGeometry(w, h), kit.mat('washi'), m, { cast: false });
-  const bars: THREE.BufferGeometry[] = [];
-  const frame = 0.08;
-  for (let i = 0; i <= 4; i++) bars.push(box(0.026, h, 0.035).translate(-w / 2 + (i * w) / 4, 0, 0.02));
-  for (let j = 0; j <= 8; j++) bars.push(box(w, 0.026, 0.035).translate(0, -h / 2 + (j * h) / 8, 0.02));
-  bars.push(box(w + frame, frame, 0.07).translate(0, h / 2, 0.03), box(w + frame, frame * 1.6, 0.07).translate(0, -h / 2, 0.03));
-  bars.push(box(frame, h, 0.07).translate(-w / 2, 0, 0.03), box(frame, h, 0.07).translate(w / 2, 0, 0.03));
-  // Kick panel, deep enough to hide the kumiko behind it: bars poking through shimmer as broken dashes.
-  bars.push(box(w, 0.6, 0.05).translate(0, -h / 2 + 0.36, 0.025));
-  const merged = mergeGeometries(bars);
-  bars.forEach((g) => g.dispose());
-  if (merged) b.add(merged, kit.mat('hinoki'), m, { uv: { scale: 3, grain: 1 } });
+function shoji(b: Batch, kit: RestaurantKit, w: number, h: number, m: THREE.Matrix4, sidelight = false): void {
+  const at = (x: number, y: number, z = 0): THREE.Matrix4 => m.clone().multiply(tf(x, y, z));
+  const rail = h * 0.31, kick = 0.54;
+  const paperTop = sidelight ? rail : h / 2;
+  b.add(new THREE.PlaneGeometry(w, h / 2 + paperTop), kit.mat('washi'), at(0, (paperTop - h / 2) / 2), { cast: false });
+  if (sidelight) b.add(new THREE.PlaneGeometry(w, h / 2 - rail), kit.mat('windowNight'), at(0, (h / 2 + rail) / 2), { cast: false });
+  const wood = kit.mat('hinoki'), trim = kit.mat('walnut');
+  for (const x of [-w / 2, w / 2]) b.add(box(0.07, h, 0.07), wood, at(x, 0, 0.023), { uv: { scale: 2.5, grain: 1 } });
+  for (const y of [-h / 2, h / 2]) b.add(box(w + 0.07, 0.075, 0.08), wood, at(0, y, 0.025), { uv: { scale: 2.5, grain: 0 } });
+  for (let i = 1; i < 4; i++) b.add(box(0.026, h - kick, 0.03), wood, at((i / 4 - 0.5) * w, kick / 2, 0.02), { uv: { scale: 2.5, grain: 1 } });
+  for (let j = 1; j < 7; j++) {
+    const y = -h / 2 + kick + j * (h - kick) / 7;
+    b.add(box(w - 0.058, 0.028, 0.032), wood, at(0, y, 0.025), { uv: { scale: 2.5, grain: 0 } });
+  }
+  if (sidelight) b.add(box(w - 0.058, 0.055, 0.042), wood, at(0, rail, 0.03), { uv: { scale: 2.5, grain: 0 } });
+  b.add(box(w - 0.075, kick - 0.05, 0.032), kit.mat('boards'), at(0, -h / 2 + kick / 2 + 0.014, 0.024), { uv: { scale: 2.2, grain: 1 } });
+  b.add(box(w - 0.065, 0.055, 0.054), wood, at(0, -h / 2 + kick, 0.026), { uv: { scale: 2.5, grain: 0 } });
+  b.add(rbox(0.065, 0.15, 0.028, 0.01), trim, at(w / 2 - 0.11, -h / 2 + kick + 0.1, 0.022));
 }
 
 /** Kumiko transom: square grid with asa-no-ha diagonals between two posts. */
@@ -1670,7 +1402,7 @@ function ranma(b: Batch, kit: RestaurantKit, x0: number, x1: number, y0: number,
   const w = x1 - x0, h = y1 - y0;
   const cells = Math.max(2, Math.round(w / 0.42));
   const cw = w / cells;
-  const parts: THREE.BufferGeometry[] = [box(w, 0.05, 0.06).translate(0, -h / 2, 0), box(w, 0.05, 0.06).translate(0, h / 2, 0), box(w, 0.02, 0.03).translate(0, 0, 0)];
+  const parts: THREE.BufferGeometry[] = [box(w, 0.05, 0.06).translate(0, -h / 2, 0), box(w, 0.05, 0.06).translate(0, h / 2, 0), box(w, 0.02, 0.03).translate(0, 0, -0.005)];
   const diag = Math.hypot(cw / 2, h / 2);
   const ang = Math.atan2(h / 2, cw / 2);
   for (let i = 0; i <= cells; i++) parts.push(box(0.02, h, 0.03).translate(-w / 2 + i * cw, 0, 0));
@@ -1687,185 +1419,313 @@ function ranma(b: Batch, kit: RestaurantKit, x0: number, x1: number, y0: number,
   if (merged) b.add(merged, kit.mat('walnut'), tf((x0 + x1) / 2, (y0 + y1) / 2, z), { uv: { scale: 2, grain: 0 } });
 }
 
-/** The garden at night: the photo darkened to a faint cool, moonlit tint (it lights nothing). */
-const NIGHT_VIEW = new THREE.Color(0.05, 0.065, 0.1);
-
-function buildWindow(scene: THREE.Scene, b: Batch, kit: RestaurantKit, loadTexture: LoadTexture): void {
-  const w = 8.6, h = 4.4, cy = 3.9;
-  const view = new THREE.MeshBasicMaterial({ color: new THREE.Color('#0b1018'), fog: false });
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), view);
-  glass.position.set(0, cy, BACK_Z + 0.02);
-  scene.add(glass);
-  loadTexture('assets/textures/window-garden.jpeg', (t) => {
-    view.map = t;
-    view.color.copy(NIGHT_VIEW);
-    view.needsUpdate = true;
+function loadArtwork(map: THREE.CanvasTexture, path: string, loadTexture: LoadTexture, draw: (ctx: CanvasRenderingContext2D, image: HTMLImageElement, w: number, h: number) => void): void {
+  loadTexture(path, (loaded) => {
+    const canvas = map.image, image = loaded.image;
+    if (canvas instanceof HTMLCanvasElement && image instanceof HTMLImageElement) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        draw(ctx, image, canvas.width, canvas.height);
+        map.needsUpdate = true;
+      }
+    }
+    loaded.dispose();
   });
-  const bars: THREE.BufferGeometry[] = [];
-  const add = (bw: number, bh: number, x: number, y: number, d = 0.12, z = 0.06): void => {
-    bars.push(box(bw, bh, d).translate(x, y, z));
+}
+
+/** Reframe the pond below the sunset and grade it to cool night colours. */
+function gardenAtNight(ctx: CanvasRenderingContext2D, source: HTMLImageElement, w: number, h: number): void {
+  const sw = source.naturalWidth * 0.82, sh = sw * h / w;
+  ctx.drawImage(source, source.naturalWidth * 0.17, source.naturalHeight * 0.183, sw, sh, 0, 0, w, h);
+  const pixels = ctx.getImageData(0, 0, w, h);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const r = pixels.data[i] ?? 0, g = pixels.data[i + 1] ?? 0, b = pixels.data[i + 2] ?? 0;
+    const value = (r * 0.24 + g * 0.62 + b * 0.14) / 255;
+    const blue = Math.max(0, (b - r + 48) / 255);
+    const dark = value ** 1.24;
+    pixels.data[i] = 8 + 47 * dark + r * 0.038;
+    pixels.data[i + 1] = 15 + 64 * dark + g * 0.064;
+    pixels.data[i + 2] = 23 + (68 + blue * 28) * dark + b * 0.038;
+  }
+  ctx.putImageData(pixels, 0, 0);
+}
+
+function buildWindow(b: Batch, kit: RestaurantKit, loadTexture: LoadTexture): void {
+  const w = 8.6, h = 4.4, cy = 3.9;
+  const map = kit.own(canvasTex(1024, 512, sideWindowDraw));
+  map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+  const view = kit.own(new THREE.MeshBasicMaterial({ map, fog: false }));
+  b.add(new THREE.PlaneGeometry(w, h), view, tf(0, cy, BACK_Z + 0.025), { receive: false });
+  loadArtwork(map, 'assets/textures/window-garden.jpeg', loadTexture, gardenAtNight);
+  const frame = kit.mat('walnut');
+  const add = (bw: number, bh: number, x: number, y: number, depth: number, z: number, grain: Axis): void => {
+    b.add(box(bw, bh, depth), frame, tf(x, cy + y, BACK_Z + z), { uv: { scale: 2.4, grain } });
   };
-  add(w + 0.5, 0.26, 0, h / 2 + 0.1, 0.22);
-  add(w + 0.7, 0.14, 0, -h / 2 - 0.06, 0.2, 0.1);
-  add(0.26, h + 0.4, -w / 2 - 0.12, 0, 0.22);
-  add(0.26, h + 0.4, w / 2 + 0.12, 0, 0.22);
-  for (let i = 1; i < 4; i++) add(0.08, h, -w / 2 + (i * w) / 4, 0);
-  for (let i = 0; i < 24; i++) add(0.022, 0.7, -w / 2 + (i + 0.5) * (w / 24), h / 2 - 0.35, 0.05);
-  add(w, 0.05, 0, h / 2 - 0.7, 0.06);
-  const merged = mergeGeometries(bars);
-  bars.forEach((g) => g.dispose());
-  if (merged) b.add(merged, kit.mat('walnut'), tf(0, cy, BACK_Z), { uv: { scale: 2.5, grain: 0 } });
-  // Sliding shoji half drawn over the window edges, and a bamboo blind rolled two thirds up.
+  const lintelBottom = h / 2 - 0.025;
+  add(w + 0.48, 0.2, 0, lintelBottom + 0.1, 0.24, 0.13, 0);
+  for (const x of [-w / 2 - 0.09, w / 2 + 0.09]) add(0.2, h + 0.12, x, 0, 0.22, 0.13, 1);
+  b.add(rbox(w + 0.62, 0.105, 0.42, 0.025), kit.mat('cedar'), tf(0, cy - h / 2 - 0.024, BACK_Z + 0.15), { uv: { scale: 2.8, grain: 0 } });
+  for (let i = 1; i < 4; i++) add(0.063, h, (i / 4 - 0.5) * w, 0, 0.09, 0.086, 1);
+  add(w, 0.064, 0, h / 2 - 0.74, 0.11, 0.085, 0);
+  add(w, 0.046, 0, -h / 2 + 0.06, 0.075, 0.08, 0);
   for (const side of [-1, 1]) shoji(b, kit, 1.25, h - 0.05, tf(side * (w / 2 - 0.62), cy, BACK_Z + 0.2));
-  const blindH = 1.15;
-  b.add(new THREE.PlaneGeometry(w - 2.6, blindH), kit.mat('sudare'), tf(0, cy + h / 2 - 0.78 - blindH / 2 + 0.43, BACK_Z + 0.32), { uv: { scale: 1.2, grain: 0 }, cast: false });
-  b.add(new THREE.CylinderGeometry(0.06, 0.06, w - 2.5, 14).rotateZ(Math.PI / 2), kit.mat('straw'), tf(0, cy + h / 2 - 0.78 - blindH + 0.43, BACK_Z + 0.33));
-  b.add(rbox(w - 2.4, 0.08, 0.06, 0.02), kit.mat('walnut'), tf(0, cy + h / 2 - 0.3, BACK_Z + 0.32));
-  for (const x of [-2.2, 2.2]) {
-    b.add(new THREE.CylinderGeometry(0.012, 0.012, 0.9, 6), kit.mat('rope'), tf(x, cy + h / 2 - 0.75, BACK_Z + 0.36));
-    b.add(new THREE.SphereGeometry(0.035, 10, 8), kit.mat('rope'), tf(x, cy + h / 2 - 1.22, BACK_Z + 0.36));
+  const blindW = w - 2.59, blindY = h / 2 - 0.26, blindH = 0.82, blindZ = BACK_Z + 0.31;
+  const blindTop = cy + blindY;
+  b.add(new THREE.PlaneGeometry(blindW, blindH), kit.mat('sudare'), tf(0, blindTop - blindH / 2, blindZ));
+  b.add(new THREE.CylinderGeometry(0.042, 0.042, blindW + 0.05, 12).rotateZ(Math.PI / 2), kit.mat('straw'), tf(0, blindTop - blindH, blindZ));
+  b.add(rbox(blindW + 0.07, 0.072, 0.075, 0.015), frame, tf(0, blindTop, blindZ));
+  const mountH = lintelBottom - blindY + 0.015;
+  for (const x of [-blindW * 0.43, blindW * 0.43]) add(0.085, mountH, x, blindY + mountH / 2, 0.14, 0.26, 1);
+  for (const x of [-blindW * 0.32, blindW * 0.32]) {
+    b.add(new THREE.CylinderGeometry(0.009, 0.009, blindH + 0.23, 6), kit.mat('rope'), tf(x, blindTop - (blindH + 0.23) / 2, blindZ + 0.038));
+    b.add(lathe([[0.01, 0], [0.027, 0.01], [0.019, 0.07], [0.008, 0.084]], 8), kit.mat('rope'), tf(x, blindTop - blindH - 0.29, blindZ + 0.038));
   }
 }
 
-/** Chef's back bar under the window: hinoki cupboards with washi doors, sake, ceramics and a reclining sculpture. */
-function buildBackBar(scene: THREE.Scene, b: Batch, kit: RestaurantKit): void {
+/** Chef's back bar under the window: hinoki cupboards with washi doors, sake and ceramics. */
+function buildBackBar(b: Batch, kit: RestaurantKit): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const z = BACK_Z + 0.42, top = 1.22;
-  // Light hinoki carcass with washi sliding doors: the back bar sits behind the DOM header on portrait screens, so it
-  // stays the lightest thing there (the wordmark's paper glow in style.css does the rest in the lantern-lit room).
-  b.add(rbox(9.1, top - FLOOR_Y - 0.08, 0.66, 0.03), K('hinoki'), tf(0, (top - 0.08 + FLOOR_Y) / 2, z), { uv: { scale: 2.5, grain: 0 } });
-  const doorY = top - 0.98;
+  const toe = FLOOR_Y + 0.22, underside = top - 0.115, face = z + 0.34;
+  const bodyDepth = 0.65, panelBack = z + bodyDepth / 2 - 0.005, drawerFront = face + 0.051;
+  b.add(box(8.93, toe - FLOOR_Y, 0.58), K('walnut'), tf(0, (toe + FLOOR_Y) / 2, z - 0.02), { uv: { scale: 2.5, grain: 0 } });
+  b.add(rbox(9.1, underside - toe, bodyDepth, 0.02), K('hinoki'), tf(0, (underside + toe) / 2, z), { uv: { scale: 2.5, grain: 1 } });
+  b.add(box(9.04, 1.93, 0.026), K('walnut'), tf(0, -0.347, face - 0.008));
+  const doorY = -0.347, panelW = 1.48, panelH = 1.875;
   for (let i = 0; i < 6; i++) {
-    const x = -3.9 + i * 1.56;
-    b.add(new THREE.PlaneGeometry(1.36, 1.44), K('washi'), tf(x, doorY, z + 0.335));
-    for (const dx of [-0.69, 0, 0.69]) b.add(box(0.04, 1.5, 0.03), K('walnut'), tf(x + dx, doorY, z + 0.345), { uv: { scale: 1.5, grain: 1 } });
-    for (const dy of [-0.73, 0.73]) b.add(box(1.42, 0.04, 0.03), K('walnut'), tf(x, doorY + dy, z + 0.345), { uv: { scale: 1.5, grain: 0 } });
-    b.add(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 16).rotateX(Math.PI / 2), K('brass'), tf(x + (i % 2 ? -0.5 : 0.5), doorY, z + 0.35));
+    const x = (i - 2.5) * 1.5;
+    const front = face + (i % 2 ? 0.028 : 0.049);
+    const doorFace = front + 0.017;
+    b.add(box(panelW, panelH, doorFace - panelBack), K('cedar'), tf(x, doorY, (doorFace + panelBack) / 2), { uv: { scale: 2.1, grain: 1 } });
+    b.add(new THREE.PlaneGeometry(1.33, 1.42), K('washi'), tf(x, doorY + 0.144, front + 0.02));
+    b.add(box(1.36, 0.27, 0.018), K('boards'), tf(x, doorY - 0.72, front + 0.018), { uv: { scale: 2.4, grain: 1 } });
+    for (const y of [-0.869, -0.57, 0.863]) b.add(box(1.336, 0.043, 0.027), K('hinoki'), tf(x, doorY + y, front + 0.024), { uv: { scale: 2.3, grain: 0 } });
+    for (const dx of [-0.688, 0.688]) b.add(box(0.04, 1.79, 0.032), K('hinoki'), tf(x + dx, doorY, front + 0.023), { uv: { scale: 2.3, grain: 1 } });
+    const pullX = x + (i % 2 ? -0.51 : 0.51);
+    b.add(rbox(0.09, 0.14, 0.024, 0.011), K('lacquerBlack'), tf(pullX, doorY + 0.28, front + 0.024));
+    b.add(box(0.046, 0.104, 0.013), K('brass'), tf(pullX, doorY + 0.28, front + 0.032));
+    b.add(rbox(panelW - 0.02, 0.31, drawerFront - panelBack, 0.01), K('hinoki'), tf(x, 0.825, (drawerFront + panelBack) / 2), { uv: { scale: 2.4, grain: 0 } });
+    b.add(rbox(0.17, 0.035, 0.035, 0.012), K('brass'), tf(x, 0.825, face + 0.056));
   }
-  b.add(rbox(9.15, 0.09, 0.78, 0.025), K('hinoki'), tf(0, top - 0.045, z + 0.04), { uv: { scale: 3, grain: 0 } });
-  b.add(rbox(9.1, 0.05, 0.05, 0.02), K('brass'), tf(0, top - 0.12, z + 0.42));
-  // Plinth and reclining figure sculpture, silhouetted against the garden.
-  b.add(rbox(1.7, 0.16, 0.5, 0.03), K('walnut'), tf(0, top + 0.08, z), { uv: { scale: 1.5, grain: 0 } });
-  // The hero figure geometry, shared (not merged), at sculpture scale.
-  const sculpture = new THREE.Mesh(kit.heroFigure(), K('figure'));
-  sculpture.position.set(0.05, top + 0.16, z);
-  sculpture.rotation.y = 0.08;
-  sculpture.scale.setScalar(0.32);
-  scene.add(sculpture);
-  // Sake bottles with blank washi labels, torso flasks and cups.
-  const bottles: [number, MaterialName, number][] = [[-3.95, 'bottleGreen', 1], [-3.7, 'bottleAmber', 0.95], [-3.45, 'bottleGreen', 1.04], [-3.2, 'bottleAmber', 0.9], [3.2, 'bottleAmber', 1], [3.45, 'bottleGreen', 0.94], [3.7, 'bottleAmber', 1.05]];
-  const isshobin = lathe([[0, 0], [0.075, 0], [0.085, 0.02], [0.085, 0.38], [0.07, 0.45], [0.03, 0.54], [0.026, 0.6], [0.03, 0.63], [0, 0.63]], 24);
-  const labelBand = new THREE.CylinderGeometry(0.087, 0.087, 0.17, 24, 1, true);
-  for (const [x, mat, s] of bottles) {
-    b.add(isshobin, K(mat), tf(x, top, z + 0.05, 0, 0, 0, s));
-    b.add(labelBand, K('label'), tf(x, top + 0.2 * s, z + 0.05, 0, x * 2, 0, s));
-    b.add(new THREE.CylinderGeometry(0.032, 0.032, 0.035, 12), K('lacquerRed'), tf(x, top + 0.635 * s, z + 0.05));
+  b.add(rbox(9.19, 0.115, 0.82, 0.026), K('hinoki'), tf(0, top - 0.0575, z + 0.035), { uv: { scale: 3, grain: 0 } });
+  b.add(box(9.1, 0.026, 0.035), K('walnut'), tf(0, underside - 0.01, z + 0.419), { uv: { scale: 3, grain: 0 } });
+  const bottles = [[-3.92, 0.03, 1.26], [-3.65, -0.038, 0.94], [-3.38, 0.09, 1.11], [-3.1, -0.09, 0.88], [3.08, -0.02, 0.93], [3.4, 0.05, 1.22], [3.71, 0, 1.05]];
+  const bottleRadius = 0.09, bottleSides = 20;
+  const isshobin = lathe([[0, 0], [0.072, 0], [0.083, 0.01], [bottleRadius, 0.029], [bottleRadius, 0.354], [0.085, 0.399], [0.068, 0.445], [0.037, 0.494], [0.026, 0.535], [0.025, 0.6], [0.031, 0.609], [0.031, 0.629], [0, 0.629]], bottleSides);
+  const inner = bottleRadius - 0.001, outer = bottleRadius + 0.0015, halfBand = 0.095;
+  const labelBand = lathe([[inner, -halfBand], [outer, -halfBand], [outer, halfBand], [inner, halfBand], [inner, -halfBand]], bottleSides);
+  const labelUv = labelBand.getAttribute('uv'), labelPoints = labelBand.getAttribute('position');
+  for (let i = 0; i < labelUv.count; i++) labelUv.setY(i, 0.5 + labelPoints.getY(i) / (2 * halfBand));
+  const cork = new THREE.CylinderGeometry(0.032, 0.032, 0.026, 12);
+  for (const [i, [x, dz, size]] of bottles.entries()) {
+    const green = i === 0 || i === 2 || i === 5;
+    const turn = i * Math.PI / 2 + 0.78;
+    b.add(isshobin, K(green ? 'bottleGreen' : 'bottleAmber'), tf(x, top, z + dz, 0, turn, 0, size));
+    b.add(labelBand, K('label'), tf(x, top + 0.213 * size, z + dz, 0, turn, 0, size));
+    b.add(cork, K(green ? 'brass' : 'lacquerRed'), tf(x, top + 0.637 * size, z + dz, 0, 0, 0, size));
   }
-  for (const [x, zz] of [[-2.55, 0.12], [-2.25, 0.06], [2.3, 0.1], [2.6, 0.04]] as const) b.add(kit.tokkuri().clone(), K('figure'), tf(x, top, z + zz, 0, x, 0, 1.1));
-  const cup = lathe([[0, 0], [0.035, 0], [0.04, 0.01], [0.055, 0.06], [0.05, 0.062], [0.035, 0.02], [0, 0.018]], 20);
-  for (const [x, zz] of [[-1.95, 0.18], [-1.8, 0.1], [1.9, 0.15], [2.05, 0.2]] as const) b.add(cup, K('celadon'), tf(x, top, z + zz));
-  const bowl = lathe([[0, 0], [0.09, 0], [0.1, 0.012], [0.17, 0.08], [0.165, 0.085], [0.09, 0.03], [0, 0.025]], 28);
-  for (let i = 0; i < 4; i++) b.add(bowl, K(i % 2 ? 'ivory' : 'emerald'), tf(-1.3, top + i * 0.05, z - 0.02, 0, i, 0, 1 - i * 0.04));
-  for (let i = 0; i < 3; i++) b.add(bowl, K(i % 2 ? 'coral' : 'ivory'), tf(1.35, top + i * 0.05, z - 0.02, 0, i, 0, 1 - i * 0.04));
-  // Small straw-wrapped sake casks (komodaru) at the ends.
-  const cask = new THREE.CylinderGeometry(0.26, 0.26, 0.44, 24);
+  const flask = kit.tokkuri().clone();
+  const sakeTop = top + 0.065;
+  b.add(rbox(1.22, 0.065, 0.47, 0.022), K('lacquerBlack'), tf(0, top + 0.0325, z + 0.07));
+  b.add(flask, K('figure'), tf(-0.14, sakeTop, z + 0.024, 0, 0.48, 0, 1.65));
+  for (const [x, zz] of [[-2.64, 0.01], [-2.31, -0.07], [2.35, -0.02], [2.61, 0.09]]) b.add(flask, K('figure'), tf(x, top, z + zz, 0, x, 0, 1.25));
+  const cup = lathe([[0, 0], [0.041, 0], [0.048, 0.012], [0.058, 0.03], [0.071, 0.077], [0.069, 0.083], [0.06, 0.082], [0.044, 0.021], [0, 0.02]], 16);
+  for (const x of [0.12, 0.37]) b.add(cup, K('celadon'), tf(x, sakeTop, z + 0.12, 0, 0, 0, 1.18));
+  for (const [x, zz] of [[-1.95, 0.23], [-1.77, 0.17], [1.91, 0.15], [2.09, 0.2]]) b.add(cup, K('celadon'), tf(x, top, z + zz));
+  const bowl = lathe([[0, 0], [0.084, 0], [0.099, 0.01], [0.102, 0.026], [0.139, 0.047], [0.172, 0.079], [0.179, 0.104], [0.174, 0.111], [0.164, 0.109], [0.146, 0.078], [0.091, 0.032], [0, 0.029]], 20);
+  for (const [x, count, scale, first, second] of [[-1.3, 4, 1.17, 'emerald', 'ivory'], [1.35, 3, 1.27, 'ivory', 'celadon']] as const) {
+    for (let i = 0; i < count; i++) b.add(bowl, K(i % 2 ? second : first), tf(x, top + i * 0.037 * scale, z - 0.02, 0, i, 0, scale));
+  }
+  const caskSides = 24;
+  const wallProfile = [[0.248, 0.095], [0.256, 0.24], [0.246, 0.38]] as const;
+  const cask = lathe([[0, 0], [0.196, 0], [0.23, 0.033], ...wallProfile, [0.207, 0.424], [0, 0.424]], caskSides);
+  const wrapSides = caskSides / 4;
+  const wrap = new THREE.BoxGeometry(2, 2, 0.003, wrapSides, 2, 1);
+  const wrapPoints = wrap.getAttribute('position');
+  const [bellyRadius, bellyY] = wallProfile[1];
+  for (let i = 0; i < wrapPoints.count; i++) {
+    const rise = wrapPoints.getY(i), y = bellyY + rise * 0.085;
+    const [endRadius, endY] = wallProfile[rise < 0 ? 0 : 2];
+    const radius = THREE.MathUtils.mapLinear(y, bellyY, endY, bellyRadius, endRadius) + wrapPoints.getZ(i);
+    const angle = wrapPoints.getX(i) * Math.PI / 4;
+    wrapPoints.setXYZ(i, radius * Math.sin(angle), y, radius * Math.cos(angle));
+  }
+  wrap.computeVertexNormals();
+  const braid = new THREE.TorusGeometry(0.249, 0.013, 5, 24).rotateX(Math.PI / 2);
   for (const x of [-4.3, 4.3]) {
-    b.add(cask, K('straw'), tf(x, top + 0.22, z - 0.02));
-    b.add(new THREE.CylinderGeometry(0.265, 0.265, 0.16, 24, 1, true), K('label'), tf(x, top + 0.24, z - 0.02, 0, x > 0 ? 0.3 : -0.3, 0));
-    for (const y of [0.06, 0.38]) b.add(new THREE.TorusGeometry(0.262, 0.012, 6, 24).rotateX(Math.PI / 2), K('rope'), tf(x, top + y, z - 0.02));
+    const turn = x > 0 ? -0.19 : 0.19;
+    b.add(cask, K('straw'), tf(x, top, z - 0.02, 0, turn));
+    b.add(wrap, K('label'), tf(x, top, z - 0.02, 0, turn));
+    for (const y of [0.087, 0.105, 0.353, 0.37]) b.add(braid, K('rope'), tf(x, top + y, z - 0.02, 0, turn));
   }
 }
 
-/** Tokonoma: raised display board, lintel and natural corner post; hanging scroll and a torso vase with ikebana. */
-function buildAlcove(b: Batch, kit: RestaurantKit, loadTexture: LoadTexture, scene: THREE.Scene): void {
+/** Tokonoma display with a mounted scroll, ikebana, and a celadon incense burner. */
+function buildAlcove(b: Batch, kit: RestaurantKit, loadTexture: LoadTexture): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const cx = -6.175, w = 2.52, z = BACK_Z + 0.36;
-  b.add(rbox(w, 0.12, 0.72, 0.02), K('walnut'), tf(cx, FLOOR_Y + 2.62, z), { uv: { scale: 2, grain: 0 } });
-  b.add(rbox(w, 0.1, 0.07, 0.02), K('lacquerBlack'), tf(cx, FLOOR_Y + 2.57, z + 0.37));
-  b.add(rbox(w, 0.34, 0.12, 0.02), K('cedar'), tf(cx, 5.45, z + 0.1), { uv: { scale: 2, grain: 0 } });
-  b.add(new THREE.PlaneGeometry(w, 4.4), K('plaster'), tf(cx, 3.35, BACK_Z + 0.04), { uv: { scale: 3, grain: 0 }, cast: false });
-  const scroll = new THREE.Group();
-  const art = new THREE.MeshStandardMaterial({ color: '#f3ead6', roughness: 0.9 });
-  kit.own(art);
-  const silk = K('emerald');
-  const rod = K('lacquerBlack');
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 3.4), silk);
-  const paperMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 2.5), art);
-  paperMesh.position.set(0, -0.05, 0.01);
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.7, 12), rod);
-  top.rotation.z = Math.PI / 2;
-  top.position.y = 1.72;
-  const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.75, 12), rod);
-  bottom.rotation.z = Math.PI / 2;
-  bottom.position.y = -1.72;
-  const cord = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.008, 4, 24, Math.PI), rod);
-  cord.position.y = 1.7;
-  scroll.add(back, paperMesh, top, bottom, cord);
-  scroll.position.set(cx, 3.35, BACK_Z + 0.08);
-  scene.add(scroll);
-  loadTexture('assets/textures/scroll-wave.jpeg', (t) => {
-    art.map = t;
-    art.color.set('#ffffff');
-    art.needsUpdate = true;
+  const board = FLOOR_Y + 2.68, lintel = 5.55;
+  b.add(rbox(w, 0.14, 0.76, 0.025), K('walnut'), tf(cx, board - 0.07, z), { uv: { scale: 2, grain: 0 } });
+  b.add(box(w - 0.045, 0.063, 0.065), K('lacquerBlack'), tf(cx, board - 0.105, z + 0.37));
+  b.add(rbox(w, 0.19, 0.3, 0.02), K('cedar'), tf(cx, lintel, z), { uv: { scale: 2, grain: 0 } });
+  b.add(new THREE.PlaneGeometry(w, lintel - board), K('plaster'), tf(cx, (lintel + board) / 2, BACK_Z + 0.041), { uv: { scale: 3, grain: 0 } });
+  for (const side of [-1, 1]) b.add(box(0.055, lintel - board, 0.36), K('cedar'), tf(cx + side * (w / 2 - 0.025), (lintel + board) / 2, BACK_Z + 0.22), { uv: { scale: 2.8, grain: 1 } });
+
+  const scrollY = 3.44, scrollZ = BACK_Z + 0.088;
+  const map = kit.own(canvasTex(256, 512, washiDraw));
+  map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+  const art = kit.own(new THREE.MeshStandardMaterial({ map, color: '#f4ede0', roughness: 0.95 }));
+  loadArtwork(map, 'assets/textures/scroll-wave.jpeg', loadTexture, (ctx, image, width, height) => {
+    ctx.drawImage(image, 0, 0, width, height);
   });
-  const board = FLOOR_Y + 2.68;
-  b.add(kit.torsoVase().clone(), K('figure'), tf(cx - 0.72, board, z + 0.04, 0, 0.5, 0, 0.62));
-  ikebana(b, kit, cx - 0.72, board + 0.56, z + 0.04, 0.85, 7);
-  const koro = lathe([[0, 0], [0.12, 0], [0.13, 0.02], [0.17, 0.1], [0.15, 0.16], [0.09, 0.17], [0, 0.16]], 24);
-  b.add(koro, K('celadon'), tf(cx + 0.72, board, z + 0.08));
-  b.add(rbox(0.5, 0.04, 0.3, 0.012), K('lacquerBlack'), tf(cx + 0.72, board - 0.0, z + 0.08));
+  b.add(new THREE.PlaneGeometry(1.45, 3.05), K('cushion'), tf(cx, scrollY, scrollZ), { uv: { scale: 0.75, grain: 0 } });
+  b.add(new THREE.PlaneGeometry(1.18, 2.42), art, tf(cx, scrollY + 0.025, scrollZ + 0.012));
+  const scrollRod = new THREE.CylinderGeometry(0.036, 0.036, 1.61, 12).rotateZ(Math.PI / 2);
+  for (const dy of [-1.52, 1.52]) {
+    b.add(scrollRod, K('lacquerBlack'), tf(cx, scrollY + dy, scrollZ + 0.006));
+    for (const dx of [-0.815, 0.815]) b.add(new THREE.CylinderGeometry(0.042, 0.042, 0.03, 10).rotateZ(Math.PI / 2), K('brass'), tf(cx + dx, scrollY + dy, scrollZ + 0.006));
+  }
+  const hanging = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(cx - 0.61, scrollY + 1.53, scrollZ),
+    new THREE.Vector3(cx, scrollY + 1.86, scrollZ - 0.024),
+    new THREE.Vector3(cx + 0.61, scrollY + 1.53, scrollZ),
+  ]);
+  b.add(new THREE.TubeGeometry(hanging, 10, 0.012, 5), K('rope'));
+  b.add(new THREE.CylinderGeometry(0.033, 0.033, 0.07, 10).rotateX(Math.PI / 2), K('brass'), tf(cx, scrollY + 1.85, scrollZ - 0.047));
+
+  b.add(kit.torsoVase().clone(), K('figure'), tf(cx - 0.64, board, z + 0.085, 0, 0.5, 0, 0.74));
+  ikebana(b, kit, cx - 0.64, board + 0.658, z + 0.085, 1.07, 7);
+  b.add(rbox(0.46, 0.04, 0.33, 0.012), K('lacquerBlack'), tf(cx + 0.72, board + 0.02, z + 0.08));
+  const koro = lathe([[0, 0], [0.091, 0], [0.112, 0.014], [0.117, 0.027], [0.152, 0.056], [0.174, 0.1], [0.16, 0.141], [0.134, 0.15]], 24);
+  const lid = lathe([[0.134, 0], [0.145, 0.006], [0.139, 0.018], [0.111, 0.03], [0.062, 0.038], [0.027, 0.052], [0.033, 0.065], [0, 0.074]], 24);
+  b.add(koro, K('celadon'), tf(cx + 0.72, board + 0.04, z + 0.08));
+  b.add(lid, K('celadon'), tf(cx + 0.72, board + 0.19, z + 0.08));
+  b.add(new THREE.TorusGeometry(0.136, 0.005, 4, 24).rotateX(Math.PI / 2), K('brass'), tf(cx + 0.72, board + 0.191, z + 0.08));
 }
 
-/** Staggered display shelves (chigaidana) with an upper cupboard, holding torso flasks, bowls and plates. */
+/** Chigaidana display shelves with fitted trays, utensils and stacked ware. */
 function buildShelves(b: Batch, kit: RestaurantKit): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const cx = 6.175, z = BACK_Z + 0.34;
-  const r = rng(5);
-  b.add(rbox(2.5, 0.7, 0.55, 0.02), K('walnut'), tf(cx, 5.25, z), { uv: { scale: 2, grain: 0 } });
-  for (const x of [-0.6, 0.6]) b.add(rbox(1.16, 0.56, 0.02, 0.01), K('washi'), tf(cx + x, 5.25, z + 0.28), { cast: false });
-  b.add(rbox(2.5, 0.55, 0.55, 0.02), K('walnut'), tf(cx, FLOOR_Y + 2.9, z), { uv: { scale: 2, grain: 0 } });
-  const shelves: [number, number, number][] = [[-0.75, 2.25, 1.0], [0.55, 2.65, 1.4], [0, 3.75, 2.45]];
-  for (const [x, y, w] of shelves) b.add(rbox(w, 0.08, 0.5, 0.02), K('hinoki'), tf(cx + x, y, z), { uv: { scale: 2, grain: 0 } });
-  b.add(rbox(0.08, 0.4, 0.08, 0.01), K('walnut'), tf(cx - 0.2, 2.45, z));
-  const glazes: MaterialName[] = ['emerald', 'ivory', 'coral', 'inkGlaze', 'ochre', 'celadon'];
-  const vase = lathe([[0, 0], [0.13, 0], [0.16, 0.08], [0.15, 0.3], [0.07, 0.42], [0.05, 0.5], [0.065, 0.52], [0, 0.52]], 24);
-  const jar = lathe([[0, 0], [0.12, 0], [0.18, 0.1], [0.17, 0.22], [0.1, 0.27], [0.1, 0.3], [0, 0.3]], 24);
-  const plate = lathe([[0, 0], [0.2, 0], [0.23, 0.02], [0.24, 0.035], [0, 0.03]], 28);
-  const place = (x: number, y: number): void => {
-    const kind = Math.floor(r() * 4);
-    const mat = K(glazes[Math.floor(r() * glazes.length)] ?? 'ivory');
-    if (kind === 0) b.add(vase, mat, tf(cx + x, y, z));
-    else if (kind === 1) b.add(jar, mat, tf(cx + x, y, z));
-    else if (kind === 2) {
-      b.add(plate, mat, tf(cx + x, y + 0.2, z - 0.05, Math.PI / 2 - 0.25, 0, 0));
-      b.add(rbox(0.12, 0.08, 0.1, 0.01), K('walnut'), tf(cx + x, y + 0.04, z + 0.02));
-    } else b.add(kit.tokkuri().clone(), K('figure'), tf(cx + x, y, z, 0, r() * 3, 0, 1.2));
-  };
-  for (const x of [-1.05, -0.5]) place(x, 2.29);
-  for (const x of [0.1, 0.55, 1.0]) place(x, 2.69);
-  for (const x of [-1.0, -0.45, 0.05, 0.5, 1.0]) place(x, 3.79);
-  b.add(kit.torsoVase().clone(), K('figure'), tf(cx + 0.95, FLOOR_Y + 3.18, z, 0, -0.4, 0, 0.5));
-  b.add(jar, K('ochre'), tf(cx - 0.6, FLOOR_Y + 3.18, z, 0, 0, 0, 1.3));
+  const cx = 6.175, z = BACK_Z + 0.28;
+  const tall = 5.26, low = 1.27;
+  const wood = { uv: { scale: 2.2, grain: 0 } } satisfies BatchOptions;
+  const upright = { uv: { scale: 2.2, grain: 1 } } satisfies BatchOptions;
+  const cabinetDepth = 0.63, cabinetHeight = 0.76, doorBack = z + cabinetDepth / 2 - 0.004;
+  b.add(rbox(2.5, cabinetHeight, cabinetDepth, 0.024), K('walnut'), tf(cx, tall, z), wood);
+  for (const x of [-0.593, 0.593]) {
+    const front = z + 0.333 + (x > 0 ? 0.009 : 0);
+    const doorFace = front + 0.0235;
+    b.add(box(1.157, 0.604, doorFace - doorBack), K('hinoki'), tf(cx + x, tall, (doorFace + doorBack) / 2), upright);
+    b.add(new THREE.PlaneGeometry(1.047, 0.49), K('washi'), tf(cx + x, tall, front + 0.026));
+    b.add(box(1.045, 0.035, 0.015), K('hinoki'), tf(cx + x, tall - 0.13, front + 0.03), wood);
+    b.add(rbox(0.05, 0.13, 0.018, 0.008), K('brass'), tf(cx + x * 0.24, tall + 0.032, front + 0.029));
+  }
+  b.add(rbox(2.5, 0.54, 0.63, 0.02), K('walnut'), tf(cx, low, z), wood);
+  for (const x of [-0.59, 0.59]) {
+    b.add(box(1.15, 0.34, 0.021), K('cedar'), tf(cx + x, low + 0.022, z + 0.32), wood);
+    b.add(rbox(0.13, 0.027, 0.023, 0.006), K('brass'), tf(cx + x, low + 0.035, z + 0.341));
+  }
+  const ledgeY = low + 0.255, ledgeThickness = 0.084;
+  b.add(rbox(2.52, ledgeThickness, 0.665, 0.018), K('hinoki'), tf(cx, ledgeY, z + 0.015), wood);
+  const shelfY = [2.26, 2.67, 3.77];
+  const shelves = [[-0.76, 1.2], [0.43, 1.68], [0, 2.5]];
+  const shelfThickness = 0.082;
+  for (const [i, [x, width]] of shelves.entries()) {
+    b.add(rbox(width, shelfThickness, 0.56, 0.017), K('hinoki'), tf(cx + x, shelfY[i] - shelfThickness / 2, z), wood);
+    b.add(box(width - 0.09, 0.033, 0.07), K('walnut'), tf(cx + x, shelfY[i] - 0.091, z + 0.18), wood);
+  }
+  const postBottom = ledgeY + ledgeThickness / 2 - 0.007, postTop = tall - cabinetHeight / 2 + 0.02;
+  for (const x of [-1.145, 1.145]) b.add(box(0.067, postTop - postBottom, 0.12), K('walnut'), tf(cx + x, (postBottom + postTop) / 2, z - 0.18), upright);
+  const dividerBottom = shelfY[0] - 0.004, dividerTop = shelfY[1] - shelfThickness + 0.004;
+  b.add(rbox(0.075, dividerTop - dividerBottom, 0.08, 0.012), K('walnut'), tf(cx - 0.275, (dividerTop + dividerBottom) / 2, z + 0.083), upright);
+
+  const flask = kit.tokkuri().clone();
+  const crock = lathe([[0, 0], [0.115, 0], [0.13, 0.015], [0.166, 0.066], [0.181, 0.14], [0.173, 0.23], [0.138, 0.27], [0.106, 0.285], [0.104, 0.312], [0.089, 0.318], [0.072, 0.273], [0, 0.26]], 20);
+  const localCrock = crock.clone();
+  paintGeometry(localCrock, (x, y, z, out) => {
+    dripGlaze(x, y, z, 0.108, out.copy(GLAZE.celadon));
+    out.lerp(GLAZE.ochre, 1 - smoothstep(0.012, 0.03, y));
+  });
+  const plate = lathe([[0, 0.006], [0.12, 0.006], [0.133, 0], [0.141, 0.016], [0.2, 0.024], [0.239, 0.06], [0.237, 0.069], [0.219, 0.065], [0.16, 0.039], [0, 0.032]], 28);
+  paintGeometry(plate, (x, _y, z, out) => {
+    const r = Math.hypot(x, z), t = Math.atan2(z, x);
+    out.copy(GLAZE.ivory).lerp(GLAZE.celadon, smoothstep(0.15, 0.223, r + 0.016 * Math.sin(t * 5)));
+    out.lerp(GLAZE.emerald, smoothstep(0.226, 0.24, r) * 0.68);
+  });
+  const standHeight = 0.076;
+  const plateStand = rbox(0.23, standHeight, 0.3, 0.017);
+  for (const [idx, x] of [[0, -0.94], [2, 0.85]]) {
+    const y = shelfY[idx];
+    const tilt = Math.PI / 2 - 0.19, scale = idx === 0 ? 0.92 : 1.08;
+    const lift = (0.239 * Math.sin(tilt) - 0.06 * Math.cos(tilt)) * scale;
+    b.add(plateStand, K('walnut'), tf(cx + x, y + standHeight / 2 - 0.001, z + 0.047));
+    b.add(plate, K('figure'), tf(cx + x, y + standHeight - 0.003 + lift, z + 0.056, tilt, 0, 0, scale));
+  }
+  b.add(flask, K('figure'), tf(cx - 0.51, shelfY[0], z + 0.01, 0, -0.7, 0, 1.21));
+  b.add(crock, K('ochre'), tf(cx + 0.05, shelfY[1], z + 0.04));
+  b.add(localCrock, K('figure'), tf(cx + 0.69, shelfY[1], z - 0.011, 0, 0.67, 0, 1.18));
+  b.add(flask, K('figure'), tf(cx + 0.985, shelfY[1], z + 0.099, 0, 0.7, 0, 0.92));
+  b.add(kit.torsoVase().clone(), K('figure'), tf(cx - 0.92, shelfY[2], z, 0, -0.4, 0, 0.68));
+  b.add(crock, K('inkGlaze'), tf(cx + 0.24, shelfY[2], z - 0.02, 0, 0, 0, 1.05));
+  for (let i = 0; i < 3; i++) b.add(plate, K('figure'), tf(cx - 0.36, shelfY[2] + i * 0.027, z + 0.085, 0, i, 0, 0.73));
+  b.add(localCrock, K('figure'), tf(cx - 0.7, low + 0.297, z + 0.019, 0, 0, 0, 1.45));
+  for (const x of [0.55, 0.89]) b.add(flask, K('figure'), tf(cx + x, low + 0.297, z + 0.06, 0, x, 0, 1.37));
 }
 
-/** Kitchen doorway with frame, warm glow beyond, and the emerald seigaiha noren. Returns the swaying strips. */
+/** Recessed kitchen threshold with a split, indigo-green noren. */
 function buildDoorway(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.Object3D[] {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const cx = -9.3, z = BACK_Z;
-  b.add(new THREE.PlaneGeometry(2.8, 6.6), K('kitchen'), tf(cx, FLOOR_Y + 3.3, z + 0.03), { cast: false, receive: false });
-  for (const s of [-1, 1]) b.add(rbox(0.2, 6.7, 0.3, 0.02), K('cedar'), tf(cx + s * 1.5, FLOOR_Y + 3.35, z + 0.16), { uv: { scale: 3, grain: 1 } });
-  b.add(rbox(3.3, 0.3, 0.34, 0.02), K('cedar'), tf(cx, FLOOR_Y + 6.75, z + 0.18), { uv: { scale: 3, grain: 0 } });
-  b.add(rbox(3.0, 0.1, 0.5, 0.02), K('stone'), tf(cx, FLOOR_Y + 0.05, z + 0.3));
+  const cx = DOOR_X, z = BACK_Z, mid = FLOOR_Y + DOOR_H / 2;
+  const recess = 1.18;
+  b.add(box(DOOR_W, DOOR_H, 0.1), K('kitchen'), tf(cx, mid, z - recess));
+  b.add(box(DOOR_W, 0.048, recess + 0.23), K('stone'), tf(cx, FLOOR_Y - 0.005, z - recess / 2));
+  b.add(box(DOOR_W, 0.09, recess + 0.06), K('walnut'), tf(cx, FLOOR_Y + DOOR_H - 0.015, z - recess / 2), { uv: { scale: 2, grain: 0 } });
+  for (const s of [-1, 1]) {
+    b.add(rbox(0.22, DOOR_H + 0.06, 0.34, 0.02), K('cedar'), tf(cx + s * (DOOR_W / 2 + 0.035), mid, z + 0.094), { uv: { scale: 3, grain: 1 } });
+    b.add(box(0.11, DOOR_H, recess), K('walnut'), tf(cx + s * (DOOR_W / 2 + 0.032), mid, z - recess / 2), { uv: { scale: 2.4, grain: 1 } });
+    b.add(box(0.076, DOOR_H - 0.22, 0.11), K('hinoki'), tf(cx + s * (DOOR_W / 2 - 0.05), mid + 0.065, z + 0.07), { uv: { scale: 2.4, grain: 1 } });
+  }
+  b.add(rbox(DOOR_W + 0.5, 0.27, 0.34, 0.02), K('cedar'), tf(cx, FLOOR_Y + DOOR_H + 0.08, z + 0.12), { uv: { scale: 3, grain: 0 } });
+  b.add(rbox(DOOR_W + 0.04, 0.09, 0.43, 0.016), K('stone'), tf(cx, FLOOR_Y + 0.045, z + 0.095));
+  b.add(rbox(2.14, 0.1, 0.48, 0.016), K('walnut'), tf(cx - 0.12, FLOOR_Y + 2.26, z - 0.83), { uv: { scale: 2, grain: 0 } });
+  b.add(box(2.04, 2.23, 0.39), K('cedar'), tf(cx - 0.12, FLOOR_Y + 1.115, z - 0.87), { uv: { scale: 2, grain: 1 } });
+  const crock = lathe([[0, 0], [0.1, 0], [0.145, 0.035], [0.16, 0.2], [0.14, 0.25], [0.09, 0.28], [0.09, 0.3], [0.065, 0.3], [0, 0.24]], 16);
+  for (const [x, size] of [[-0.8, 1.13], [-0.43, 0.88], [0.55, 0.94]]) {
+    b.add(crock, K(x < 0 ? 'inkGlaze' : 'celadon'), tf(cx + x, FLOOR_Y + 2.31, z - 0.83, 0, 0, 0, size));
+  }
+
   const tex = canvasTex(512, 256, (ctx, w, h) => {
-    seigaiha(ctx, 0, 0, w, h, 32, '#2a7262', PALETTE.emerald);
-    ctx.fillStyle = PALETTE.ivory;
+    ctx.fillStyle = '#29594d';
+    ctx.fillRect(0, 0, w, h);
+    seigaiha(ctx, 0, h * 0.64, w, h * 0.36, 16, '#396c59', '#29594d');
+    const crestY = h * 0.46;
+    ctx.strokeStyle = '#e7dcc4';
+    ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.arc(w / 2, h * 0.42, 46, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = PALETTE.coral;
+    ctx.arc(w / 2, crestY, 44, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#eadcc2';
+    for (const [dx, dy] of [[0, -16], [-15, 6], [15, 6]]) {
+      ctx.beginPath();
+      ctx.ellipse(w / 2 + dx, crestY + dy, 10, 14, dx * -0.067, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#c97558';
     ctx.beginPath();
-    ctx.arc(w / 2, h * 0.42, 30, 0, Math.PI * 2);
+    ctx.arc(w / 2, crestY + 19, 4, 0, Math.PI * 2);
     ctx.fill();
+    clothWeave(ctx, w, h);
+    ctx.fillStyle = 'rgba(16,46,37,0.45)';
+    ctx.fillRect(0, h - 9, w, 9);
+    for (let i = 0; i < 4; i++) ctx.fillRect(i * w / 4 + 3, 0, 5, h);
+    ctx.strokeStyle = 'rgba(228,218,184,0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 2.5]);
+    ctx.beginPath();
+    ctx.moveTo(0, h - 6);
+    ctx.lineTo(w, h - 6);
+    ctx.stroke();
+    ctx.setLineDash([]);
   });
   const cloth = kit.own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, side: THREE.DoubleSide }));
   kit.own(tex);
@@ -1876,11 +1736,19 @@ function buildDoorway(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.O
   const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, width + 0.4, 10), K('lacquerBlack'));
   rod.rotation.z = Math.PI / 2;
   g.add(rod);
+  for (const x of [-1.42, 1.42]) b.add(rbox(0.09, 0.11, 0.18, 0.015), K('walnut'), tf(cx + x, 4.905, z + 0.29));
   const out: THREE.Object3D[] = [];
   for (let i = 0; i < strips; i++) {
-    const geo = new THREE.PlaneGeometry(width / strips - 0.04, 1.9, 2, 6).translate(0, -0.95, 0);
+    const geo = new THREE.PlaneGeometry(width / strips - 0.028, 1.9, 8, 12).translate(0, -0.95, 0);
     const uv = geo.getAttribute('uv');
-    for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / strips);
+    const p = geo.getAttribute('position');
+    for (let k = 0; k < uv.count; k++) {
+      const u = uv.getX(k), drop = 1 - uv.getY(k);
+      const fold = Math.sin(u * Math.PI * 3 + i * 0.8 + drop * 1.1);
+      p.setXYZ(k, p.getX(k) * (1 - drop * 0.015), p.getY(k) + 0.016 * drop ** 3 * fold, fold * (0.018 + drop * 0.023));
+      uv.setX(k, (i + 0.018 + u * 0.964) / strips);
+    }
+    geo.computeVertexNormals();
     const strip = new THREE.Mesh(geo, cloth);
     strip.position.x = -width / 2 + (i + 0.5) * (width / strips);
     strip.castShadow = true;
@@ -1893,82 +1761,164 @@ function buildDoorway(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.O
 
 /** Six-panel folding screen with gold leaf, waves and pine, standing in the right bay. */
 function buildScreen(b: Batch, kit: RestaurantKit): void {
-  const tex = canvasTex(1024, 512, screenDraw);
-  const paint = kit.own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.35 }));
-  kit.own(tex);
+  const tex = kit.own(canvasTex(512, 512, screenDraw));
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  const paint = kit.own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.56, metalness: 0.23 }));
   const panels = 6, pw = 0.56, ph = 3.1, cx = 9.3, z = BACK_Z + 0.7, y0 = FLOOR_Y;
+  const spacing = pw * Math.cos(0.32);
+  const lacquer = kit.mat('lacquerBlack');
+  const hinge = new THREE.CylinderGeometry(0.018, 0.018, 0.15, 8);
   for (let i = 0; i < panels; i++) {
     const ang = i % 2 ? -0.32 : 0.32;
-    const x = cx - (panels * pw * Math.cos(0.32)) / 2 + (i + 0.5) * pw * Math.cos(0.32);
-    const panel = new THREE.PlaneGeometry(pw, ph);
+    const x = cx + (i + 0.5 - panels / 2) * spacing;
+    const m = tf(x, y0 + ph / 2 + 0.042, z, 0, ang);
+    const panel = new THREE.PlaneGeometry(pw - 0.038, ph);
     const uv = panel.getAttribute('uv');
     for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / panels);
-    const m = tf(x, y0 + ph / 2 + 0.06, z + (i % 2 ? 0.09 : -0.09), 0, ang, 0);
     b.add(panel, paint, m, { cast: false });
-    b.add(rbox(pw + 0.04, ph + 0.06, 0.03, 0.01), kit.mat('lacquerBlack'), m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, -0.02)));
+    b.add(box(pw - 0.006, ph + 0.084, 0.039), lacquer, m.clone().multiply(tf(0, 0, -0.024)));
+    for (const s of [-1, 1]) {
+      b.add(box(0.02, ph, 0.031), lacquer, m.clone().multiply(tf(s * (pw / 2 - 0.012), 0, 0.004)));
+      b.add(box(pw - 0.006, 0.044, 0.034), lacquer, m.clone().multiply(tf(0, s * (ph / 2 + 0.018), 0.004)));
+    }
+    if (i < panels - 1) {
+      const jointZ = z - Math.sin(ang) * pw / 2;
+      for (const y of [0.51, 2.67]) b.add(hinge, kit.mat('brass'), tf(x + spacing / 2, y0 + y, jointZ + 0.011));
+    }
   }
 }
 
 function screenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const r = rng(141);
-  const leaf = 32;
-  for (let y = 0; y < h; y += leaf) {
-    for (let x = 0; x < w; x += leaf) {
-      const t = 0.9 + r() * 0.12;
-      ctx.fillStyle = `rgb(${Math.round(214 * t)},${Math.round(172 * t)},${Math.round(92 * t)})`;
-      ctx.fillRect(x, y, leaf, leaf);
+  const tile = 64;
+  for (let y = 0; y < h; y += tile) {
+    for (let x = 0; x < w; x += tile) {
+      const tone = 0.94 + r() * 0.12;
+      const gilding = ctx.createLinearGradient(x, y, x + tile, y + tile);
+      gilding.addColorStop(0, `rgb(${Math.round(201 * tone)},${Math.round(165 * tone)},${Math.round(100 * tone)})`);
+      gilding.addColorStop(1, `rgb(${Math.round(230 * tone)},${Math.round(194 * tone)},${Math.round(129 * tone)})`);
+      ctx.fillStyle = gilding;
+      ctx.fillRect(x, y, tile, tile);
+      ctx.strokeStyle = 'rgba(136,99,55,0.22)';
+      ctx.strokeRect(x, y, tile, tile);
     }
   }
-  ctx.globalAlpha = 0.25;
-  ctx.strokeStyle = '#8a6a32';
-  for (let y = 0; y < h; y += leaf) ctx.strokeRect(0, y, w, leaf);
-  ctx.globalAlpha = 1;
-  // Bands of mist (suyari-gasumi)
-  ctx.fillStyle = 'rgba(255,240,200,0.55)';
-  for (const [y, x0, x1] of [[0.18, 0.05, 0.6], [0.3, 0.45, 0.98], [0.5, 0.0, 0.35]] as const) {
+  paperFibres(ctx, w, h, 1100, 59);
+  ctx.fillStyle = 'rgba(250,224,172,0.53)';
+  for (const [y, x0, x1] of [[0.22, 0.04, 0.54], [0.36, 0.48, 1], [0.54, 0, 0.46], [0.62, 0.13, 0.7]]) {
     ctx.beginPath();
-    ctx.roundRect(x0 * w, y * h, (x1 - x0) * w, h * 0.07, h * 0.035);
+    ctx.roundRect(x0 * w, y * h, (x1 - x0) * w, h * 0.035, h * 0.018);
     ctx.fill();
   }
-  // Emerald waves along the bottom
-  seigaiha(ctx, 0, h * 0.74, w, h * 0.26, 28, '#2a7262', PALETTE.emerald);
-  ctx.fillStyle = 'rgba(245,238,221,0.9)';
-  for (let i = 0; i < 9; i++) {
-    ctx.beginPath();
-    const x = (i + 0.3) * (w / 9);
-    ctx.arc(x, h * 0.75, 18, Math.PI, 0);
-    ctx.fill();
-  }
-  // Pine: trunk and needle clusters
-  ctx.strokeStyle = '#4a2f1c';
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 26;
+  seigaiha(ctx, 0, h * 0.81, w, h * 0.19, 19, '#6c8872', '#396451');
+  ctx.fillStyle = '#aa5840';
   ctx.beginPath();
-  ctx.moveTo(w * 0.72, h * 0.78);
-  ctx.bezierCurveTo(w * 0.66, h * 0.55, w * 0.8, h * 0.42, w * 0.62, h * 0.22);
-  ctx.stroke();
-  ctx.lineWidth = 12;
-  for (const [x0, y0, x1, y1] of [[0.67, 0.45, 0.45, 0.36], [0.7, 0.33, 0.9, 0.24], [0.64, 0.26, 0.5, 0.16]] as const) {
+  ctx.arc(w * 0.25, h * 0.35, h * 0.079, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.lineCap = 'round';
+  for (const [x0, y0, cx, cy, x1, y1, width] of [
+    [0.82, 0.83, 0.59, 0.65, 0.74, 0.53, 16], [0.74, 0.54, 0.83, 0.39, 0.61, 0.21, 9],
+    [0.71, 0.59, 0.56, 0.52, 0.39, 0.5, 7], [0.71, 0.41, 0.84, 0.27, 0.95, 0.28, 6],
+    [0.66, 0.30, 0.57, 0.25, 0.46, 0.21, 4], [0.76, 0.52, 0.85, 0.44, 0.95, 0.46, 4],
+  ]) {
     ctx.beginPath();
     ctx.moveTo(x0 * w, y0 * h);
-    ctx.quadraticCurveTo(((x0 + x1) / 2) * w, (y0 - 0.06) * h, x1 * w, y1 * h);
+    ctx.quadraticCurveTo(cx * w, cy * h, x1 * w, y1 * h);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = '#4c3d2b';
+    ctx.stroke();
+    ctx.lineWidth = width * 0.28;
+    ctx.strokeStyle = '#725840';
     ctx.stroke();
   }
-  for (const [x, y, s] of [[0.45, 0.33, 1], [0.52, 0.29, 0.8], [0.9, 0.21, 1], [0.82, 0.25, 0.8], [0.5, 0.13, 0.9], [0.62, 0.19, 1.1], [0.72, 0.4, 0.8]] as const) {
-    ctx.fillStyle = '#1f5e4f';
-    ctx.beginPath();
-    ctx.ellipse(x * w, y * h, 70 * s, 26 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#2e7a64';
-    ctx.beginPath();
-    ctx.ellipse(x * w, y * h - 8 * s, 52 * s, 14 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
+  for (const [x, y, scale] of [[0.42, 0.48, 1.25], [0.53, 0.48, 0.79], [0.86, 0.43, 1.12], [0.91, 0.25, 1], [0.8, 0.278, 0.86], [0.47, 0.202, 0.93], [0.61, 0.192, 1.17]]) {
+    for (let i = 0; i < 26; i++) {
+      const dx = (r() - 0.5) * 99 * scale;
+      const py = y * h - Math.cos(dx / (35 * scale)) * (4 + r() * 11) * scale;
+      const px = x * w + dx;
+      ctx.fillStyle = ['#385746', '#466b53', '#5c7f5d'][i % 3] ?? '#466b53';
+      ctx.beginPath();
+      ctx.ellipse(px, py, (4 + r() * 9) * scale, (2.5 + r() * 3.4) * scale, -0.12 + r() * 0.23, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(214,207,143,0.47)';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      for (let j = 0; j < 3; j++) {
+        ctx.moveTo(px, py + 1.2);
+        ctx.lineTo(px + (j - 1) * 4.5 * scale, py - 3.8 * scale);
+      }
+      ctx.stroke();
+    }
   }
-  // Vermilion sun
-  ctx.fillStyle = PALETTE.coral;
-  ctx.beginPath();
-  ctx.arc(w * 0.22, h * 0.3, 46, 0, Math.PI * 2);
-  ctx.fill();
+}
+
+const PLANT_UP = new THREE.Vector3(0, 1, 0);
+
+/** Tapered stem measured from the point where it branches. */
+function stem(b: Batch, mat: THREE.Material, a: THREE.Vector3, tip: THREE.Vector3, baseR: number, tipR: number): void {
+  const delta = tip.clone().sub(a);
+  const length = delta.length();
+  const turn = new THREE.Quaternion().setFromUnitVectors(PLANT_UP, delta.clone().divideScalar(length));
+  const m = new THREE.Matrix4().makeRotationFromQuaternion(turn).setPosition(a.clone().addScaledVector(delta, 0.5));
+  b.add(new THREE.CylinderGeometry(tipR, baseR, length, 6, 1, true), mat, m);
+}
+
+function taperedTube(curve: THREE.Curve<THREE.Vector3>, segments: number, radialSegments: number, baseRadius: number, tipRadius: number): THREE.BufferGeometry {
+  const geometry = new THREE.TubeGeometry(curve, segments, baseRadius, radialSegments, false);
+  const positions = geometry.getAttribute('position');
+  const stride = radialSegments + 1;
+  const center = new THREE.Vector3(), vertex = new THREE.Vector3();
+  for (let row = 0; row <= segments; row++) {
+    const fraction = row / segments;
+    curve.getPointAt(fraction, center);
+    const taper = THREE.MathUtils.lerp(1, tipRadius / baseRadius, fraction);
+    for (let col = 0; col <= radialSegments; col++) {
+      const index = row * stride + col;
+      vertex.fromBufferAttribute(positions, index).lerp(center, 1 - taper);
+      positions.setXYZ(index, vertex.x, vertex.y, vertex.z);
+    }
+  }
+  const normals = geometry.getAttribute('normal');
+  const along = new THREE.Vector3(), around = new THREE.Vector3();
+  for (let row = 0; row <= segments; row++) {
+    const before = Math.max(0, row - 1) * stride, after = Math.min(segments, row + 1) * stride;
+    for (let col = 0; col < stride; col++) {
+      const index = row * stride + col;
+      along.fromBufferAttribute(positions, after + col).sub(vertex.fromBufferAttribute(positions, before + col));
+      around.fromBufferAttribute(normals, index).crossVectors(geometry.tangents[row], around).cross(along).normalize();
+      normals.setXYZ(index, around.x, around.y, around.z);
+    }
+  }
+  return geometry;
+}
+
+/** Thin folded blade with a raised midrib; shared by the bamboo fans and the kitchen's haran leaves. */
+function blade(width: number, length: number, bend: number, colors: [string, string, string]): THREE.BufferGeometry {
+  const positions = [0, 0, 0];
+  const index: number[] = [0, 2, 1, 0, 3, 2];
+  for (const [i, t] of [0.19, 0.43, 0.68, 0.88].entries()) {
+    const r = Math.sin(Math.PI * t) ** 0.76 * width * (0.65 - 0.21 * t);
+    const y = t * length, z = bend * t * t;
+    positions.push(-r, y, z, 0, y + 0.006 * length, z + r * 0.25, r, y, z - r * 0.12);
+    if (i === 0) continue;
+    const a = 1 + (i - 1) * 3;
+    for (let j = 0; j < 2; j++) index.push(a + j, a + j + 1, a + j + 3, a + j + 1, a + j + 4, a + j + 3);
+  }
+  const tip = positions.length / 3;
+  positions.push(0, length, bend);
+  index.push(tip - 3, tip - 2, tip, tip - 2, tip - 1, tip);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  const [base, edge, vein] = colors.map((color) => new THREE.Color(color));
+  paintGeometry(g, (x, y, _z, out) => {
+    out.copy(base).lerp(edge, Math.min(1, y / length));
+    if (x === 0) out.lerp(vein, Math.sin(Math.PI * y / length) * 0.28);
+    if (x < 0) out.multiplyScalar(0.9);
+  });
+  return g;
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -1998,7 +1948,7 @@ function streetPane(w: number, h: number, cx: number, cy: number): THREE.BufferG
  * a register with a beckoning cat, a waiting bench, a raised tatami room, tables, menu tags and lanterns. Returns the
  * cat's swinging paw.
  */
-function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.Object3D[] {
+function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit, ribs: THREE.Texture): THREE.Object3D[] {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const wallH = CEILING_Y - FLOOR_Y, midY = (CEILING_Y + FLOOR_Y) / 2;
   // The plaster stops at the outer edges of the door jambs and above the lintel: their front faces lie in its plane.
@@ -2010,7 +1960,7 @@ function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): TH
     b.add(rbox(13 - DOOR_HALF - 0.1, 0.12, 0.12, 0.02), K('cedar'), tf(s * ((13 + DOOR_HALF) / 2 - 0.05), FLOOR_Y + 2.52, FRONT_Z - 0.08), { uv: { scale: 3, grain: 0 } });
     // Corner posts, and the side walls' posts and shoji carried on to the front.
     for (const z of [FRONT_Z - 6, FRONT_Z - 0.16]) b.add(rbox(0.3, wallH, 0.32, 0.03), K('cedar'), tf(s * 12.85, midY, z), { uv: { scale: 3, grain: 1 } });
-    for (const dz of [10, 7.4, 4.6, 2]) shoji(b, kit, 2.45, 3.6, tf(s * 12.93, 2.4, FRONT_Z - dz, 0, -s * Math.PI / 2));
+    for (const dz of [10, 7.4, 4.6, 2]) shoji(b, kit, 2.45, 3.6, tf(s * 12.93, 2.4, FRONT_Z - dz, 0, -s * Math.PI / 2), true);
     frontWindow(b, kit, s * 4.83);
   }
   b.add(new THREE.PlaneGeometry(jambX * 2, CEILING_Y - lintelTop), K('plaster'), facing(0, (CEILING_Y + lintelTop) / 2, FRONT_Z), { uv: { scale: 5, grain: 0 } });
@@ -2020,7 +1970,7 @@ function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): TH
   b.add(rbox(25.4, 0.26, 0.24, 0.02), K('cedar'), tf(0, 6.15, FRONT_Z - 0.2), { uv: { scale: 3, grain: 0 } });
   for (const x of FRONT_POSTS) {
     b.add(rbox(0.12, 0.1, 0.08, 0.01), K('walnut'), tf(x, 6.15, FRONT_Z - 0.36));
-    b.add(rbox(0.36, 0.06, 0.06, 0.01), K('walnut'), tf(x, 6.33, FRONT_Z - 0.32));
+    b.add(rbox(0.36, 0.06, 0.1, 0.01), K('walnut'), tf(x, 6.33, FRONT_Z - 0.3));
   }
   b.add(new THREE.PlaneGeometry(26, 1.08), K('shade'), facing(0, 6.82, FRONT_Z - 0.04));
   for (let i = 0; i < FRONT_POSTS.length - 1; i++) ranma(b, kit, (FRONT_POSTS[i] ?? 0) + 0.16, (FRONT_POSTS[i + 1] ?? 0) - 0.16, 6.28, 7.02, FRONT_Z - 0.12);
@@ -2030,14 +1980,17 @@ function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): TH
   umbrellaStand(b, kit, -2.95, FRONT_Z - 0.6);
   bench(b, kit, -5.1, FRONT_Z - 0.62);
   buildZashiki(b, kit);
-  diningTable(b, kit, -9.4, FRONT_Z - 3.6, 2);
-  for (const x of [-4.9, 4.9]) diningTable(b, kit, x, FRONT_Z - 4.5, 1);
-  bamboo(b, kit, -11.9, FRONT_Z - 1.1);
+  const dining = diningFurniture();
+  diningTable(b, kit, dining, -9.4, FRONT_Z - 3.6, 2);
+  for (const x of [-4.9, 4.9]) diningTable(b, kit, dining, x, FRONT_Z - 4.5, 1);
+  bamboo(b, kit, -11.9, FRONT_Z - 1.6);
   menuTags(b, kit, -10.75, -7.85, 2.45, 3);
   menuTags(b, kit, 7.85, 10.75, 2.45, 0);
-  const lantern = chochinParts();
-  for (const [x, y, dz, mat] of [[-9.4, 3.9, 3.6, 'chochinIvory'], [10.4, 3.9, 2.85, 'chochinIvory'], [4.85, 4.5, 2.6, 'chochinCoral'], [-4.85, 4.5, 2.6, 'chochinCoral']] as const) {
-    chochin(b, kit, lantern, x, y, FRONT_Z - dz, K(mat));
+  const lantern = chochinParts(16, 14);
+  const paper = lanternPaper(kit, ribs, 0.7, 0.9);
+  for (const [x, y, dz, color] of [[-9.4, 3.9, 3.6, PALETTE.ivory], [10.4, 3.9, 2.85, PALETTE.ivory],
+    [4.85, 4.5, 2.6, PALETTE.coral], [-4.85, 4.5, 2.6, PALETTE.coral]] as const) {
+    chochin(b, kit, lantern, x, y, FRONT_Z - dz, paper[color]);
   }
   return [paw];
 }
@@ -2057,18 +2010,24 @@ function buildEntrance(b: Batch, kit: RestaurantKit): void {
   b.add(box(7.4, 0.06, 1.5), K('tataki'), tf(0, FLOOR_Y + 0.01, FRONT_Z + 0.75), { uv: { scale: 1.6, grain: 0 } });
   b.add(streetPane(7.4, 6.4, 0, FLOOR_Y + 3.2), K('street'), facing(0, FLOOR_Y + 3.2, FRONT_Z + 1.5));
   b.add(box(DOOR_HALF * 2 + 0.4, 0.05, 1.7), K('tataki'), tf(0, FLOOR_Y + 0.015, FRONT_Z - 0.85), { uv: { scale: 1.6, grain: 0 } });
-  b.add(box(2.0, 0.02, 5.2), K('runner'), tf(0, FLOOR_Y + 0.01, FRONT_Z - 4.4));
+  b.add(rbox(2.0, 0.026, 5.2, 0.012), K('runner'), tf(0, FLOOR_Y + 0.012, FRONT_Z - 4.4));
   // Noren on a lacquered rod just inside the lintel, its ends set into the door posts (front faces at FRONT_Z - 0.28).
   const strips = 3, nw = (DOOR_HALF * 2 + 0.2) / strips, len = 1.0;
   b.add(new THREE.CylinderGeometry(0.035, 0.035, DOOR_HALF * 2 + 0.5, 10).rotateZ(Math.PI / 2), K('lacquerBlack'), tf(0, DOOR_TOP - 0.06, FRONT_Z - 0.27));
   for (let i = 0; i < strips; i++) {
-    const g = new THREE.PlaneGeometry(nw - 0.05, len).translate(0, -len / 2, 0);
-    const uv = g.getAttribute('uv');
-    for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / strips);
-    b.add(g, K('norenFront'), facing((nw * strips) / 2 - (i + 0.5) * nw, DOOR_TOP - 0.08, FRONT_Z - 0.3));
+    const g = new THREE.PlaneGeometry(nw - 0.05, len, 8, 4).translate(0, -len / 2, 0);
+    const uv = g.getAttribute('uv'), p = g.getAttribute('position');
+    for (let k = 0; k < uv.count; k++) {
+      const u = uv.getX(k), drop = 1 - uv.getY(k);
+      const fold = Math.sin(u * Math.PI * 3 + i * 0.8 + drop);
+      p.setZ(k, smoothstep(0, 0.25, drop) * (0.013 + drop * 0.021) * fold);
+      uv.setX(k, (i + u) / strips);
+    }
+    g.computeVertexNormals();
+    b.add(g, K('norenFront'), facing((nw * strips) / 2 - (i + 0.5) * nw, DOOR_TOP - 0.08, FRONT_Z - 0.288));
   }
   const ky = DOOR_TOP + 1.25;
-  b.add(rbox(3.3, 0.95, 0.1, 0.02), K('walnut'), tf(0, ky, FRONT_Z - 0.06));
+  b.add(rbox(3.3, 0.95, 0.12, 0.02), K('walnut'), tf(0, ky, FRONT_Z - 0.05));
   b.add(new THREE.PlaneGeometry(3.1, 0.78), K('kanban'), facing(0, ky, FRONT_Z - 0.114));
 }
 
@@ -2089,25 +2048,23 @@ function slidingDoor(b: Batch, kit: RestaurantKit, x: number, z: number): void {
 function frontWindow(b: Batch, kit: RestaurantKit, cx: number): void {
   const w = 4.4, y0 = FLOOR_Y + 2.62, y1 = FLOOR_Y + 6.4, h = y1 - y0, cy = (y0 + y1) / 2;
   b.add(streetPane(w, h, cx, cy), kit.mat('street'), facing(cx, cy, FRONT_Z - 0.02));
-  const bars: THREE.BufferGeometry[] = [];
-  const add = (bw: number, bh: number, x: number, y: number, d = 0.22, z = 0.07): void => {
-    bars.push(box(bw, bh, d).translate(x, y, z));
-  };
-  add(w + 0.5, 0.26, 0, h / 2 + 0.1);
-  add(w + 0.7, 0.14, 0, -h / 2 - 0.06, 0.24, 0.1);
-  for (const s of [-1, 1]) add(0.26, h + 0.4, s * (w / 2 + 0.12), 0);
-  for (let i = 1; i < 28; i++) add(0.035, h, -w / 2 + (i * w) / 28, 0, 0.05, 0.1);
-  for (const y of [-h / 6, h / 3]) add(w, 0.04, 0, y, 0.04, 0.12);
-  const merged = mergeGeometries(bars);
-  bars.forEach((g) => g.dispose());
-  if (merged) b.add(merged, kit.mat('walnut'), facing(cx, cy, FRONT_Z), { uv: { scale: 2.5, grain: 0 } });
+  const wood = kit.mat('walnut');
+  const at = (x: number, y: number, depth: number): THREE.Matrix4 => tf(cx + x, cy + y, FRONT_Z - depth);
+  const stile = rbox(0.26, h + 0.29, 0.22, 0.018);
+  b.add(rbox(w - 0.02, 0.24, 0.22, 0.016), wood, at(0, h / 2 + 0.1, 0.07), { uv: { scale: 2.5, grain: 0 } });
+  b.add(rbox(w + 0.67, 0.14, 0.32, 0.024), kit.mat('cedar'), at(0, -h / 2 - 0.06, 0.145), { uv: { scale: 2.5, grain: 0 } });
+  for (const s of [-1, 1]) b.add(stile, wood, at(s * (w / 2 + 0.12), 0.074, 0.07), { uv: { scale: 2.5, grain: 1 } });
+  const bars = box(0.035, h, 0.05), rail = box(w - 0.02, 0.04, 0.04);
+  for (let i = 1; i < 28; i++) b.add(bars, wood, at(-w / 2 + (i * w) / 28, 0, 0.1), { uv: { scale: 2.5, grain: 1 } });
+  for (const y of [-h / 6, h / 3]) b.add(rail, wood, at(0, y, 0.12), { uv: { scale: 2.5, grain: 0 } });
 }
 
 /** Register counter (choba) by the door: walnut with emerald glazed panels, a beckoning cat, a bowl of candies and a desk bell. */
 function buildRegister(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: number, z: number): THREE.Object3D {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const top = FLOOR_Y + 2;
-  b.add(rbox(2.4, 1.92, 0.9, 0.03), K('walnut'), tf(x, FLOOR_Y + 0.96, z), { uv: { scale: 2, grain: 0 } });
+  b.add(box(2.26, 0.164, 0.82), K('lacquerBlack'), tf(x, FLOOR_Y + 0.082, z + 0.014));
+  b.add(rbox(2.4, 1.756, 0.9, 0.029), K('walnut'), tf(x, FLOOR_Y + 1.042, z), { uv: { scale: 2, grain: 1 } });
   for (const dx of [-0.58, 0.58]) {
     b.add(new THREE.PlaneGeometry(1.0, 1.3), K('emerald'), facing(x + dx, FLOOR_Y + 1.05, z - 0.455));
     for (const fx of [-0.52, 0.52]) b.add(box(0.05, 1.4, 0.03), K('hinoki'), tf(x + dx + fx, FLOOR_Y + 1.05, z - 0.465), { uv: { scale: 1.5, grain: 1 } });
@@ -2115,6 +2072,7 @@ function buildRegister(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: numb
     for (const fy of [-0.67, 0.67]) b.add(box(0.99, 0.05, 0.03), K('hinoki'), tf(x + dx, FLOOR_Y + 1.05 + fy, z - 0.465), { uv: { scale: 1.5, grain: 0 } });
   }
   b.add(rbox(2.6, 0.08, 1.1, 0.025), K('hinoki'), tf(x, top - 0.04, z - 0.04), { uv: { scale: 2, grain: 0 } });
+  b.add(box(2.43, 0.025, 0.98), K('walnut'), tf(x, top - 0.089, z - 0.027), { uv: { scale: 2, grain: 0 } });
   const paw = manekiNeko(scene, b, kit, x + 0.72, top, z - 0.05);
   const bowl = lathe([[0, 0], [0.12, 0], [0.14, 0.02], [0.27, 0.13], [0.26, 0.14], [0.12, 0.045], [0, 0.04]], 24);
   b.add(bowl, K('celadon'), tf(x - 0.6, top, z - 0.1));
@@ -2385,48 +2343,97 @@ function umbrellaStand(b: Batch, kit: RestaurantKit, x: number, z: number): void
 /** Hinoki waiting bench with two seigaiha cushions. */
 function bench(b: Batch, kit: RestaurantKit, x: number, z: number): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  b.add(rbox(3.4, 0.1, 0.8, 0.02), K('hinoki'), tf(x, FLOOR_Y + 0.88, z), { uv: { scale: 2, grain: 0 } });
-  for (const s of [-1, 1]) b.add(rbox(0.12, 0.83, 0.68, 0.02), K('walnut'), tf(x + s * 1.45, FLOOR_Y + 0.415, z), { uv: { scale: 1.5, grain: 1 } });
-  b.add(box(2.8, 0.1, 0.06), K('walnut'), tf(x, FLOOR_Y + 0.3, z), { uv: { scale: 1.5, grain: 0 } });
-  for (const dx of [-0.8, 0.8]) b.add(rbox(1.0, 0.12, 0.7, 0.05), K('cushion'), tf(x + dx, FLOOR_Y + 0.985, z - 0.02, 0, dx * 0.04), { uv: { scale: 1, grain: 0 } });
+  const apron = box(2.9, 0.112, 0.07), leg = furnitureLeg(0.83, 0.12), cushion = rbox(1.02, 0.14, 0.72, 0.064);
+  b.add(rbox(3.4, 0.1, 0.8, 0.035), K('hinoki'), tf(x, FLOOR_Y + 0.88, z), { uv: { scale: 2, grain: 0 } });
+  for (const sz of [-1, 1]) {
+    b.add(apron, K('walnut'), tf(x, FLOOR_Y + 0.773, z + sz * 0.27), { uv: { scale: 1.5, grain: 0 } });
+    for (const sx of [-1, 1]) b.add(leg, K('walnut'), tf(x + sx * 1.43, FLOOR_Y + 0.415, z + sz * 0.27), { uv: { scale: 1.5, grain: 1 } });
+  }
+  for (const s of [-1, 1]) b.add(box(0.09, 0.08, 0.56), K('walnut'), tf(x + s * 1.43, FLOOR_Y + 0.37, z), { uv: { scale: 1.5, grain: 2 } });
+  b.add(rbox(2.87, 0.075, 0.075, 0.012), K('cedar'), tf(x, FLOOR_Y + 0.37, z), { uv: { scale: 2, grain: 0 } });
+  for (const dx of [-0.8, 0.8]) b.add(cushion, K('cushion'), tf(x + dx, FLOOR_Y + 0.988, z - 0.02, 0, dx * 0.04), { uv: { scale: 0.88, grain: 0 } });
 }
 
-/** Walnut dining chair, seat at origin facing -z (back towards +z) before `yaw`. */
-function chair(b: Batch, kit: RestaurantKit, x: number, z: number, yaw: number): void {
+function furnitureLeg(height: number, width: number, backSweep = 0): THREE.BufferGeometry {
+  const g = rbox(width, height, width, 0.018);
+  const p = g.getAttribute('position'), normals = g.getAttribute('normal');
+  const normal = new THREE.Vector3();
+  const taperRate = 0.31 / height, sweepRate = backSweep / height;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), t = y / height + 0.5;
+    const taper = 0.69 + 0.31 * t;
+    p.setXYZ(i, x * taper, y, z * taper + backSweep * t);
+    // Keep the rounded normals aligned with the tapered, leaning faces.
+    normal.fromBufferAttribute(normals, i);
+    normal.y = normal.y * taper - normal.x * x * taperRate - normal.z * (z * taperRate + sweepRate);
+    normal.normalize();
+    normals.setXYZ(i, normal.x, normal.y, normal.z);
+  }
+  return g;
+}
+
+function diningFurniture() {
+  const trayHeight = 0.035;
+  return {
+    chairSeat: rbox(0.81, 0.082, 0.77, 0.032),
+    chairCushion: rbox(0.724, 0.1, 0.663, 0.044),
+    chairFrontLeg: furnitureLeg(0.85, 0.086),
+    chairBackLeg: furnitureLeg(1.7, 0.091, 0.12),
+    chairBack: rbox(0.766, 0.23, 0.095, 0.032).rotateX(-0.12),
+    chairBrace: rbox(0.055, 0.065, 0.65, 0.012),
+    tableLeg: furnitureLeg(1.34, 0.127),
+    cup: lathe([[0, 0], [0.063, 0], [0.076, 0.014], [0.078, 0.033], [0.088, 0.145], [0.085, 0.155], [0.079, 0.156], [0.07, 0.04], [0, 0.031]], 16),
+    plate: lathe([[0, 0.005], [0.127, 0.005], [0.137, 0], [0.146, 0.012], [0.183, 0.021], [0.211, 0.041], [0.21, 0.048], [0.194, 0.048], [0.153, 0.025], [0, 0.023]], 20),
+    chopsticks: new THREE.CylinderGeometry(0.006, 0.01, 0.31, 5).rotateZ(Math.PI / 2),
+    rest: rbox(0.044, 0.023, 0.07, 0.009),
+    tray: rbox(0.46, trayHeight, 0.23, 0.013), trayHeight,
+    server: lathe([[0, 0], [0.061, 0], [0.068, 0.041], [0.064, 0.081], [0.044, 0.121],
+      [0.036, 0.144], [0.031, 0.154], [0, 0.154]], 16),
+  };
+}
+
+type DiningFurniture = ReturnType<typeof diningFurniture>;
+
+/** Walnut dining chair facing local -z. */
+function chair(b: Batch, kit: RestaurantKit, parts: DiningFurniture, x: number, z: number, yaw: number): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const base = tf(x, FLOOR_Y, z, 0, yaw);
   const at = (lx: number, ly: number, lz: number): THREE.Matrix4 => base.clone().multiply(tf(lx, ly, lz));
-  const seat = 0.9;
-  b.add(rbox(0.8, 0.07, 0.76, 0.02), K('walnut'), at(0, seat - 0.035, 0), { uv: { scale: 1.5, grain: 0 } });
-  b.add(rbox(0.7, 0.06, 0.64, 0.03), K('cushion'), at(0, seat + 0.03, -0.03), { uv: { scale: 1, grain: 0 } });
+  const seat = 0.932;
+  b.add(parts.chairSeat, K('walnut'), at(0, seat - 0.041, 0), { uv: { scale: 1.5, grain: 0 } });
+  b.add(parts.chairCushion, K('cushion'), at(0, seat + 0.048, -0.029), { uv: { scale: 0.75, grain: 0 } });
   for (const sx of [-1, 1]) {
-    b.add(box(0.07, seat - 0.07, 0.07), K('walnut'), at(sx * 0.34, (seat - 0.07) / 2, -0.32), { uv: { scale: 1.5, grain: 1 } });
-    b.add(box(0.07, seat + 0.81, 0.07), K('walnut'), at(sx * 0.34, (seat + 0.81) / 2, 0.32), { uv: { scale: 1.5, grain: 1 } });
+    b.add(parts.chairFrontLeg, K('walnut'), at(sx * 0.328, 0.425, -0.311), { uv: { scale: 1.5, grain: 1 } });
+    b.add(parts.chairBackLeg, K('walnut'), at(sx * 0.328, 0.85, 0.305), { uv: { scale: 1.5, grain: 1 } });
+    b.add(parts.chairBrace, K('cedar'), at(sx * 0.328, 0.55, 0), { uv: { scale: 1.5, grain: 2 } });
   }
-  b.add(rbox(0.76, 0.16, 0.06, 0.02), K('walnut'), at(0, seat + 0.74, 0.33), { uv: { scale: 1.5, grain: 0 } });
-  b.add(rbox(0.66, 0.07, 0.04, 0.015), K('walnut'), at(0, seat + 0.42, 0.33), { uv: { scale: 1.5, grain: 0 } });
-  for (const sz of [-0.32, 0.32]) b.add(box(0.62, 0.04, 0.04), K('walnut'), at(0, 0.25, sz));
+  b.add(parts.chairBack, K('walnut'), at(0, 1.598, 0.387), { uv: { scale: 1.5, grain: 0 } });
 }
 
-/** Hinoki table on walnut legs with `cols` chairs along each long side, cups, plates and a chopstick box. */
-function diningTable(b: Batch, kit: RestaurantKit, x: number, z: number, cols: 1 | 2): void {
+/** Hinoki table with a place setting at each chair. */
+function diningTable(b: Batch, kit: RestaurantKit, parts: DiningFurniture, x: number, z: number, cols: 1 | 2): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const top = FLOOR_Y + 1.45, w = cols === 2 ? 2.5 : 1.5, lx = w / 2 - 0.15;
-  b.add(rbox(w, 0.08, 1.4, 0.025), K('hinoki'), tf(x, top - 0.04, z), { uv: { scale: 2, grain: 0 } });
+  const top = FLOOR_Y + 1.45, w = cols === 2 ? 2.5 : 1.5, lx = w / 2 - 0.16, lz = 0.535;
+  b.add(rbox(w, 0.102, 1.4, 0.04), K('hinoki'), tf(x, top - 0.051, z), { uv: { scale: 2, grain: 0 } });
+  b.add(rbox(w - 0.098, 0.036, 1.3, 0.015), K('walnut'), tf(x, top - 0.117, z), { uv: { scale: 2, grain: 0 } });
+  const longApron = box(2 * lx, 0.103, 0.08), shortApron = box(0.08, 0.103, 2 * lz - 0.12);
   for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) b.add(rbox(0.1, 1.37, 0.1, 0.02), K('walnut'), tf(x + sx * lx, FLOOR_Y + 0.685, z + sz * 0.55), { uv: { scale: 1.5, grain: 1 } });
-    b.add(box(0.06, 0.12, 1.0), K('walnut'), tf(x + sx * lx, top - 0.14, z));
+    for (const sz of [-1, 1]) b.add(parts.tableLeg, K('walnut'), tf(x + sx * lx, FLOOR_Y + 0.67, z + sz * lz), { uv: { scale: 1.5, grain: 1 } });
+    b.add(shortApron, K('walnut'), tf(x + sx * lx, top - 0.176, z), { uv: { scale: 2, grain: 2 } });
+    b.add(longApron, K('cedar'), tf(x, top - 0.176, z + sx * lz), { uv: { scale: 2, grain: 0 } });
   }
-  const seats = cols === 2 ? [-0.6, 0.6] : [0];
-  for (const dx of seats) for (const s of [-1, 1]) chair(b, kit, x + dx, z + s * 1.05, s > 0 ? 0 : Math.PI);
-  const cup = lathe([[0, 0], [0.07, 0], [0.08, 0.02], [0.085, 0.16], [0.078, 0.165], [0.07, 0.03], [0, 0.025]], 16);
-  const plate = lathe([[0, 0], [0.16, 0], [0.2, 0.02], [0.22, 0.035], [0, 0.03]], 20);
-  for (const s of [-1, 1]) {
-    b.add(plate, K(s > 0 ? 'ivory' : 'emerald'), tf(x + s * (lx - 0.35), top, z + s * 0.35));
-    b.add(cup, K('celadon'), tf(x + s * (lx - 0.05), top, z + s * 0.4));
+  for (const dx of cols === 2 ? [-0.59, 0.59] : [0]) {
+    for (const s of [-1, 1]) {
+      chair(b, kit, parts, x + dx, z + s * 1.11, s > 0 ? 0 : Math.PI);
+      b.add(parts.plate, K(s > 0 ? 'ivory' : 'emerald'), tf(x + dx, top, z + s * 0.317));
+      b.add(parts.cup, K('celadon'), tf(x + dx + s * 0.29, top, z + s * 0.18));
+      b.add(parts.rest, K('celadon'), tf(x + dx + s * 0.084, top + 0.011, z + s * 0.586));
+      for (const dz of [0.573, 0.599]) b.add(parts.chopsticks, K('walnut'), tf(x + dx, top + 0.027, z + s * dz, 0, s > 0 ? 0 : Math.PI));
+    }
   }
-  b.add(rbox(0.5, 0.12, 0.16, 0.02), K('lacquerBlack'), tf(x, top + 0.06, z, 0, 0.1));
-  b.add(lathe([[0, 0], [0.06, 0], [0.065, 0.1], [0.04, 0.16], [0.02, 0.2], [0, 0.2]], 12), K('inkGlaze'), tf(x + 0.38, top, z - 0.05));
+  const trayY = top + parts.trayHeight / 2;
+  b.add(parts.tray, K('lacquerBlack'), tf(x, trayY, z));
+  b.add(parts.server, K('inkGlaze'), tf(x, trayY + parts.trayHeight / 2 - 0.001, z));
 }
 
 /** Raised tatami room (zashiki) in the left front corner: platform, low table, cushions, a step stone and slippers. */
@@ -2435,36 +2442,73 @@ function buildZashiki(b: Batch, kit: RestaurantKit): void {
   const x0 = 7.95, x1 = 12.9, z0 = FRONT_Z - 5.6, z1 = FRONT_Z - 0.1, top = FLOOR_Y + 0.8;
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   b.add(box(x1 - x0, 0.72, z1 - z0), K('cedar'), tf(cx, FLOOR_Y + 0.36, cz), { uv: { scale: 3, grain: 0 } });
-  b.add(box(x1 - x0 - 0.12, 0.08, z1 - z0 - 0.12), K('tatami'), tf(cx + 0.06, top - 0.04, cz + 0.06), { uv: { scale: 3.6, grain: 0 } });
+  const deckW = x1 - x0 - 0.12, deckD = z1 - z0 - 0.12;
+  const deckThickness = 0.076, deckTop = top - 0.004;
+  b.add(box(deckW, deckThickness, deckD), K('walnut'), tf(cx + 0.06, deckTop - deckThickness / 2, cz + 0.06), { uv: { scale: 3, grain: 0 } });
+  const matW = deckW / 3, matD = deckD / 2;
+  const matThickness = top - deckTop + 0.002;
+  const mat = box(matW - 0.007, matThickness, matD - 0.007);
+  for (const c of [-1, 0, 1]) {
+    for (const r of [-0.5, 0.5]) b.add(mat, K('tatami'), tf(cx + 0.06 + c * matW, top - matThickness / 2, cz + 0.06 + r * matD, 0, r > 0 ? Math.PI : 0));
+  }
   b.add(rbox(x1 - x0 + 0.06, 0.16, 0.16, 0.02), K('walnut'), tf(cx - 0.03, top - 0.06, z0 + 0.05), { uv: { scale: 3, grain: 0 } });
   // The side trim butts against the front trim instead of overlapping its top face.
   const sideZ0 = z0 + 0.13;
   b.add(rbox(0.16, 0.16, z1 - sideZ0, 0.02), K('walnut'), tf(x0 + 0.05, top - 0.06, (sideZ0 + z1) / 2), { uv: { scale: 3, grain: 2 } });
   const tx = cx + 0.1, tz = cz;
   b.add(rbox(2.4, 0.09, 1.3, 0.03), K('lacquerBlack'), tf(tx, top + 0.62, tz));
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.add(rbox(0.12, 0.58, 0.12, 0.02), K('lacquerBlack'), tf(tx + sx * 0.95, top + 0.29, tz + sz * 0.45));
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.add(rbox(1.0, 0.14, 1.0, 0.06), K('cushion'), tf(tx + sx * 0.6, top + 0.07, tz + sz * 1.15, 0, sx * sz * 0.05), { uv: { scale: 1, grain: 0 } });
+  b.add(rbox(2.27, 0.105, 1.17, 0.018), K('walnut'), tf(tx, top + 0.535, tz), { uv: { scale: 2, grain: 0 } });
+  const leg = furnitureLeg(0.49, 0.13), cushion = rbox(1.0, 0.16, 1.0, 0.072);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    b.add(leg, K('lacquerBlack'), tf(tx + sx * 0.95, top + 0.245, tz + sz * 0.45));
+    b.add(cushion, K('cushion'), tf(tx + sx * 0.6, top + 0.078, tz + sz * 1.15, 0, sx * sz * 0.05), { uv: { scale: 0.86, grain: 0 } });
+  }
   const surface = top + 0.665;
   b.add(kit.tokkuri().clone(), K('figure'), tf(tx + 0.25, surface, tz - 0.1, 0, 0.6, 0, 1.2));
   const cup = lathe([[0, 0], [0.035, 0], [0.04, 0.01], [0.055, 0.06], [0.05, 0.062], [0.035, 0.02], [0, 0.018]], 16);
   for (const [dx, dz] of [[-0.35, 0.3], [-0.2, -0.32], [0.65, 0.28]] as const) b.add(cup, K('celadon'), tf(tx + dx, surface, tz + dz));
   b.add(lathe([[0, 0], [0.2, 0], [0.24, 0.02], [0.26, 0.04], [0, 0.035]], 20), K('coral'), tf(tx - 0.55, surface, tz));
   b.add(rbox(1.3, 0.36, 0.75, 0.1), K('stone'), tf(tx, FLOOR_Y + 0.18, z0 - 0.48));
-  for (const s of [-1, 1]) b.add(rbox(0.2, 0.06, 0.5, 0.03), K('lacquerRed'), tf(tx + s * 0.16, FLOOR_Y + 0.39, z0 - 0.5, 0, s * 0.08));
+  const sole = rbox(0.19, 0.036, 0.46, 0.015), upper = rbox(0.178, 0.078, 0.235, 0.035);
+  for (const s of [-1, 1]) {
+    const at = tf(tx + s * 0.15, FLOOR_Y + 0.36, z0 - 0.5, 0, s * 0.1);
+    b.add(sole, K('straw'), at.clone().multiply(tf(0, 0.018, 0)));
+    b.add(upper, K('lacquerRed'), at.multiply(tf(0, 0.068, 0.07)));
+  }
 }
 
 /** Cloud-pruned pine in an emerald pot. */
 function niwaki(b: Batch, kit: RestaurantKit, x: number, z: number, seed: number): void {
   const r = rng(seed);
-  b.add(lathe([[0, 0], [0.3, 0], [0.36, 0.08], [0.42, 0.62], [0.45, 0.66], [0.38, 0.68], [0, 0.6]], 20), kit.mat('emerald'), tf(x, FLOOR_Y, z));
-  const trunk = new THREE.CatmullRomCurve3([[0, 0.6], [0.12, 1.2], [-0.1, 1.8], [0.05, 2.5]].map(([dx, y]) => new THREE.Vector3(x + (dx ?? 0), FLOOR_Y + (y ?? 0), z)));
-  b.add(new THREE.TubeGeometry(trunk, 12, 0.06, 6), kit.mat('branch'));
+  const pot = lathe([[0, 0.014], [0.264, 0.014], [0.284, 0], [0.306, 0], [0.335, 0.05], [0.369, 0.12],
+    [0.419, 0.463], [0.407, 0.611], [0.441, 0.636], [0.443, 0.667], [0.421, 0.681], [0.381, 0.671],
+    [0.359, 0.612], [0.302, 0.095], [0, 0.091]], 24);
+  paintGeometry(pot, (px, y, pz, out) => {
+    out.copy(GLAZE.emerald).lerp(GLAZE.celadon, smoothstep(0.583, 0.676, y + 0.018 * Math.sin(Math.atan2(px, pz) * 5)) * 0.62);
+    out.lerp(GLAZE.ochre, 1 - smoothstep(0.032, 0.086, y));
+  });
+  b.add(pot, kit.mat('stoneware'), tf(x, FLOOR_Y, z));
+  b.add(new THREE.CircleGeometry(0.368, 18).rotateX(-Math.PI / 2), kit.mat('branch'), tf(x, FLOOR_Y + 0.62, z));
+  const trunk = new THREE.CatmullRomCurve3([[0, 0.59, 0], [0.15, 1.19, -0.035], [-0.14, 1.78, 0.02], [0.051, 2.48, 0.043]]
+    .map(([dx, y, dz]) => new THREE.Vector3(x + dx, FLOOR_Y + y, z + dz)));
+  const bark = kit.mat('branch');
+  b.add(taperedTube(trunk, 9, 6, 0.085, 0.022), bark);
   const pad = new THREE.IcosahedronGeometry(1, 1);
-  for (const [t, dx, s] of [[0.35, 0.4, 0.42], [0.6, -0.42, 0.4], [0.82, 0.3, 0.36], [1, 0, 0.48]] as const) {
+  const shade = new THREE.Color('#263f28'), tips = new THREE.Color('#708855'), leaf = kit.mat('leaf');
+  paintGeometry(pad, (px, py, pz, out) => out.copy(shade).lerp(tips, smoothstep(-0.48, 1, py + 0.23 * Math.sin(px * 13 + pz * 17))));
+  for (const [t, dx, dz, s] of [[0.24, -0.45, -0.09, 0.33], [0.43, 0.48, -0.18, 0.34], [0.61, -0.43, 0.14, 0.31],
+    [0.79, 0.31, -0.09, 0.28], [0.97, 0.05, 0, 0.32]]) {
     const p = trunk.getPointAt(t);
-    // A short branch from the trunk carries each side pad.
-    if (dx !== 0) b.add(new THREE.CylinderGeometry(0.03, 0.045, Math.abs(dx), 6).rotateZ(Math.PI / 2), kit.mat('branch'), tf(p.x + dx / 2, p.y, p.z));
-    b.add(pad, kit.mat('leaf'), tf(p.x + dx, p.y + 0.08, p.z + (r() - 0.5) * 0.2, 0, r() * 3, 0, s, s * 0.45, s * 0.85));
+    const join = p.clone().add(new THREE.Vector3(dx * 0.5, 0.035, dz * 0.5));
+    const centre = p.clone().add(new THREE.Vector3(dx, 0.1, dz));
+    b.add(taperedTube(new THREE.CatmullRomCurve3([p, join, centre]), 2, 6, 0.038, 0.013), bark);
+    b.add(pad, leaf, tf(centre.x, centre.y, centre.z, 0, r() * 3, 0, s, s * 0.45, s * 0.82));
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2 + r() * 0.69;
+      const spread = s * (0.4 + r() * 0.21);
+      b.add(pad, leaf, tf(centre.x + Math.cos(a) * spread, centre.y + (r() - 0.5) * 0.05,
+        centre.z + Math.sin(a) * spread, 0, a, 0, s * 0.7, s * 0.34, s * 0.56));
+    }
   }
 }
 
@@ -2490,18 +2534,19 @@ interface ChochinParts {
   tassel: THREE.BufferGeometry;
 }
 
-/** Low-poly paper lantern pieces (the room's swaying lanterns use finer ones). */
-function chochinParts(): ChochinParts {
+function chochinParts(segments: number, rows: number): ChochinParts {
   const profile: THREE.Vector2[] = [];
-  for (let i = 0; i <= 14; i++) {
-    const t = i / 14;
-    profile.push(new THREE.Vector2(0.48 * Math.pow(Math.sin(Math.PI * (0.08 + t * 0.84)), 0.7), -0.6 + t * 1.2));
+  for (let i = 0; i <= rows; i++) {
+    const t = i / rows;
+    profile.push(new THREE.Vector2(0.48 * Math.pow(Math.sin(Math.PI * (0.08 + t * 0.84)), 0.68), -0.6 + t * 1.2));
   }
   return {
-    body: new THREE.LatheGeometry(profile, 16),
-    cap: lathe([[0, 0], [0.2, 0], [0.23, 0.02], [0.23, 0.08], [0.2, 0.1], [0, 0.1]], 16),
+    body: new THREE.LatheGeometry(profile, segments),
+    cap: lathe([[0, 0], [0.206, 0], [0.225, 0.012], [0.226, 0.029], [0.215, 0.035], [0.214, 0.078],
+      [0.186, 0.095], [0.063, 0.101], [0.042, 0.116], [0, 0.116]], segments),
     cord: new THREE.CylinderGeometry(0.008, 0.008, 1, 4).translate(0, 0.5, 0),
-    tassel: lathe([[0, 0], [0.03, 0], [0.045, 0.04], [0.04, 0.22], [0.02, 0.26], [0, 0.26]], 8),
+    tassel: lathe([[0, 0], [0.046, 0], [0.043, 0.024], [0.028, 0.112], [0.021, 0.17], [0.027, 0.18],
+      [0.023, 0.207], [0.013, 0.22], [0.012, 0.265], [0, 0.265]], segments / 2),
   };
 }
 
@@ -2512,64 +2557,154 @@ function chochin(b: Batch, kit: RestaurantKit, p: ChochinParts, x: number, y: nu
   b.add(p.cap, ink, tf(x, y + 0.55, z));
   b.add(p.cap, ink, tf(x, y - 0.55, z, Math.PI));
   b.add(p.cord, ink, tf(x, y + 0.65, z, 0, 0, 0, 1, CEILING_Y - y - 0.65, 1));
-  // The tassel's top (0.26 up) meets the bottom cap's underside at y - 0.65.
   b.add(p.tassel, kit.mat('rope'), tf(x, y - 0.91, z));
 }
 
 function bamboo(b: Batch, kit: RestaurantKit, x: number, z: number): void {
-  b.add(rbox(1.6, 1.0, 1.2, 0.08), kit.mat('inkGlaze'), tf(x, -1.1, z));
+  const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const r = rng(Math.round(x * 13 + z * 7) >>> 0);
-  const stalks: THREE.BufferGeometry[] = [];
-  const leaves: THREE.BufferGeometry[] = [];
+  const inward = x < 0 ? 1 : -1;
+  const soilY = FLOOR_Y + 0.87;
+  const pot = lathe([[0, 0], [0.48, 0], [0.51, 0.025], [0.518, 0.085], [0.543, 0.12], [0.586, 0.36], [0.612, 0.69], [0.637, 0.856], [0.65, 0.883], [0.645, 0.91], [0.602, 0.919], [0.58, 0.885], [0.57, 0.80], [0, 0.80]], 32);
+  paintGeometry(pot, (px, py, pz, out) => {
+    const streak = Math.sin(Math.atan2(pz, px) * 15 + 6 * py) * 0.05;
+    const run = 0.72 + 0.024 * Math.sin(px * 19 - pz * 7);
+    out.copy(GLAZE.emeraldPool).lerp(GLAZE.emerald, smoothstep(0.17, run, py) + streak);
+    out.lerp(GLAZE.celadon, smoothstep(run, 0.917, py) * 0.46);
+    out.lerp(GLAZE.ochre, 1 - smoothstep(0.085, 0.123, py));
+  });
+  b.add(pot, K('figure'), tf(x, FLOOR_Y, z, 0, 0, 0, 1.27, 1, 1));
+  const soil = new THREE.CircleGeometry(0.594, 24).rotateX(-Math.PI / 2);
+  const loam = new THREE.Color('#584839');
+  paintGeometry(soil, (px, _py, pz, out) => out.copy(loam).multiplyScalar(0.88 + 0.12 * Math.sin(px * 65 + pz * 52)));
+  b.add(soil, K('stone'), tf(x, soilY, z, 0, 0, 0, 1.27, 1, 1));
+  const pebble = new THREE.IcosahedronGeometry(1, 0);
+  for (let i = 0; i < 21; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.48, s = 0.029 + r() * 0.042;
+    b.add(pebble, K('stone'), tf(x + Math.cos(a) * d * 1.27, soilY, z + Math.sin(a) * d, 0.16, a, 0.13, s, s * 0.58, s * 0.83));
+  }
+
+  const leaf = blade(0.108, 0.59, -0.14, ['#355d30', '#638d44', '#a0b777']);
+  const culmBase = new THREE.Color('#697b3b'), culmTop = new THREE.Color('#8d9b4e'), nodeColor = new THREE.Color('#aeb377');
   for (let i = 0; i < 6; i++) {
-    const sx = (r() - 0.5) * 1.1, sz = (r() - 0.5) * 0.8;
-    const h = 6.5 + r() * 1.5;
-    const lean = (r() - 0.5) * 0.12;
-    for (let y = 0; y < h; y += 0.9) {
-      stalks.push(new THREE.CylinderGeometry(0.055, 0.06, 0.88, 10).translate(sx + lean * y, -0.6 + y + 0.45, sz));
-      stalks.push(new THREE.CylinderGeometry(0.068, 0.068, 0.03, 10, 1, true).translate(sx + lean * y, -0.6 + y, sz));
-      if (y > 2.5 && r() > 0.3) {
-        for (let k = 0; k < 4; k++) {
-          const leaf = new THREE.PlaneGeometry(0.12, 0.62, 1, 3).translate(0, 0.31, 0);
-          const pos = leaf.getAttribute('position');
-          for (let v = 0; v < pos.count; v++) {
-            const ly = pos.getY(v);
-            pos.setX(v, pos.getX(v) * (1 - Math.pow(ly / 0.62, 2)));
-            pos.setZ(v, ly * ly * 0.4);
-          }
-          leaf.rotateX(-0.9 - r() * 0.5).rotateY(r() * Math.PI * 2).translate(sx + lean * y, -0.6 + y, sz);
-          leaves.push(leaf);
-        }
+    const a = i * Math.PI / 3 + r() * 0.36;
+    const sx = Math.cos(a) * (0.24 + r() * 0.15);
+    const sz = Math.sin(a) * (0.2 + r() * 0.13);
+    const height = 4.65 + r() * 1.97;
+    const width = 0.046 + r() * 0.028;
+    const lean = inward * (0.19 + r() * 0.6);
+    const drift = (r() - 0.48) * 0.67 + (z < -8 ? 0.24 : 0);
+    const position = (h: number): THREE.Vector3 => {
+      const t = h / height;
+      return new THREE.Vector3(
+        x + sx + lean * t ** 1.45 + Math.sin(t * 4) * 0.054,
+        soilY + h,
+        z + sz + drift * t * t,
+      );
+    };
+    const radius = (h: number): number => width * (1 - (h / height) * 0.64);
+    const profile: [number, number][] = [[width, 0]];
+    const nodes: number[] = [];
+    for (let h = 0.62 + r() * 0.43; h < height - 0.13; h += 0.65 + r() * 0.32) {
+      nodes.push(h);
+      profile.push([radius(h) * 0.96, h - 0.044], [radius(h) * 1.18, h - 0.011],
+        [radius(h) * 1.15, h + 0.018], [radius(h), h + 0.053], [radius(h + 0.23), h + 0.1]);
+    }
+    profile.push([radius(height) * 0.68, height - 0.037], [0, height]);
+    const culm = lathe(profile, 9);
+    paintGeometry(culm, (px, py, pz, out) => {
+      const band = nodes.some(h => Math.abs(py - h) < 0.027);
+      const stripe = (Math.sin(Math.atan2(pz, px) * 3 + i) + 1) * 0.043;
+      out.copy(culmBase).lerp(culmTop, smoothstep(0, height, py)).multiplyScalar(0.91 + stripe);
+      if (band) out.lerp(nodeColor, 0.66);
+    });
+    const p = culm.getAttribute('position');
+    const base = position(0);
+    for (let j = 0; j < p.count; j++) {
+      const h = p.getY(j), t = h / height;
+      p.setXYZ(j, p.getX(j) + lean * t ** 1.45 + Math.sin(t * 4) * 0.054, h, p.getZ(j) + drift * t * t);
+    }
+    recomputeLatheNormals(culm);
+    b.add(culm, K('bamboo'), tf(base.x, base.y, base.z));
+
+    for (const h of nodes) {
+      if (h < height * 0.39 || r() < 0.18) continue;
+      const a = position(h);
+      const theta = (inward < 0 ? Math.PI : 0) + (r() - 0.46) * 2.72;
+      const extent = 0.36 + r() * 0.47;
+      const dx = Math.cos(theta), dz = Math.sin(theta);
+      const middle = a.clone().add(new THREE.Vector3(dx * extent * 0.6, 0.25, dz * extent * 0.6));
+      const tip = middle.clone().add(new THREE.Vector3(dx * extent * 0.4, 0.20, dz * extent * 0.4));
+      const branch = new THREE.CatmullRomCurve3([a, middle, tip]);
+      b.add(taperedTube(branch, 2, 6, 0.014, 0.0035), K('branch'));
+      // Match the tube's middle ring and leave wood beyond the last leaf.
+      const joint = branch.getPointAt(0.5);
+      for (let j = 0; j < 6; j++) {
+        const t = 0.19 + (j / 5) * 0.7;
+        const p = t < 0.5 ? a.clone().lerp(joint, t * 2) : joint.clone().lerp(tip, t * 2 - 1);
+        const fan = theta + (j % 2 ? 0.68 : -0.88) + (r() - 0.5) * 0.47;
+        const size = 0.61 + r() * 0.55;
+        const pitch = 1.28 + r() * 0.45;
+        b.add(leaf, K('leaf'), new THREE.Matrix4().makeRotationY(Math.PI / 2 - fan)
+          .multiply(tf(0, 0, 0, pitch, 0.12 * j, 0, size)).setPosition(p));
       }
     }
   }
-  const s = mergeGeometries(stalks);
-  stalks.forEach((g) => g.dispose());
-  const l = mergeGeometries(leaves);
-  leaves.forEach((g) => g.dispose());
-  if (s) b.add(s, kit.mat('bamboo'), tf(x, 0, z));
-  if (l) {
-    l.computeVertexNormals();
-    b.add(l, kit.mat('leaf'), tf(x, 0, z));
-  }
 }
 
-/** Branches with blossoms rising from (x, y, z); `height` scales the arrangement. */
+function plumFlower(): THREE.BufferGeometry {
+  const petal = blade(0.069, 0.055, 0.008, ['#bd6558', '#f5bdaf', '#ffddc9']);
+  const pieces: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 5; i++) pieces.push(petal.clone().translate(0, 0.006, 0).rotateZ(i * Math.PI * 0.4));
+  petal.dispose();
+  const heart = new THREE.CircleGeometry(0.014, 9).translate(0, 0, 0.0035);
+  heart.deleteAttribute('uv');
+  const stamens = new THREE.Color('#ecc08a'), throat = new THREE.Color('#bd5d4c');
+  paintGeometry(heart, (x, y, _z, out) => out.copy(Math.hypot(x, y) < 0.008 ? throat : stamens));
+  pieces.push(heart);
+  const flower = mergeGeometries(pieces);
+  pieces.forEach(g => g.dispose());
+  if (!flower) throw new Error('Plum flower merge failed');
+  return flower;
+}
+
+/** Plum branches and fresh shoots arranged at three different heights. */
 function ikebana(b: Batch, kit: RestaurantKit, x: number, y: number, z: number, height: number, seed: number): void {
   const r = rng(seed);
-  const blossom = new THREE.IcosahedronGeometry(0.06, 1);
-  const curves: [number, number, number][][] = [
-    [[0, 0, 0], [-0.15, 0.5, 0.06], [-0.55, 0.95, 0.04], [-0.95, 1.08, -0.08]],
-    [[0, 0, 0], [0.15, 0.35, -0.04], [0.45, 0.62, 0.04], [0.7, 0.66, 0.12]],
-    [[0, 0, 0], [0.05, 0.25, 0.1], [0.12, 0.42, 0.22]],
+  const flower = plumFlower();
+  const leaf = blade(0.095, 0.19, -0.052, ['#3a6343', '#779454', '#a7b777']);
+  const bud = new THREE.IcosahedronGeometry(0.026, 0).scale(0.8, 1, 0.74);
+  const budColor = new THREE.Color('#cc7d72');
+  paintGeometry(bud, (_x, _y, _z, out) => out.copy(budColor));
+  const wood = kit.mat('branch'), bloom = kit.mat('blossom');
+  const shoots = [
+    [[0, 0, 0], [0.045, 0.31, -0.027], [-0.08, 0.56, 0.035], [-0.32, 0.88, 0.035], [-0.44, 1.06, 0.11]],
+    [[0, 0, 0], [0.078, 0.29, 0.037], [0.29, 0.48, 0.083], [0.59, 0.52, 0.19]],
+    [[0, 0.01, 0], [0.03, 0.18, 0.15], [0.15, 0.32, 0.23]],
   ];
-  for (const pts of curves) {
-    const c = new THREE.CatmullRomCurve3(pts.map(([a, bb, d]) => new THREE.Vector3(x + a * height, y + bb * height, z + d * height)));
-    b.add(new THREE.TubeGeometry(c, 20, 0.018 * height + 0.006, 6), kit.mat('branch'));
-    for (let i = 0; i < 8; i++) {
-      const p = c.getPointAt(0.3 + r() * 0.7);
-      const s = (0.6 + r() * 0.7) * height;
-      b.add(blossom, kit.mat('blossom'), tf(p.x + (r() - 0.5) * 0.1 * height, p.y + (r() - 0.5) * 0.08 * height, p.z + (r() - 0.5) * 0.1 * height, r(), r(), 0, s));
+  for (const [i, shoot] of shoots.entries()) {
+    const p = shoot.map(([px, py, pz]) => new THREE.Vector3(x + px * height, y + py * height, z + pz * height));
+    const curve = new THREE.CatmullRomCurve3(p);
+    const count = 5 + (2 - i) * 2;
+    const radius = (t: number): number => (0.032 - i * 0.004) * height * (1 - t * 0.92);
+    b.add(taperedTube(curve, count, 6, radius(0), radius(1)), wood);
+    for (let j = 1; j <= count; j++) {
+      const t = j / count;
+      const tip = j === count
+        ? curve.getPointAt(1).lerp(curve.getPointAt(1 - 1 / count), 0.35)
+        : curve.getPointAt(t);
+      if (t > 0.27) {
+        const sign = j % 2 ? 1 : -1;
+        const q = tip.clone().add(new THREE.Vector3(sign * (0.067 + r() * 0.1) * height, (0.04 + r() * 0.13) * height, (r() - 0.42) * 0.17 * height));
+        const direction = q.clone().sub(tip).normalize();
+        stem(b, wood, tip, q.clone().addScaledVector(direction, 0.014 * height), (0.009 - t * 0.004) * height, 0.002 * height);
+        const size = (0.64 + r() * 0.61) * (0.41 + height * 0.63);
+        const isBud = j === count && i === 2;
+        const pose = tf(q.x, q.y, q.z, r() * 1.1 - 0.55, r() * 1.35 - 0.7, r() * 6, size);
+        if (!isBud) pose.multiply(tf(0, 0, -0.0035));
+        b.add(isBud ? bud : flower, bloom, pose);
+        if (j % 2 || i === 2) b.add(leaf, kit.mat('leaf'), tf(tip.x, tip.y, tip.z, 0.6 + r() * 0.8, r() * 1.3, -sign * 0.8, size));
+      }
     }
   }
 }
@@ -2577,27 +2712,12 @@ function ikebana(b: Batch, kit: RestaurantKit, x: number, y: number, z: number, 
 /** Emissive gain of lantern paper (linear HDR): the brightest thing in the room, the ivory paper blooms. */
 const LANTERN_GLOW = 1.6;
 
-function buildLanterns(scene: THREE.Scene, kit: RestaurantKit): THREE.Object3D[] {
-  const ribTex = kit.own(canvasTex(64, 256, (ctx, w, h) => {
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#ffe6c0');
-    g.addColorStop(0.5, '#ffffff');
-    g.addColorStop(1, '#ffdcae');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#a47648';
-    for (let i = 0; i < 18; i++) ctx.fillRect(0, (i + 0.5) * (h / 18), w, 2);
-  }));
-  const profile: THREE.Vector2[] = [];
-  for (let i = 0; i <= 30; i++) {
-    const t = i / 30;
-    const r = 0.48 * Math.pow(Math.sin(Math.PI * (0.08 + t * 0.84)), 0.7) * (1 - 0.03 * Math.abs(Math.sin(t * Math.PI * 18)));
-    profile.push(new THREE.Vector2(r, -0.6 + t * 1.2));
-  }
-  const body = kit.own(new THREE.LatheGeometry(profile, 24));
-  const cap = kit.own(lathe([[0, 0], [0.2, 0], [0.23, 0.02], [0.23, 0.08], [0.2, 0.1], [0, 0.1]], 24));
-  const cord = kit.own(new THREE.CylinderGeometry(0.008, 0.008, 1, 4).translate(0, 0.5, 0));
-  const tassel = kit.own(lathe([[0, 0], [0.03, 0], [0.045, 0.04], [0.04, 0.22], [0.02, 0.26], [0, 0.26]], 12));
+function buildLanterns(scene: THREE.Scene, kit: RestaurantKit, ribs: THREE.Texture): THREE.Object3D[] {
+  const { body, cap, cord, tassel } = chochinParts(24, 26);
+  kit.own(body);
+  kit.own(tassel);
+  const paper = lanternPaper(kit, ribs, LANTERN_GLOW, LANTERN_GLOW * 1.1);
+  const fittings = new Map<number, THREE.BufferGeometry>();
   const haloTex = kit.own(canvasTex(128, 128, (ctx, w, h) => {
     const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
     g.addColorStop(0, 'rgba(255,214,160,0.55)');
@@ -2613,26 +2733,30 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit): THREE.Object3D[]
   LANTERNS.forEach(([x, y, z, color], i) => {
     const g = new THREE.Group();
     g.position.set(x, y, z);
-    const mat = kit.own(new THREE.MeshStandardMaterial({ map: ribTex, color, emissive: color, emissiveMap: ribTex, emissiveIntensity: color === PALETTE.coral ? LANTERN_GLOW * 1.1 : LANTERN_GLOW, roughness: 0.8 }));
-    const m = new THREE.Mesh(body, mat);
-    const top = new THREE.Mesh(cap, capMat);
-    top.position.y = 0.55;
-    const bottom = new THREE.Mesh(cap, capMat);
-    bottom.position.y = -0.55;
-    bottom.rotation.x = Math.PI;
-    const c = new THREE.Mesh(cord, capMat);
-    c.position.y = 0.65;
-    c.scale.y = CEILING_Y - y - 0.6;
+    let fitting = fittings.get(y);
+    if (!fitting) {
+      const pieces = [
+        cap.clone().translate(0, 0.55, 0),
+        cap.clone().rotateX(Math.PI).translate(0, -0.55, 0),
+        cord.clone().scale(1, CEILING_Y - y - 0.65 + 0.025, 1).translate(0, 0.65, 0),
+      ];
+      const merged = mergeGeometries(pieces);
+      pieces.forEach(piece => piece.dispose());
+      if (!merged) throw new Error('Lantern fitting merge failed');
+      fitting = kit.own(merged);
+      fittings.set(y, fitting);
+    }
     const t = new THREE.Mesh(tassel, kit.mat('rope'));
-    t.position.y = -0.91; // its top meets the bottom cap
-    // The camera always looks down -z from the guest side, so a +z-facing glow card reads as a halo.
+    t.position.y = -0.91;
     const glow = new THREE.Mesh(haloPlane, halo);
     glow.renderOrder = 3;
-    g.add(m, top, bottom, c, t, glow);
+    g.add(new THREE.Mesh(body, paper[color]), new THREE.Mesh(fitting, capMat), t, glow);
     g.userData.phase = i * 1.3;
     scene.add(g);
     out.push(g);
   });
+  cap.dispose();
+  cord.dispose();
   return out;
 }
 
@@ -2644,17 +2768,19 @@ export function buildCounter(scene: THREE.Scene, kit: RestaurantKit): void {
   // Only the larger island pieces cast shadows; trim, rails and small props just receive them.
   const b = new Batch(false);
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const topTex = kit.own(canvasTex(1024, 256, woodGrain('#e0bf93', '#b98c5c', '#f1d6ae', 11)));
+  const topTex = kit.own(canvasTex(1024, 256, woodGrain('#e1bf95', '#b99163', '#f0d7b0', 11, 3)));
   topTex.wrapS = topTex.wrapT = THREE.MirroredRepeatWrapping;
   topTex.repeat.set(0.12, 0.3);
   topTex.rotation = 0.02;
-  const woodTop = kit.own(new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.46 }));
+  const woodTop = kit.own(new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.53 }));
   const counter = new THREE.Mesh(stadiumRing(COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, 0.26, 0.05), woodTop);
   counter.receiveShadow = counter.castShadow = true;
   scene.add(counter);
   const island = new THREE.Mesh(stadiumRing(-BELT_R, -COUNTER_INNER, ISLAND_TOP, 0.4, 0.04), woodTop);
   island.receiveShadow = true;
   scene.add(island);
+  b.add(stadiumRing(-BELT_R, -COUNTER_INNER - 0.07, ISLAND_TOP - 0.38, 1.12, 0.018), K('cedar'), undefined, { uv: { scale: 2.8, grain: 1 } });
+  b.add(stadiumRing(-BELT_R, -COUNTER_INNER - 0.13, -1.31, -1.31 - FLOOR_Y, 0), K('walnut'), undefined, { uv: { scale: 2, grain: 0 } });
   // Outer nosing, slatted fascia (tategoshi), recessed emerald toe kick and a brass foot rail on brackets.
   b.add(stadiumRing(COUNTER_OUTER - 0.14, COUNTER_OUTER + 0.02, -0.2, 0.08, 0.015), K('walnut'), new THREE.Matrix4(), { uv: { scale: 2, grain: 0 } });
   b.add(stadiumRing(COUNTER_OUTER - 0.4, COUNTER_OUTER - 0.22, COUNTER_Y - 0.3, 1.2, 0), K('walnut'), new THREE.Matrix4(), { uv: { scale: 2, grain: 1 }, cast: false });
@@ -2662,25 +2788,34 @@ export function buildCounter(scene: THREE.Scene, kit: RestaurantKit): void {
   const slatOffset = COUNTER_OUTER - 0.2;
   const slatLen = ringLength(slatOffset);
   const count = Math.round(slatLen / 0.13);
-  const fascia = new THREE.InstancedMesh(kit.own(new THREE.BoxGeometry(0.07, 1.08, 0.05)), K('walnut'), count);
+  const batten = kit.own(box(0.072, 1.08, 0.05));
+  worldUv(batten, 0.94, 1);
+  const fascia = new THREE.InstancedMesh(batten, K('walnut'), count);
+  const shade = new THREE.Color();
+  const r = rng(39);
   for (let i = 0; i < count; i++) {
     const p = ringAt((i / count) * slatLen, slatOffset);
     fascia.setMatrixAt(i, tf(p.x, COUNTER_Y - 0.86, p.z, 0, Math.atan2(p.nx, p.nz), 0));
+    fascia.setColorAt(i, shade.setScalar(0.86 + r() * 0.22));
   }
   fascia.receiveShadow = true;
   scene.add(fascia);
   const railOffset = COUNTER_OUTER + 0.08;
   const railLen = ringLength(railOffset);
   const pts: THREE.Vector3[] = [];
-  for (let i = 0; i < 160; i++) {
-    const p = ringAt((i / 160) * railLen, railOffset);
+  for (let i = 0; i < 112; i++) {
+    const p = ringAt((i / 112) * railLen, railOffset);
     pts.push(new THREE.Vector3(p.x, -1.02, p.z));
   }
-  b.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'centripetal'), 320, 0.035, 10, true), K('brass'));
+  b.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'centripetal'), 160, 0.035, 6, true), K('brass'));
   const brackets = Math.round(railLen / 1.6);
+  const railArm = new THREE.CylinderGeometry(0.017, 0.022, 0.30, 8).rotateX(Math.PI / 2);
+  const ferrule = new THREE.CylinderGeometry(0.041, 0.041, 0.028, 10).rotateX(Math.PI / 2);
   for (let i = 0; i < brackets; i++) {
     const p = ringAt((i / brackets) * railLen, railOffset - 0.14);
-    b.add(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 8).rotateX(Math.PI / 2), K('brass'), tf(p.x, -1.02, p.z, 0, Math.atan2(p.nx, p.nz), 0));
+    const yaw = Math.atan2(p.nx, p.nz);
+    b.add(railArm, K('brass'), tf(p.x, -1.02, p.z, 0, yaw));
+    b.add(ferrule, K('brass'), tf(p.x - 0.148 * p.nx, -1.02, p.z - 0.148 * p.nz, 0, yaw));
   }
   // Belt channel, rails and skirt.
   b.add(stadiumRing(-BELT_W / 2 - 0.1, BELT_W / 2 + 0.1, BELT_Y - 0.06, 0.4, 0), K('steelDark'), new THREE.Matrix4(), { cast: false });
@@ -2699,32 +2834,42 @@ function buildIsland(b: Batch, kit: RestaurantKit): void {
   const work = top + 0.12;
   b.add(rbox(5.6, 0.12, 1.0, 0.04), K('hinoki'), tf(0, top + 0.06, 0), { uv: { scale: 2.5, grain: 0 }, cast: true });
   b.add(rbox(5.64, 0.03, 1.04, 0.01), K('lacquerBlack'), tf(0, top + 0.015, 0));
+  for (const x of [-2.49, 2.49]) for (const z of [-0.495, 0.495]) b.add(box(0.042, 0.05, 0.021), K('walnut'), tf(x, top + 0.061, z));
   // Cutting board with a salmon block, a yanagiba knife and a wasabi root on a sharkskin grater.
   b.add(rbox(1.15, 0.06, 0.55, 0.012), K('hinoki'), tf(-0.95, work + 0.03, 0.05, 0, 0.04, 0), { uv: { scale: 1.5, grain: 0 } });
   b.add(rbox(0.46, 0.11, 0.2, 0.025), K('salmon'), tf(-1.15, work + 0.115, 0.04, 0, 0.1, 0), { uv: { scale: 0.5, grain: 2 } });
   b.add(rbox(0.3, 0.09, 0.16, 0.02), K('tuna'), tf(-0.7, work + 0.105, -0.07, 0, -0.15, 0), { uv: { scale: 0.5, grain: 2 } });
-  const bladeShape = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.62, 0), new THREE.Vector2(0.7, 0.012), new THREE.Vector2(0.62, 0.045), new THREE.Vector2(0, 0.045)]);
+  const bladeShape = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.48, 0), new THREE.Vector2(0.65, 0.012), new THREE.Vector2(0.73, 0.023), new THREE.Vector2(0.62, 0.041), new THREE.Vector2(0, 0.065)]);
   const blade = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.006, bevelEnabled: false }).rotateX(-Math.PI / 2);
-  b.add(blade, K('blade'), tf(-1.05, work + 0.065, 0.26, 0, 0.06, 0));
-  b.add(new THREE.CylinderGeometry(0.022, 0.024, 0.28, 10).rotateZ(Math.PI / 2), K('hinoki'), tf(-1.22, work + 0.085, 0.26, 0, 0.06, 0));
-  b.add(new THREE.CylinderGeometry(0.025, 0.025, 0.04, 10).rotateZ(Math.PI / 2), K('lacquerBlack'), tf(-1.07, work + 0.085, 0.255, 0, 0.06, 0));
+  b.add(blade, K('blade'), tf(-1.055, work + 0.061, 0.262, 0, 0.06, 0));
+  b.add(new THREE.CylinderGeometry(0.022, 0.024, 0.28, 8).rotateZ(Math.PI / 2), K('walnut'), tf(-1.22, work + 0.083, 0.25, 0, 0.06, 0), { uv: { scale: 0.66, grain: 0 } });
+  b.add(new THREE.CylinderGeometry(0.0245, 0.0245, 0.052, 8).rotateZ(Math.PI / 2), K('lacquerBlack'), tf(-1.071, work + 0.083, 0.243, 0, 0.06, 0));
   b.add(rbox(0.3, 0.02, 0.14, 0.008), K('walnut'), tf(0.62, work + 0.01, 0.3, 0, -0.3, 0));
   b.add(rbox(0.2, 0.012, 0.11, 0.004), K('ochre'), tf(0.65, work + 0.026, 0.3, 0, -0.3, 0));
-  b.add(capsuleGeometry(0.035, 0.18), K('wasabiRoot'), tf(0.78, work + 0.04, 0.12, 0, 0.6, Math.PI / 2));
+  b.add(capsuleGeometry(0.035, 0.18), K('wasabiRoot'), tf(0.78, work + 0.035, 0.12, 0, 0.6, Math.PI / 2));
   // Hangiri rice tub with paddle, tezu water bowl, plate stacks in the dish family colours.
-  const tub = lathe([[0, 0], [0.62, 0], [0.66, 0.05], [0.68, 0.3], [0.62, 0.3], [0.6, 0.06], [0, 0.06]], 40);
+  const tub = lathe([[0, 0], [0.59, 0], [0.631, 0.025], [0.652, 0.058], [0.675, 0.25], [0.682, 0.282], [0.667, 0.3], [0.623, 0.3], [0.603, 0.066], [0, 0.06]], 36);
+  const tubUv = tub.getAttribute('uv');
+  for (let i = 0; i < tubUv.count; i++) tubUv.setXY(i, tubUv.getY(i) * 0.48, tubUv.getX(i) * 4);
   const tubX = 1.32;
   b.add(tub, K('hinoki'), tf(tubX, work, 0, 0, 0, 0, 0.62, 0.55, 0.62), { cast: true });
-  for (const y of [0.06, 0.13]) b.add(new THREE.TorusGeometry(0.678, 0.018, 6, 40).rotateX(Math.PI / 2), K('brass'), tf(tubX, work + y, 0, 0, 0, 0, 0.62));
-  b.add(new THREE.SphereGeometry(0.6, 32, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.2, 1), K('rice'), tf(tubX, work + 0.14, 0, 0, 0, 0, 0.62));
-  b.add(rbox(0.12, 0.025, 0.5, 0.01), K('hinoki'), tf(tubX + 0.1, work + 0.2, 0.08, 0.45, 0.5, 0.15));
+  for (const [y, r] of [[0.06, 0.659], [0.133, 0.675]]) b.add(new THREE.TorusGeometry(r, 0.016, 5, 36).rotateX(Math.PI / 2), K('brass'), tf(tubX, work + y, 0, 0, 0, 0, 0.62));
+  b.add(new THREE.SphereGeometry(0.605, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.19, 1), K('rice'), tf(tubX, work + 0.142, 0, 0, 0, 0, 0.62));
+  const riceGrain = new THREE.IcosahedronGeometry(0.015, 0).scale(0.69, 0.55, 1);
+  const random = rng(89);
+  for (let i = 0; i < 32; i++) {
+    const angle = random() * Math.PI * 2, r = Math.sqrt(random()) * 0.36;
+    b.add(riceGrain, K('rice'), tf(tubX + Math.cos(angle) * r, work + 0.143 + Math.sqrt(1 - (r / 0.375) ** 2) * 0.068, Math.sin(angle) * r, 0, angle, 0));
+  }
+  b.add(rbox(0.146, 0.024, 0.265, 0.011), K('hinoki'), tf(tubX + 0.03, work + 0.213, 0.029, -0.085, 0.52, 0.13), { uv: { scale: 0.55, grain: 2 } });
+  b.add(rbox(0.051, 0.024, 0.296, 0.013), K('hinoki'), tf(tubX + 0.133, work + 0.225, 0.208, -0.085, 0.52, 0.13), { uv: { scale: 0.55, grain: 2 } });
   const tezu = lathe([[0, 0], [0.1, 0], [0.16, 0.08], [0.155, 0.085], [0.1, 0.03], [0, 0.025]], 24);
   b.add(tezu, K('celadon'), tf(0.62, work, -0.22));
   // Stacks stay over 0.6 apart and clear of the tub (rim radius 0.42): overlapping stacks would share their plates'
   // top faces and z-fight.
-  const plate = new THREE.CylinderGeometry(0.3, 0.24, 0.05, 28);
+  const plate = lathe([[0, 0.006], [0.193, 0.006], [0.207, 0], [0.223, 0.01], [0.257, 0.016], [0.289, 0.03], [0.3, 0.042], [0.288, 0.047], [0.253, 0.036], [0.205, 0.023], [0, 0.022]], 24);
   const stacks: [number, number, MaterialName][] = [[-2.45, -0.15, 'ivory'], [-1.88, 0.14, 'coral'], [2.04, -0.2, 'emerald'], [2.5, 0.2, 'ochre']];
-  for (const [x, z, mat] of stacks) for (let i = 0; i < 4; i++) b.add(plate, K(mat), tf(x, work + 0.03 + i * 0.055, z), { cast: true });
+  for (const [x, z, mat] of stacks) for (let i = 0; i < 4; i++) b.add(plate, K(mat), tf(x, work + i * 0.024, z), { cast: true });
   // Low moribana in a shallow celadon basin (keeps sightlines to far seats clear).
   const basin = lathe([[0, 0], [0.2, 0], [0.26, 0.04], [0.34, 0.08], [0.32, 0.09], [0.24, 0.05], [0, 0.05]], 32);
   b.add(basin, K('celadon'), tf(0.1, work, 0.0));
@@ -2737,10 +2882,15 @@ function buildIsland(b: Batch, kit: RestaurantKit): void {
   b.add(new THREE.CylinderGeometry(0.33, 0.33, 0.03, 32), K('hinoki'), tf(-4.0, top + 0.235, 0.05));
   b.add(kit.torsoVase().clone(), K('figure'), tf(4.2, top, 0.0, 0, -0.4, 0, 0.7), { cast: true });
   ikebana(b, kit, 4.2, top + 0.6, 0, 0.62, 29);
-  const kettle = lathe([[0, 0], [0.18, 0], [0.24, 0.08], [0.25, 0.16], [0.2, 0.24], [0.08, 0.27], [0.06, 0.3], [0, 0.3]], 28);
+  const kettle = lathe([[0, 0], [0.151, 0], [0.169, 0.018], [0.192, 0.023], [0.223, 0.07], [0.246, 0.119], [0.248, 0.157], [0.23, 0.203], [0.197, 0.237], [0.133, 0.263], [0.099, 0.267]], 28);
   b.add(kettle, K('iron'), tf(3.5, top, 0.35), { cast: true });
-  b.add(new THREE.TorusGeometry(0.17, 0.012, 6, 20, Math.PI), K('iron'), tf(3.5, top + 0.3, 0.35));
-  b.add(capsuleGeometry(0.02, 0.18), K('iron'), tf(3.7, top + 0.2, 0.35, 0, 0, -0.9));
+  const kettleLid = lathe([[0.099, 0], [0.117, 0], [0.115, 0.015], [0.097, 0.023], [0.036, 0.033], [0.026, 0.041], [0.038, 0.057], [0.029, 0.066], [0, 0.07]], 24);
+  b.add(kettleLid, K('iron'), tf(3.5, top + 0.267, 0.35));
+  b.add(new THREE.TorusGeometry(0.181, 0.013, 6, 23, Math.PI).scale(1, 1.14, 1), K('iron'), tf(3.5, top + 0.221, 0.35));
+  const spout = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(3.63, top + 0.115, 0.47), new THREE.Vector3(3.734, top + 0.153, 0.53), new THREE.Vector3(3.821, top + 0.246, 0.576),
+  ]);
+  b.add(taperedTube(spout, 10, 8, 0.048, 0.018), K('iron'));
   const cup = lathe([[0, 0], [0.05, 0], [0.065, 0.02], [0.075, 0.12], [0.07, 0.122], [0.06, 0.03], [0, 0.025]], 20);
   for (const [x, z] of [[3.45, -0.38], [3.68, -0.45], [3.9, -0.4]] as const) b.add(cup, K(x > 3.6 ? 'celadon' : 'ivory'), tf(x, top, z));
   // Neta display cases facing the guests on both long sides.
@@ -2754,40 +2904,71 @@ const capsuleGeometry = (r: number, l: number): THREE.BufferGeometry => new THRE
 function netaCase(b: Batch, kit: RestaurantKit, x: number, z: number, yaw: number): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const L = 4.3, D = 0.56, H = 0.34, y0 = ISLAND_TOP;
+  const frame = tf(x, 0, z, 0, yaw);
   const at = (lx: number, ly: number, lz: number, rx = 0, ry = 0, rz = 0, s = 1): THREE.Matrix4 =>
-    new THREE.Matrix4().makeTranslation(x, 0, z).multiply(new THREE.Matrix4().makeRotationY(yaw)).multiply(tf(lx, ly, lz, rx, ry, rz, s));
+    frame.clone().multiply(tf(lx, ly, lz, rx, ry, rz, s));
   // Light hinoki base: on phones the landing copy crosses the near case, so it must not read as a dark band.
   b.add(rbox(L, 0.1, D, 0.02), K('hinoki'), at(0, y0 + 0.05, 0), { uv: { scale: 1.5, grain: 0 }, cast: true });
   b.add(rbox(L - 0.08, 0.03, D - 0.1, 0.01), K('ice'), at(0, y0 + 0.11, 0.0), { uv: { scale: 0.8, grain: 0 }, cast: false });
-  const leaf = new THREE.PlaneGeometry(0.5, 0.18, 4, 1).rotateX(-Math.PI / 2);
+  const leaf = blade(0.19, 0.49, 0.016, ['#254532', '#477353', '#9ca976']).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2).translate(-0.245, 0, 0);
   const pieces: [number, MaterialName, number, number, number][] = [
     [-1.75, 'salmon', 0.42, 0.1, 0.17], [-1.25, 'tuna', 0.38, 0.09, 0.16], [-0.75, 'hamachi', 0.36, 0.08, 0.15], [-0.25, 'whitefish', 0.34, 0.07, 0.15],
     [0.3, 'tamago', 0.3, 0.1, 0.16], [0.8, 'salmon', 0.36, 0.09, 0.15], [1.25, 'tuna', 0.34, 0.09, 0.15],
   ];
+  const normal = new THREE.Vector3();
+  const wedge = 0.025, rise = 0.031, taper = 0.17;
   for (const [px, mat, w, h, d] of pieces) {
-    b.add(leaf, K('leaf'), at(px, y0 + 0.128, 0.02, 0, 0.05, 0), { cast: false });
-    b.add(rbox(w, h, d, 0.02), K(mat), at(px, y0 + 0.13 + h / 2, 0.02, 0, px * 0.3, 0), { uv: { scale: 0.45, grain: 2 } });
+    b.add(leaf, K('leaf'), at(px, y0 + 0.129, 0.02, 0, px * 0.17, 0));
+    const cut = rbox(w, h, d, 0.024);
+    const p = cut.getAttribute('position');
+    if (mat !== 'tamago') {
+      const normals = cut.getAttribute('normal');
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const top = y / h + 0.5;
+        const lift = wedge * x / w, width = 1 - taper * (0.5 - x / w);
+        p.setXYZ(i, x, y + top * lift, z * width + rise * top);
+        // Transform the original smooth bevel normals through the wedge and taper.
+        normal.fromBufferAttribute(normals, i);
+        normal.z /= width;
+        normal.y = (normal.y - normal.z * rise / h) / (1 + lift / h);
+        normal.x -= (normal.y * top * wedge + normal.z * z * taper) / w;
+        normal.normalize();
+        normals.setXYZ(i, normal.x, normal.y, normal.z);
+      }
+    }
+    b.add(cut, K(mat), at(px, y0 + 0.148 + h / 2, 0.02, 0, px * 0.17, 0), { uv: { scale: 0.45, grain: 2 } });
   }
+  const roeY = y0 + 0.125;
   const bowl = lathe([[0, 0], [0.06, 0], [0.1, 0.06], [0.095, 0.065], [0.06, 0.025], [0, 0.02]], 20);
-  b.add(bowl, K('ivory'), at(1.72, y0 + 0.125, 0.02));
-  const roe = new THREE.IcosahedronGeometry(0.018, 1);
+  b.add(bowl, K('ivory'), at(1.72, roeY, 0.02));
+  const roeBed = lathe([[0, 0.019], [0.058, 0.019], [0.075, 0.038], [0.073, 0.041], [0.042, 0.048], [0, 0.05]], 16);
+  b.add(roeBed, K('ikura'), at(1.72, roeY, 0.02));
+  const roe = new THREE.SphereGeometry(0.018, 8, 5);
   const r = rng(Math.round(z * 10 + 50));
   for (let i = 0; i < 22; i++) {
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.07;
-    b.add(roe, K('ikura'), at(1.72 + Math.cos(a) * d, y0 + 0.17 + r() * 0.02, 0.02 + Math.sin(a) * d), { cast: false });
+    const size = 0.87 + r() * 0.22;
+    b.add(roe, K('ikura'), at(1.72 + Math.cos(a) * d, y0 + 0.164 + (1 - d / 0.07) * 0.022, 0.02 + Math.sin(a) * d, 0, 0, 0, size));
   }
   // Glass: sloped front, top and ends; steel frame.
   const glass = K('glass');
+  const endDepth = 0.029, endInset = 0.015, paneOverlap = 0.0015;
+  const paneWidth = L - 2 * (endInset + endDepth / 2 - paneOverlap);
   const frontH = Math.hypot(H - 0.12, 0.16);
-  b.add(new THREE.PlaneGeometry(L - 0.04, frontH), glass, at(0, y0 + 0.12 + (H - 0.12) / 2, D / 2 - 0.08, -Math.atan2(0.16, H - 0.12), 0, 0), { cast: false, receive: false });
-  // The top pane ends at the end frames' inner faces: running over their tops (also at y0 + H) it would z-fight.
-  b.add(new THREE.PlaneGeometry(L - 0.06, D - 0.2).rotateX(-Math.PI / 2), glass, at(0, y0 + H, -0.06), { cast: false, receive: false });
-  for (const s of [-1, 1]) {
-    b.add(rbox(0.03, H - 0.1, D - 0.04, 0.008), K('steel'), at(s * (L / 2 - 0.015), y0 + 0.1 + (H - 0.1) / 2, 0));
-  }
+  b.add(new THREE.PlaneGeometry(paneWidth, frontH), glass, at(0, y0 + 0.12 + (H - 0.12) / 2, D / 2 - 0.08 - paneOverlap, -Math.atan2(0.16, H - 0.12), 0, 0), { cast: false, receive: false });
+  // Seat the lid just below the rim so it can meet the end caps without sharing their top plane.
+  b.add(new THREE.PlaneGeometry(paneWidth, D - 0.2).rotateX(-Math.PI / 2), glass, at(0, y0 + H - paneOverlap, -0.06), { cast: false, receive: false });
+  const end = new THREE.Shape([
+    new THREE.Vector2(-D / 2, 0), new THREE.Vector2(-D / 2, 0.02),
+    new THREE.Vector2(-D / 2 + 0.16, H - 0.1), new THREE.Vector2(D / 2 - 0.04, H - 0.1),
+    new THREE.Vector2(D / 2 - 0.04, 0),
+  ]);
+  const endCap = new THREE.ExtrudeGeometry(end, { depth: endDepth, bevelEnabled: false }).rotateY(Math.PI / 2).translate(-endDepth / 2, 0, 0);
+  for (const s of [-1, 1]) b.add(endCap, K('steel'), at(s * (L / 2 - endInset), y0 + 0.1, 0), { uv: { scale: 1.4, grain: 2 } });
   b.add(rbox(L, 0.025, 0.03, 0.008), K('steel'), at(0, y0 + H, D / 2 - 0.16));
   b.add(rbox(L, 0.025, 0.03, 0.008), K('steel'), at(0, y0 + H, -D / 2 + 0.04));
-  b.add(rbox(L, 0.03, 0.03, 0.008), K('steel'), at(0, y0 + 0.12, D / 2 - 0.02));
+  b.add(rbox(L, 0.03, 0.03, 0.008), K('steel'), at(0, y0 + 0.12, D / 2 - 0.004));
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -2799,11 +2980,15 @@ export function addHotWaterTap(b: Batch, kit: RestaurantKit, m: THREE.Matrix4): 
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const at = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Matrix4 => m.clone().multiply(tf(x, y, z, rx, ry, rz));
   b.add(rbox(0.2, 0.018, 0.17, 0.006), K('steel'), at(0, 0.009, 0.02));
-  b.add(rbox(0.16, 0.006, 0.12, 0.003), K('steelDark'), at(0, 0.02, 0.03), { cast: false });
-  b.add(rbox(0.14, 0.24, 0.1, 0.02), K('steel'), at(0, 0.14, -0.04));
-  b.add(new THREE.CylinderGeometry(0.014, 0.012, 0.07, 10), K('steel'), at(0, 0.235, 0.03, 0.4, 0, 0));
-  b.add(rbox(0.06, 0.03, 0.09, 0.012), K('lacquerBlack'), at(0, 0.27, 0.035, -0.25, 0, 0));
-  b.add(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 14).rotateX(Math.PI / 2), K('coral'), at(0, 0.17, 0.012));
+  b.add(rbox(0.162, 0.006, 0.095, 0.003), K('steelDark'), at(0, 0.02, 0.047), { cast: false });
+  const ribs = box(0.12, 0.003, 0.004);
+  for (const z of [0.025, 0.041, 0.057, 0.073]) b.add(ribs, K('steel'), at(0, 0.023, z), { cast: false });
+  b.add(rbox(0.14, 0.24, 0.103, 0.024), K('steel'), at(0, 0.138, -0.039));
+  const spout = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.228, 0.006), new THREE.Vector3(0, 0.224, 0.052), new THREE.Vector3(0, 0.199, 0.066)]);
+  b.add(new THREE.TubeGeometry(spout, 8, 0.013, 8), K('steel'), m);
+  b.add(new THREE.CylinderGeometry(0.016, 0.015, 0.019, 10), K('steelDark'), at(0, 0.197, 0.066));
+  b.add(rbox(0.059, 0.027, 0.086, 0.01), K('lacquerBlack'), at(0, 0.259, 0.026, -0.28, 0, 0));
+  b.add(new THREE.CylinderGeometry(0.017, 0.017, 0.008, 12).rotateX(Math.PI / 2), K('coral'), at(0, 0.164, 0.015));
 }
 
 /** Condiment caddy: lidded gari box, soy cruet, matcha tin and toothpick pot on a small hinoki tray. */
@@ -2811,20 +2996,30 @@ export function addCaddy(b: Batch, kit: RestaurantKit, m: THREE.Matrix4): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const at = (x: number, y: number, z: number, ry = 0, s = 1): THREE.Matrix4 => m.clone().multiply(tf(x, y, z, 0, ry, 0, s));
   b.add(rbox(0.46, 0.025, 0.2, 0.008), K('hinoki'), at(0, 0.0125, 0), { uv: { scale: 0.6, grain: 0 } });
-  b.add(rbox(0.13, 0.1, 0.13, 0.012), K('walnut'), at(-0.14, 0.075, 0), { uv: { scale: 0.6, grain: 1 } });
-  b.add(rbox(0.14, 0.022, 0.14, 0.008), K('walnut'), at(-0.14, 0.135, 0));
-  b.add(new THREE.SphereGeometry(0.018, 10, 8), K('brass'), at(-0.14, 0.152, 0));
-  b.add(lathe([[0, 0], [0.04, 0], [0.045, 0.06], [0.03, 0.1], [0.012, 0.12], [0.016, 0.135], [0, 0.135]], 20), K('ivory'), at(0.04, 0.025, 0.02));
-  b.add(new THREE.CylinderGeometry(0.014, 0.014, 0.025, 10), K('lacquerRed'), at(0.04, 0.17, 0.02));
-  b.add(new THREE.CylinderGeometry(0.038, 0.038, 0.11, 18), K('lacquer'), at(0.13, 0.08, -0.03));
-  b.add(new THREE.CylinderGeometry(0.04, 0.04, 0.02, 18), K('brass'), at(0.13, 0.142, -0.03));
-  b.add(new THREE.CylinderGeometry(0.022, 0.026, 0.06, 12), K('celadon'), at(0.18, 0.055, 0.05));
+  b.add(box(0.435, 0.016, 0.011), K('walnut'), at(0, 0.029, -0.091));
+  b.add(rbox(0.13, 0.091, 0.13, 0.012), K('walnut'), at(-0.145, 0.071, 0), { uv: { scale: 0.6, grain: 1 } });
+  b.add(rbox(0.14, 0.021, 0.14, 0.008), K('walnut'), at(-0.145, 0.125, 0), { uv: { scale: 0.6, grain: 0 } });
+  b.add(lathe([[0, 0], [0.014, 0], [0.01, 0.008], [0.019, 0.015], [0.017, 0.02], [0, 0.022]], 12), K('brass'), at(-0.145, 0.134, 0));
+  b.add(lathe([[0, 0], [0.027, 0], [0.039, 0.013], [0.044, 0.035], [0.042, 0.064], [0.027, 0.094], [0.017, 0.104], [0.017, 0.122], [0, 0.122]], 20), K('ivory'), at(-0.026, 0.025, 0.019));
+  b.add(lathe([[0, 0], [0.019, 0], [0.022, 0.007], [0.021, 0.012], [0.014, 0.016], [0, 0.016]], 16), K('lacquerRed'), at(-0.026, 0.146, 0.019));
+  b.add(rbox(0.031, 0.009, 0.018, 0.004), K('lacquerRed'), at(-0.007, 0.152, 0.019, 0.42));
+  b.add(new THREE.CylinderGeometry(0.036, 0.036, 0.1, 16), K('lacquer'), at(0.086, 0.075, -0.037));
+  b.add(new THREE.CylinderGeometry(0.039, 0.039, 0.018, 16), K('brass'), at(0.086, 0.131, -0.037));
+  b.add(lathe([[0, 0], [0.019, 0], [0.025, 0.012], [0.029, 0.056], [0.021, 0.057], [0.016, 0.02], [0, 0.018]], 16), K('celadon'), at(0.173, 0.025, 0.042));
+  const picks = new THREE.CylinderGeometry(0.0009, 0.0017, 0.074, 4);
+  for (const [x, z, h] of [[0.166, 0.034, 0.078], [0.176, 0.05, 0.078], [0.181, 0.037, 0.079], [0.167, 0.048, 0.078]]) {
+    b.add(picks, K('hinoki'), m.clone().multiply(tf(x, h, z, (z - 0.042) * 17, 0, (0.173 - x) * 17)), { cast: false });
+  }
 }
 
 /** Rolled oshibori towel on a small woven tray. */
 export function addOshibori(b: Batch, kit: RestaurantKit, m: THREE.Matrix4): void {
   b.add(rbox(0.3, 0.018, 0.13, 0.008), kit.mat('straw'), m.clone().multiply(tf(0, 0.009, 0)), { uv: { scale: 0.4, grain: 0 } });
-  b.add(capsuleGeometry(0.035, 0.18).rotateZ(Math.PI / 2), kit.mat('towel'), m.clone().multiply(tf(0, 0.052, 0)));
+  const roll = lathe([[0, -0.115], [0.025, -0.115], [0.037, -0.109], [0.04, -0.09], [0.038, 0], [0.04, 0.09], [0.037, 0.109], [0.026, 0.115], [0, 0.115]], 22);
+  const uv = roll.getAttribute('uv'), positions = roll.getAttribute('position');
+  for (let i = 0; i < uv.count; i++) uv.setY(i, positions.getY(i) / 0.23 + 0.5);
+  roll.rotateZ(Math.PI / 2).scale(1, 0.86, 1);
+  b.add(roll, kit.mat('towel'), m.clone().multiply(tf(0, 0.052, 0)));
 }
 
 /* ------------------------------------------------------------------------------------------------

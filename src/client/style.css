@@ -395,6 +395,16 @@ input::placeholder {
   color: var(--green);
   font-weight: 600;
 }
+.buddy-swipe {
+  display: none;
+  margin-inline-start: 8px;
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: none;
+}
 .buddy-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -469,6 +479,31 @@ input::placeholder {
   height: 1px;
   background: var(--line);
   flex: 1;
+}
+.entry-join-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.entry-join-actions > .divider {
+  flex: 1;
+}
+.entry-join-actions > .small-button {
+  flex-shrink: 0;
+}
+#entry-form .small-button {
+  min-height: 24px;
+  padding: 4px 6px;
+}
+.entry-join-actions > .choice-error {
+  flex: 1;
+  margin: 1px 0;
+}
+#entry-form > .choice-error {
+  margin: 0 0 6px;
+}
+#entry-form :is(input, button):focus-visible {
+  outline-offset: -3px;
 }
 .join-row {
   display: flex;
@@ -1867,9 +1902,44 @@ svg {
 /* Phones: the landing form (with the avatar picker, and a "Back to table" when there is one) never grows past the top
    bar; it scrolls inside itself instead, since the page does not scroll. */
 @media (max-width: 700px) {
-  .host-panel:not(.lobby) {
-    max-height: calc(100dvh - 130px);
+  .landing-screen .hero-copy {
+    top: clamp(52px, calc(24dvh - 76px), 15dvh);
+  }
+  .landing-screen .hero-copy h1 {
+    font-size: clamp(34px, calc(4.5dvh + 8px), 44px);
+    margin: 8px 0 6px;
+  }
+  .landing-screen .host-panel:not(.lobby) {
+    --form-bottom: max(env(safe-area-inset-bottom), clamp(18px, calc(14dvh - 62px), 55px));
+    --form-room: 230px;
+    --platter-space: clamp(72px, calc(100dvh - var(--form-bottom) - var(--form-room)), max(222px, calc(62dvh - 122px)));
+    top: auto;
+    bottom: var(--form-bottom);
+    max-height: calc(100dvh - var(--platter-space) - var(--form-bottom));
     overflow-y: auto;
+    padding-block: 12px;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-picker {
+    margin-top: 10px;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-option {
+    width: min(100%, 72px);
+    justify-self: center;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-option input {
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-face {
+    max-height: 48px;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-face img {
+    max-height: 48px;
+    object-fit: contain;
+  }
+  .landing-screen .host-panel:not(.lobby) .divider {
+    margin: 8px 0;
   }
 }
 /* Short screens (a phone held sideways): the landing form starts under the top bar and scrolls if it must. */
@@ -1903,12 +1973,96 @@ svg {
     margin-top: 10px;
   }
 }
-@media (max-height: 500px) and (max-width: 700px) {
-  .host-panel:not(.lobby) {
-    bottom: auto;
+@media (min-width: 480px) and (max-width: 700px) and (max-height: 500px) and (orientation: landscape) {
+  .landing-screen .hero-copy {
+    max-width: calc(49vw - 48px);
   }
-  .host-panel:not(.lobby) .buddy-grid {
-    grid-template-columns: repeat(8, 1fr);
+  .landing-screen .hero-copy h1 {
+    font-size: clamp(23px, 5vw, 34px);
+  }
+  .landing-screen .host-panel:not(.lobby) {
+    top: 72px;
+    bottom: auto;
+    left: auto;
+    width: min(51vw, 280px);
+    max-height: calc(100dvh - 84px);
+  }
+}
+@media (max-width: 700px) and (max-height: 560px) {
+  .landing-screen .host-panel:not(.lobby) {
+    padding-block: 8px;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-picker {
+    min-inline-size: 0;
+    margin-top: 6px;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-grid {
+    grid-template-columns: repeat(8, minmax(40px, 1fr));
+    overflow-x: auto;
+    padding: 4px;
+    scroll-padding-inline: 4px;
+    scrollbar-width: none;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-face {
+    width: 100%;
+    min-height: 40px;
+  }
+  .landing-screen .host-panel:not(.lobby) .divider {
+    margin-block: 4px;
+  }
+}
+@media (max-width: 700px) {
+  .landing-screen .host-panel:not(.lobby):has([data-action="resume"]) {
+    --form-room: 338px;
+  }
+}
+@media (max-width: 700px) and (max-height: 560px) {
+  .landing-screen .host-panel:not(.lobby):has([data-action="resume"]) {
+    --form-room: 240px;
+  }
+  .landing-screen .host-panel:not(.lobby):has(.choice-error) {
+    --form-room: 254px;
+  }
+}
+@media (max-width: 700px) and (max-height: 560px) and (any-pointer: fine) {
+  .landing-screen .host-panel:not(.lobby) .buddy-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) and (max-height: 560px) and (any-pointer: coarse) and (not (any-pointer: fine)) {
+  .landing-screen .buddy-picker {
+    container-type: inline-size;
+  }
+  /* Eight minimum-width tiles, seven gaps, and the row's side padding need 370px. */
+  @container (width < 370px) {
+    .buddy-swipe {
+      display: inline;
+    }
+  }
+}
+@media (max-width: 700px) and (max-height: 340px) {
+  .landing-screen .host-panel:not(.lobby) {
+    padding-block: 5px;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-picker legend {
+    margin-bottom: 2px;
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-picker,
+  .landing-screen .host-panel:not(.lobby) .primary {
+    margin-top: 1px;
+  }
+  .landing-screen .host-panel:not(.lobby) .divider {
+    margin-block: 1px;
+  }
+}
+@media (max-width: 700px) and (max-height: 310px) {
+  .landing-screen .host-panel:not(.lobby) {
+    --form-bottom: max(env(safe-area-inset-bottom), 5px);
+    max-height: calc(100dvh - 72px - var(--form-bottom));
+  }
+  .landing-screen .host-panel:not(.lobby) .buddy-face {
+    min-height: 32px;
+    max-height: 32px;
   }
 }
 /* ------------------------------------------------------------------------------------------------
