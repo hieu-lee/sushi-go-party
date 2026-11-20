@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { weldVertices } from './weld';
 
 export type FoodDetail = 'high' | 'low';
 
@@ -715,7 +716,11 @@ function grainLayout(key: string, geometry: THREE.BufferGeometry, density: numbe
 }
 
 function prepareForMerge(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, withColor: boolean): THREE.BufferGeometry {
-  const g = geometry.clone();
+  // A plain copy: clone() would first build a default shape of the source's class, only to overwrite it. Bounds are not
+  // merged, so applyMatrix4 need not recompute copied ones.
+  const g = new THREE.BufferGeometry().copy(geometry);
+  g.boundingBox = null;
+  g.boundingSphere = null;
   for (const name of Object.keys(g.attributes)) {
     if (name !== 'position' && name !== 'normal' && name !== 'uv' && !(withColor && name === 'color')) g.deleteAttribute(name);
   }
@@ -760,9 +765,10 @@ export function compact(root: THREE.Group): THREE.Group {
     sources.add(object.geometry);
   });
   for (const [material, list] of buckets) {
-    const merged = mergeGeometries(list, false);
+    const joined = mergeGeometries(list, false);
     for (const g of list) g.dispose();
-    if (!merged) continue;
+    if (!joined) continue;
+    const merged = weldVertices(joined);
     merged.computeBoundingSphere();
     const mesh = new THREE.Mesh(merged, material);
     mesh.castShadow = material.userData.noShadow !== true;

@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { addLight, type Quality } from './post';
+import { weldVertices } from './weld';
 
 /* ------------------------------------------------------------------------------------------------
  * World constants
@@ -450,8 +451,8 @@ function worldUv(g: THREE.BufferGeometry, scale: number, grain: Axis): void {
 }
 
 /**
- * Collects static set pieces and merges them into one mesh per material and shadow flags.
- * The batch owns every geometry passed to `add` and disposes it in `flush`.
+ * Collects static set pieces and merges them into one mesh per material and shadow flags, its repeated vertices
+ * shared (see weldVertices). The batch owns every geometry passed to `add` and disposes it in `flush`.
  */
 export class Batch {
   private readonly pieces: Piece[] = [];
@@ -481,7 +482,7 @@ export class Batch {
       const merged = mergeGeometries(group.geos);
       group.geos.forEach((g) => g.dispose());
       if (!merged) continue;
-      const mesh = new THREE.Mesh(merged, group.material);
+      const mesh = new THREE.Mesh(weldVertices(merged), group.material);
       mesh.castShadow = group.cast;
       mesh.receiveShadow = group.receive;
       parent.add(mesh);
@@ -491,8 +492,17 @@ export class Batch {
   }
 }
 
+/**
+ * A piece in world space with the attributes its batch shares. It keeps its index (the batch is welded after merging),
+ * except a piece without normals: it is split into triangle corners first, so the normals computed here stay flat.
+ */
 function prepare(piece: Piece): THREE.BufferGeometry {
-  const g = piece.geometry.index ? piece.geometry.toNonIndexed() : piece.geometry.clone();
+  const source = piece.geometry;
+  // A plain copy: clone() would first build a default shape of the source's class, only to overwrite it.
+  const g = source.index && !source.getAttribute('normal') ? source.toNonIndexed() : new THREE.BufferGeometry().copy(source);
+  // Bounds are not merged: applyMatrix4 need not recompute copied ones.
+  g.boundingBox = null;
+  g.boundingSphere = null;
   for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(name)) g.deleteAttribute(name);
   g.morphAttributes = {};
   g.clearGroups();
@@ -504,6 +514,12 @@ function prepare(piece: Piece): THREE.BufferGeometry {
   const wantsColor = piece.material instanceof THREE.MeshStandardMaterial && piece.material.vertexColors;
   if (wantsColor && !g.getAttribute('color')) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3));
   if (!wantsColor && g.getAttribute('color')) g.deleteAttribute('color');
+  // mergeGeometries joins indexed pieces only with indexed ones.
+  if (!g.index) {
+    const index = new Uint32Array(count);
+    for (let i = 0; i < count; i++) index[i] = i;
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+  }
   return g;
 }
 
