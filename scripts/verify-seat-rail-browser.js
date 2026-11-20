@@ -68,6 +68,22 @@ export default async function verifySeatRailUpdates() {
     results.focusCanReturnToLastSeat = visible() && rail().scrollLeft > 0;
     check(results.focusCanReturnToLastSeat, 'new focus navigation must still reveal the eighth seat');
 
+    // A focused seat whose own markup changes is parsed again, and focus given back to it pans the rail to it
+    // (revealControlFocus): the pan the player chose must come back.
+    const own = () => rail().querySelector('.seat[data-key="' + view.selfId + '"]');
+    own().focus();
+    await frame();
+    rail().scrollLeft = rail().scrollWidth;
+    await frame();
+    const away = rail().scrollLeft, ownBefore = own();
+    await peer.act({ type: 'unpick' });
+    await until(() => !own().classList.contains('ready'), 'focused seat update');
+    await frame();
+    results.panWithFocusedSeatReparsed = away > 0 && own() !== ownBefore && document.activeElement === own() && Math.abs(rail().scrollLeft - away) < 1;
+    check(results.panWithFocusedSeatReparsed, 'a focused seat parsed again must not undo the pan away from it');
+    await peer.act({ type: 'pick', cardIds: [picked.id] });
+    await until(() => own().classList.contains('ready'), 'peer pick again');
+
     // Routine updates keep the rail node and swap seats. A full rebuild replaces it, and the pan must survive that
     // too: a node render() did not put in #ui makes it fall back to rebuilding everything.
     root.querySelector('[data-action="open-menu"]').focus();

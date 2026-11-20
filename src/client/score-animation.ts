@@ -630,9 +630,14 @@ export class TableFx {
   /** Pops each player's just-revealed dishes onto their avatar in the seat bar. */
   seatBadges(badges: readonly SeatBadge[]): void {
     const calm = prefersReducedMotion();
+    // Every seat is measured before the first badge goes in: a measure after one would lay the page out again.
+    const at = badges.map((badge) => {
+      const rect = badge.anchor.getBoundingClientRect();
+      return { rect, score: rect.width !== 0 && badge.points !== 0 ? (badge.score ?? badge.anchor).getBoundingClientRect() : null };
+    });
     badges.forEach((badge, index) => {
       const delay = index * 70;
-      const rect = badge.anchor.getBoundingClientRect();
+      const { rect, score } = at[index]!;
       if (rect.width === 0) return;
       badge.dishes.slice(0, 3).forEach((dish, stack) => {
         const el = document.createElement("div");
@@ -657,13 +662,12 @@ export class TableFx {
           ),
         ]);
       });
-      if (badge.points !== 0) {
-        const at = (badge.score ?? badge.anchor).getBoundingClientRect();
+      if (score) {
         const el = document.createElement("div");
         el.className = `fx-points${badge.points < 0 ? " neg" : ""}`;
         el.textContent = signed(badge.points);
-        el.style.left = `${at.left + at.width / 2}px`;
-        el.style.top = `${at.top - 6}px`;
+        el.style.left = `${score.left + score.width / 2}px`;
+        el.style.top = `${score.top - 6}px`;
         this.spawn(el, "seat", () => [
           el.animate(
             calm

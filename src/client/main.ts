@@ -951,7 +951,7 @@ function seatbar(room: RoomView, game: GameView): Region {
         .join("");
       return `<div role="listitem"><button type="button" data-action="inspect-plate" data-key="${escape(p.id)}" class="seat${p.ready ? " ready" : ""}${online ? "" : " offline"}${me ? " me" : ""}" aria-label="Inspect ${escape(p.name)}${me ? " (you)" : ""}, ${p.score} points${p.ready ? ", ready" : ""}${online ? "" : ", offline"}${escape(callLabel)}">${avatar(p.name, i, "", room.players.find((s) => s.id === p.id)?.avatar)}${badges ? `<span class="seat-calls" aria-hidden="true">${badges}</span>` : ""}<span class="name">${escape(p.name)}</span><span class="score">${p.score}</span><span class="dessert-count" title="${p.desserts.length} desserts kept">${dishImage(game.menu.dessert)}<b>${p.desserts.length}</b></span></button></div>`;
     });
-  const open = `<nav class="seatbar" role="list" aria-label="Players">`;
+  const open = `<nav class="seatbar" role="list" aria-label="Players" data-scroll-key="seats">`;
   const html = `${open}${seats.join("")}</nav>`;
   return { html, key: html, seats: { open, items: seats } };
 }
@@ -1572,18 +1572,65 @@ function staleRegion(el: Element): void {
   for (const r of shown) if (r.nodes.some((n) => n.contains(el))) r.key = null;
 }
 
+/** Scroll offsets by data-scroll-key, of the scroll areas a patch took out (see restoreScrolls). */
+type Scrolls = Map<string, { top: number; left: number }>;
+
+/** A region a patch keeps: its nodes, and the seats to swap in them when only seats changed (see planRegion). */
+interface KeptRegion {
+  nodes: ChildNode[];
+  seats?: { rail: Element; items: readonly string[]; was: readonly string[] };
+}
+
+/**
+ * What a patch does with one region: keeps its nodes (null: parses it again). Same rail and seat count: only the
+ * seats whose markup changed are parsed and swapped in place.
+ */
+function planRegion(was: ShownRegion | undefined, want: Region): KeptRegion | null {
+  if (!was || was.key === null || !pristine(was.nodes)) return null;
+  if (was.key === want.key) return { nodes: was.nodes };
+  const rail = was.nodes[0];
+  const before = was.seats;
+  const after = want.seats;
+  if (
+    !before ||
+    !after ||
+    was.nodes.length !== 1 ||
+    !(rail instanceof Element) ||
+    before.open !== after.open ||
+    before.items.length !== after.items.length ||
+    rail.children.length !== after.items.length
+  )
+    return null;
+  return { nodes: was.nodes, seats: { rail, items: after.items, was: before.items } };
+}
+
+/** The scroll areas (data-scroll-key) in `node`, itself included. */
+function scrollAreas(node: Element): HTMLElement[] {
+  const inside = [...node.querySelectorAll<HTMLElement>("[data-scroll-key]")];
+  return node instanceof HTMLElement && node.dataset.scrollKey !== undefined ? [node, ...inside] : inside;
+}
+
 /**
  * Brings #ui to the markup of `next`: the same DOM a full `innerHTML` of the joined html gives, but only regions (or
  * seats) whose key changed are parsed again. The others keep their nodes, with focus, scroll, hover and running
- * animations, and cost no new style, layout or paint.
+ * animations, and cost no new style, layout or paint. Returns the scroll offsets of the areas it took out.
  */
-function patchUi(next: readonly Region[]): void {
+function patchUi(next: readonly Region[]): Scrolls {
   const tracked = shown.reduce((n, r) => n + r.nodes.length, 0);
-  if (
+  const reset =
     next.length !== shown.length ||
     uiEl.childNodes.length !== tracked ||
-    shown.some((r) => r.nodes.some((n) => n.parentNode !== uiEl))
-  ) {
+    shown.some((r) => r.nodes.some((n) => n.parentNode !== uiEl));
+  const plan = next.map((want, i) => (reset ? null : planRegion(shown[i], want)));
+  // Scroll offsets are read before the first write, and only of the areas about to go: reading one that stays would
+  // lay out the previous render's changes on the spot (a click and a socket message often land before one frame),
+  // which the frame then lays out again with this render's.
+  const scrolls: Scrolls = new Map();
+  const going = reset ? [uiEl] : shown.flatMap((r, i) => (plan[i] ? [] : r.nodes));
+  for (const node of going)
+    if (node instanceof Element)
+      for (const el of scrollAreas(node)) scrolls.set(el.dataset.scrollKey ?? "", { top: el.scrollTop, left: el.scrollLeft });
+  if (reset) {
     uiEl.replaceChildren();
     shown = [];
   }
@@ -1592,13 +1639,13 @@ function patchUi(next: readonly Region[]): void {
   let ref: ChildNode | null = null;
   for (let i = next.length - 1; i >= 0; i -= 1) {
     const want = next[i]!;
-    const was = shown[i];
-    const kept = was !== undefined && was.key !== null && pristine(was.nodes);
+    const kept = plan[i];
     let nodes: ChildNode[];
-    if (kept && was.key === want.key) nodes = was.nodes;
-    else if (kept && patchSeats(was, want)) nodes = was.nodes;
-    else {
-      for (const node of was?.nodes ?? []) node.remove();
+    if (kept) {
+      nodes = kept.nodes;
+      if (kept.seats) swapSeats(kept.seats);
+    } else {
+      for (const node of shown[i]?.nodes ?? []) node.remove();
       nodes = parse(want.html);
       uiEl.insertBefore(parser.content, ref);
     }
@@ -1606,22 +1653,28 @@ function patchUi(next: readonly Region[]): void {
     ref = nodes[0] ?? ref;
   }
   shown = out;
+  return scrolls;
+}
+
+function swapSeats({ rail, items, was }: NonNullable<KeptRegion["seats"]>): void {
+  const seats = [...rail.children];
+  items.forEach((item, s) => {
+    if (item === was[s]) return;
+    parse(item);
+    seats[s]!.replaceWith(parser.content);
+  });
 }
 
 /**
- * Scroll offsets of the scroll areas marked data-scroll-key (the lobby's columns, the menu planner's body and set
- * menus): a region parsed again would otherwise jump back to the top (or the first set menu) on every pick or join.
+ * Scroll areas marked data-scroll-key (the lobby's columns, the menu planner's body and set menus, the seat rail)
+ * that a patch parsed again start where the old ones were: they would otherwise jump back to the start on every pick
+ * or join.
  */
-function captureScrolls(): Map<string, { el: Element; top: number; left: number }> {
-  const out = new Map<string, { el: Element; top: number; left: number }>();
-  for (const el of uiEl.querySelectorAll<HTMLElement>("[data-scroll-key]")) out.set(el.dataset.scrollKey ?? "", { el, top: el.scrollTop, left: el.scrollLeft });
-  return out;
-}
-
-function restoreScrolls(before: Map<string, { el: Element; top: number; left: number }>): void {
+function restoreScrolls(before: Scrolls): void {
+  if (before.size === 0) return;
   for (const el of uiEl.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
     const was = before.get(el.dataset.scrollKey ?? "");
-    if (!was || was.el === el) continue;
+    if (!was) continue;
     el.scrollTop = was.top;
     el.scrollLeft = was.left;
   }
@@ -1638,30 +1691,6 @@ function revealSelectedAvatar(): void {
   const right = tile.right - frame.right + 4;
   if (left < 0) picker.scrollLeft += left;
   else if (right > 0) picker.scrollLeft += right;
-}
-
-/** Same rail and seat count: only the seats whose markup changed are parsed and swapped in place. */
-function patchSeats(was: ShownRegion, want: Region): boolean {
-  const rail = was.nodes[0];
-  const before = was.seats;
-  const after = want.seats;
-  if (
-    !before ||
-    !after ||
-    was.nodes.length !== 1 ||
-    !(rail instanceof Element) ||
-    before.open !== after.open ||
-    before.items.length !== after.items.length ||
-    rail.children.length !== after.items.length
-  )
-    return false;
-  const seats = [...rail.children];
-  after.items.forEach((item, s) => {
-    if (item === before.items[s]) return;
-    parse(item);
-    seats[s]!.replaceWith(parser.content);
-  });
-  return true;
 }
 
 const FOCUSABLE =
@@ -1823,7 +1852,9 @@ function render(): void {
   if (dialog) ui.moreOpen = false;
   const focus = captureFocus();
   const railBefore = uiEl.querySelector(".seatbar");
-  const seatScroll = railBefore?.scrollLeft ?? 0;
+  // Only with focus in the rail: focus given back to a seat pans the rail to it (see revealControlFocus). Read at
+  // any other time, it would lay out the previous render's changes on the spot, for nothing.
+  const seatScroll = railBefore?.contains(document.activeElement) ? railBefore.scrollLeft : null;
   const wasOpen = lastDialog;
 
   let screen: Region[];
@@ -1844,14 +1875,13 @@ function render(): void {
       : "";
   const screenClassName = `${screenClass}${ui.busy ? " connecting" : ""}`;
   if (uiEl.className !== screenClassName) uiEl.className = screenClassName;
-  const scrolls = captureScrolls();
+  const avatarsBefore = uiEl.querySelector('[data-scroll-key="landing-avatars"]');
   const morePanelBefore = uiEl.querySelector("#more-panel");
-  patchUi([...screen, region(banner), dialogRegion(dialog, room)]);
+  const scrolls = patchUi([...screen, region(banner), dialogRegion(dialog, room)]);
   watchLookHint();
   restoreScrolls(scrolls);
-  if (!room && !scrolls.has("landing-avatars")) revealSelectedAvatar();
+  if (!room && !avatarsBefore) revealSelectedAvatar();
   const seatRail = uiEl.querySelector(".seatbar");
-  if (seatRail && seatRail !== railBefore) seatRail.scrollLeft = seatScroll;
   if (dialog !== null && wasOpen === dialog)
     uiEl.querySelector(".modal-shade")?.classList.add("steady");
   const paper = uiEl.querySelector<HTMLElement>(".paper-menu");
@@ -1900,10 +1930,12 @@ function render(): void {
       // A control that became disabled (End game while the link is down) cannot hold focus, and a new pending choice
       // (a second Takeout Box with the same dishes) starts at its heading like any other.
       const again = choiceChanged ? null : findByFid(dialogEl, focus.fid);
-      // The control stays where it was; a fallback (its heading) is brought into view, as the old control may have
-      // been scrolled far down.
-      if (again && !again.matches(":disabled")) again.focus({ preventScroll: true });
-      else firstFocusIn(dialogEl)?.focus();
+      // The control stays where it was (still focused when the patch kept it: a focus call would only recompute
+      // styles on the spot); a fallback (its heading) is brought into view, as the old control may have been
+      // scrolled far down.
+      if (again && !again.matches(":disabled")) {
+        if (again !== document.activeElement) again.focus({ preventScroll: true });
+      } else firstFocusIn(dialogEl)?.focus();
     } else firstFocusIn(dialogEl)?.focus({ preventScroll: true });
   } else if (wasOpen !== null) {
     const back = returnFocusFid ? findByFid(uiEl, returnFocusFid) : null;
@@ -1916,7 +1948,8 @@ function render(): void {
   } else if (focus) {
     const again = findByFid(uiEl, focus.fid);
     if (again) {
-      again.focus({ preventScroll: true });
+      // Still focused when the patch kept it: a focus call would only recompute styles on the spot.
+      if (again !== document.activeElement) again.focus({ preventScroll: true });
       if (focus.selection && again instanceof HTMLInputElement)
         again.setSelectionRange(focus.selection[0], focus.selection[1]);
       // A rebuilt Table options can push the row out of its scrolled panel (End game appears after a host change);
@@ -1939,7 +1972,7 @@ function render(): void {
     if (first instanceof HTMLElement) first.focus({ preventScroll: true });
   }
   // Restored focus during a peer update must not undo an intentional pan away from that seat.
-  if (wasOpen === dialog && seatRail?.contains(document.activeElement))
+  if (wasOpen === dialog && seatScroll !== null && seatRail?.contains(document.activeElement))
     seatRail.scrollLeft = seatScroll;
   lastDialog = dialog;
 
