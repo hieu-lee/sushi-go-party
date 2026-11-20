@@ -45,7 +45,7 @@ function swipe(canvas, dx, dy) {
   at('pointerup', 1);
 }
 
-export default async function verifyScene(modulePath = '/src/client/scene.ts') {
+export default async function verifyScene(modulePath = '/src/client/scene.ts', appPath = '/src/client/main.ts') {
   const { SushiScene } = await import(/* @vite-ignore */ modulePath);
   const container = document.createElement('div');
   container.style.cssText = 'position:fixed;inset:0';
@@ -105,6 +105,19 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
   const tips = () => {
     const p = scene.stickPose;
     return [p.tip.clone().addScaledVector(p.axis, p.gap), p.tip.clone().addScaledVector(p.axis, -p.gap)];
+  };
+  // How far the chopstick rig as drawn is from the rig posed on its rest (its parts put back as they were afterwards).
+  const restPose = { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 };
+  // How far apart two stick poses are: tips, aim, turn and opening at both ends.
+  const poseApart = (a, b) => a.tip.distanceTo(b.tip) + a.axis.angleTo(b.axis) + a.back.angleTo(b.back) + Math.abs(a.gap - b.gap) + Math.abs(a.handGap - b.handGap);
+  const rigOffRest = () => {
+    const parts = [];
+    scene.sticks.root.traverse((o) => parts.push(o));
+    const drawn = parts.map((o) => [o.position.clone(), o.quaternion.clone()]);
+    scene.sticks.apply(scene.restPose(restPose));
+    const off = Math.max(...parts.map((o, i) => o.position.distanceTo(drawn[i][0]) + o.quaternion.angleTo(drawn[i][1])));
+    parts.forEach((o, i) => { o.position.copy(drawn[i][0]); o.quaternion.copy(drawn[i][1]); });
+    return off;
   };
   try {
     // Nigiri lands on its wasabi (the wasabi squashes under it) and keeps the onWasabi link through the transfer.
@@ -456,20 +469,33 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
         // Frames of the way out, then of the way back.
         const seen = [], returning = [];
         let frames = seen;
+        let laidAfter = false;
+        // The seat's setting: the platter and what lies around it at a game. It lies where the hero stands: none of it is
+        // drawn on a seated frame while any of the hero still shows, so the two never show through each other.
+        const setting = [scene.ownPlate, ...['own-mat', 'own-fittings', 'chopstick-rest', 'own-chopsticks', 'own-tea', 'own-soy'].map((n) => scene.scene.getObjectByName(n))];
+        const early = () => (scene.idle() ? [] : setting.filter((o) => o?.visible).map((o) => o.name || 'own-plate'));
+        // On the way back the chopsticks are drawn on their rest (they go with it to the lobby's place, not sliding
+        // across the counter through the returning hero).
         const render = scene.renderer.render;
         scene.renderer.render = function (...args) {
           const out = render.apply(this, args);
-          if (hero.visible) frames.push({ low: lowestWorld(hero), ...alphas(), opaque: opaque(), casting: meshes.filter((o) => o.castShadow).length, shown: visibleMeshIds() === builtVisible,
-            depthWriting: meshes.flatMap((o) => [].concat(o.material)).filter((m) => m.depthWrite).length });
+          if (hero.visible) frames.push({ offRest: frames === returning ? rigOffRest() : 0, low: lowestWorld(hero), ...alphas(), opaque: opaque(), casting: meshes.filter((o) => o.castShadow).length, shown: visibleMeshIds() === builtVisible,
+            depthWriting: meshes.flatMap((o) => [].concat(o.material)).filter((m) => m.depthWrite).length,
+            settingEarly: early() });
           return out;
         };
         try {
           scene.setPlates(players([], 2), 'p0');
           await wait(() => !hero.visible, 'hero gone');
+          // And it is laid once the hero has gone.
+          laidAfter = setting.every((o) => o?.visible);
           frames = returning;
           scene.setPlates([], '');
           await back();
         } finally { scene.renderer.render = render; }
+        // The lobby keeps the rest, chopsticks, teacup and soy dish on its counter; the platter, mat and fittings go.
+        const lobbyShown = setting.filter((o) => o?.visible).map((o) => o.name || 'own-plate').join();
+        const sticksSlid = returning.filter((f) => f.offRest > 1e-3).length;
         const solid = heroAsBuilt.every((l) => l.o.material === l.material && l.o.castShadow === l.castShadow && l.o.visible === l.visible);
         // Every part stays visible in the scene graph throughout (fading, not hidden), with finite geometry.
         const whole = [...seen, ...returning].every((f) => f.shown && Number.isFinite(f.low));
@@ -492,12 +518,731 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
         const vanished = seen.length > 0 && seen[seen.length - 1].hi < 0.05;
         // No part ever shows more than it does at rest (a part that rests see-through fades from there).
         const overshoot = [...seen, ...returning].filter((f) => f.hi > 1.001).length;
+        const settingEarly = [...new Set(seen.flatMap((f) => f.settingEarly))];
         results.push({
           name: 'the idle hero lifts and fades out for the first deal, never sinking, and fades back in solid',
           ok: sank > -1e-3 && lifted > 0.03 && faint.length > 0 && forcedOpaque === 0 && faintShadows === 0 && faintDepth === 0 && vanished && overshoot === 0 && fadingIn.length > 0 && whole && solid,
           frames: seen.length, sank: +sank.toFixed(4), lifted: +lifted.toFixed(4), fadingFrames: fading.length, faintFrames: faint.length, forcedOpaque, faintShadows, faintDepth, vanished, overshoot, fadingIn: fadingIn.length, whole, solid,
         });
+        results.push({
+          name: 'the seat\'s setting waits until the fading hero is gone (it lies where the hero stands) and then is laid; back at the lobby the chopsticks stay on their rest',
+          ok: setting.every(Boolean) && settingEarly.length === 0 && laidAfter === true && returning.length > 0 && sticksSlid === 0 && lobbyShown === 'chopstick-rest,own-chopsticks,own-tea,own-soy', settingEarly, laidAfter, returningFrames: returning.length, sticksSlid, lobbyShown,
+        });
       } finally { setReduced(true); }
+    }
+
+    // A dish picked the moment the table allows it at the first deal (tray open): the reach starts at once, the hero (all
+    // but gone by then) leaving with it, and no gesture runs with the sticks hidden or with the hero still there. Once in
+    // a still window (the reach itself clears the hero), once with the window turned to a phone's portrait between the
+    // pick and the reach (the resize clears it, and the rest moves): the reach sets off from the moved rest.
+    {
+      // A third time in a settled match (the setting laid, the hero gone): picked and turned before the same frame.
+      const picks = {};
+      for (const [label, turn, laidFirst] of [['still', false, false], ['turned', true, false], ['settled', true, true]]) {
+        scene.setPlates([], ''); scene.setHand([]);
+        // From a landscape window, whatever the browser's; a couple of frames for the container's own resize to land.
+        container.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px';
+        scene.resize();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await wait(() => scene.heroAmount > 0.999, 'hero back before the early pick');
+        const sticks = scene.scene.getObjectByName('own-chopsticks');
+        let picked = null, reachAt = null, gestureFrames = 0, hiddenGesture = 0, heroGesture = 0, reachFrom = null, resizedBeforeReach = null;
+        const wasCovered = scene.covered;
+        const pointer = scene.pointer.clone();
+        scene.setEnabled(true);
+        setReduced(false);
+        const render = scene.renderer.render;
+        scene.renderer.render = function (...args) {
+          if (scene.stepStarted && scene.steps[0]?.sticks) {
+            gestureFrames++;
+            if (reachAt === null) {
+              reachAt = scene.time;
+              // Where (and how aimed) the reach set off from.
+              reachFrom = +poseApart(scene.stickFrom, scene.restPose(restPose)).toFixed(4);
+            }
+            if (!sticks.visible) hiddenGesture++;
+            if (scene.heroGroup.visible) heroGesture++;
+          }
+          // Aimed at as a player would: the pointer on the dish, taken once the table's pick allows it (landed, dome open).
+          const dish = !picked && !scene.idle() && (!laidFirst || scene.ownPlate.visible) ? scene.trayDishes.get('e1') : undefined;
+          if (dish?.proxy) {
+            const at = new THREE.Box3().setFromObject(dish.proxy).getCenter(new THREE.Vector3()).project(scene.camera);
+            scene.pointer.set(at.x, at.y);
+            if (scene.pick() === 'e1') {
+              picked = { at: scene.time, heroAmount: scene.heroAmount, ahead: scene.steps.length };
+              scene.setSelected('e1');
+              // Turned once the pick's frame has been drawn, before the next frame can start the reach.
+              if (turn) {
+                queueMicrotask(() => {
+                  resizedBeforeReach = reachAt === null;
+                  container.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px';
+                  scene.resize();
+                });
+              }
+            }
+          }
+          return render.apply(this, args);
+        };
+        try {
+          scene.setCovered(false);
+          scene.setPlates(players([], 2), 'p0');
+          scene.setHand([{ id: 'e1', type: 'nigiri', variant: 1 }, { id: 'e2', type: 'miso-soup' }, { id: 'e3', type: 'tempura' }]);
+          await wait(() => scene.heldId === 'e1', 'early pick held');
+        } finally {
+          scene.renderer.render = render;
+          setReduced(true);
+          container.style.cssText = 'position:fixed;inset:0';
+          scene.resize();
+        }
+        scene.setSelected(null);
+        scene.setEnabled(false);
+        scene.pointer.copy(pointer);
+        scene.setCovered(wasCovered);
+        scene.setPlates([], ''); scene.setHand([]);
+        await settled();
+        // Nothing queued ahead of the reach at the pick: it starts after the grasp's own short lead-in, well before the
+        // hero would have finished fading (it damps at 4/s and hides under 0.01: about 0.7 s more from 0.16). Both in the
+        // table's own time (a stalled frame advances it by at most MAX_DT). Picked while the hero still shows (at about
+        // 0.1-0.2 here, lower on a slow renderer).
+        const reachDelay = picked && reachAt !== null ? +(reachAt - picked.at).toFixed(3) : null;
+        const fadeLeft = picked ? +(Math.log(picked.heroAmount / 0.01) / 4).toFixed(3) : null;
+        picks[label] = {
+          ok: picked !== null && (laidFirst || (picked.heroAmount > 0 && reachDelay !== null && reachDelay < fadeLeft - 0.1)) && picked.ahead === 0 && gestureFrames > 0 && hiddenGesture === 0 && heroGesture === 0 && (!turn || resizedBeforeReach === true) && reachFrom !== null && reachFrom < 1e-3,
+          pickedAtHero: picked && +picked.heroAmount.toFixed(3), ahead: picked?.ahead, reachDelay, fadeLeft, gestureFrames, hiddenGesture, heroGesture, resizedBeforeReach, reachFrom,
+        };
+      }
+      results.push({
+        name: 'a dish picked as soon as it can be at the first deal is reached for at once, with the sticks shown and the hero gone',
+        ok: picks.still.ok && picks.turned.ok && picks.settled.ok, ...picks,
+      });
+    }
+
+    // While the seat's setting waits for the fading hero: a soup landing on the hidden platter (a resumed match
+    // fast-forwarding its beats) starts no steam, ripple or landing sound; and the sticks, hidden since the lobby and
+    // moved with their rest to the seat, are drawn on it the moment the setting is laid.
+    {
+      scene.setPlates([], ''); scene.setHand([]);
+      await wait(() => scene.heroAmount > 0.999, 'hero back before the hidden soup');
+      const calls = [];
+      const { steam, ripple } = scene.fx;
+      const { sfx } = await import('/src/client/sfx.ts');
+      const play = sfx.play, ownPlay = Object.prototype.hasOwnProperty.call(sfx, 'play');
+      scene.fx.steam = function (...args) { calls.push('steam'); return steam.apply(this, args); };
+      scene.fx.ripple = function (...args) { calls.push('ripple'); return ripple.apply(this, args); };
+      sfx.play = function (name, ...args) { calls.push(`sound ${name}`); return play.call(this, name, ...args); };
+      const sticks = scene.scene.getObjectByName('own-chopsticks');
+      let hiddenAtLanding = null, firstShown = null;
+      const render = scene.renderer.render;
+      scene.renderer.render = function (...args) {
+        if (firstShown === null && sticks.visible && !scene.idle()) {
+          firstShown = +rigOffRest().toFixed(4);
+        }
+        return render.apply(this, args);
+      };
+      // A phone's window, whatever the browser's; a couple of frames for the container's own resize to land.
+      container.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px';
+      scene.resize();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      setReduced(false);
+      try {
+        scene.setPlates(players([{ id: 's1', type: 'miso-soup' }], 2), 'p0');
+        await wait(() => scene.ownItems.has('s1') && !scene.idle(), 'soup on the plate');
+        hiddenAtLanding = !scene.ownPlate.visible;
+        scene.land(scene.ownItems.get('s1'));
+
+        await wait(() => scene.ownPlate.visible && firstShown !== null, 'platter laid');
+      } finally {
+        scene.fx.steam = steam;
+        scene.fx.ripple = ripple;
+        if (ownPlay) sfx.play = play;
+        else delete sfx.play;
+        scene.renderer.render = render;
+        setReduced(true);
+        container.style.cssText = 'position:fixed;inset:0';
+        scene.resize();
+      }
+      scene.setPlates([], ''); scene.setHand([]);
+      await settled();
+      results.push({
+        name: 'while the setting waits for the hero a landing soup starts no steam or sound, and the sticks then show on their rest',
+        ok: hiddenAtLanding === true && calls.length === 0 && firstShown !== null && firstShown < 1e-3,
+        hiddenAtLanding, calls: calls.join(), firstShown,
+      });
+    }
+
+    // The window changes while the hero still fades out at the first deal: a phone turned before the table's first
+    // seated frame (the platter then grows with the resumed match's dishes), or a desktop window nudged by a pixel
+    // mid-glide. The hero belonged to the view before and goes at once, the seat's setting is laid, and from the first
+    // frame after the change the camera and lens are where they come to rest (nothing eases in from the old view, with
+    // the platter or its dishes off screen), and the chopsticks lie on their rest (moved with the grown platter).
+    {
+      const changed = {};
+      // The nudge comes from a landing framed beside a form (an offset, zoomed view), which the seat's framing replaces.
+      for (const [label, from, to, frames, form] of [
+        ['turn', 'width:844px;height:390px', 'width:390px;height:844px', 0, false],
+        ['nudge', 'width:1440px;height:900px', 'width:1439px;height:900px', 3, true],
+      ]) {
+        scene.setPlates([], ''); scene.setHand([]);
+        container.style.cssText = `position:fixed;left:0;top:0;${from}`;
+        scene.resize();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const box = scene.renderer.domElement.getBoundingClientRect();
+        scene.setLandingOverlay(form ? { top: box.top + box.height * 0.12, formLeft: box.left + box.width * 0.55, formTop: box.top + box.height * 0.12 } : null);
+        await wait(() => scene.heroAmount > 0.999, 'hero back before the change');
+        await wait(() => !form || !scene.landingView.equals(new THREE.Vector3(0, 0, 1)), 'landing framed beside the form');
+        setReduced(false);
+        let first = null;
+        const render = scene.renderer.render;
+        try {
+          const plate = Array.from({ length: 9 }, (_, i) => ({ id: `t${i}`, type: ['nigiri', 'tempura', 'maki-roll', 'dumpling', 'eel', 'tofu', 'sashimi', 'onigiri', 'temaki'][i], variant: i === 0 ? 1 : i === 2 ? 2 : i === 7 ? 1 : undefined }));
+          scene.setPlates(players(plate, 2, [{ id: 'tk1', type: 'pudding' }, { id: 'tk2', type: 'green-tea-ice-cream' }]), 'p0');
+          for (let i = 0; i < frames; i++) await new Promise((r) => requestAnimationFrame(r));
+          const heroBefore = scene.heroGroup.visible;
+          container.style.cssText = `position:fixed;left:0;top:0;${to}`;
+          scene.renderer.render = function (...args) {
+            if (first === null) {
+              const offScreen = [...scene.ownItems.values()].filter((d) => {
+                const at = d.root.getWorldPosition(new THREE.Vector3()).project(scene.camera);
+                return at.x < -1 || at.x > 1 || at.y < -1 || at.y > 1;
+              }).map((d) => d.id);
+              // The platter's rim too: its world box's corners left and right of the screen's edges.
+              const rim = new THREE.Box3().setFromObject(scene.ownPlateMesh);
+              let rimX = 0;
+              for (const x of [rim.min.x, rim.max.x]) for (const y of [rim.min.y, rim.max.y]) for (const z of [rim.min.z, rim.max.z]) {
+                rimX = Math.max(rimX, Math.abs(new THREE.Vector3(x, y, z).project(scene.camera).x));
+              }
+              if (rimX > 1) offScreen.push(`rim ${rimX.toFixed(3)}`);
+              first = { heroBefore, hero: scene.heroGroup.visible, laid: scene.ownPlate.visible, dishes: scene.ownItems.size, camPos: scene.camPos.clone(), fov: scene.camera.fov, offScreen, view: scene.landingView.clone(), sticksOff: +rigOffRest().toFixed(4) };
+            }
+            return render.apply(this, args);
+          };
+          scene.resize();
+          await wait(() => first !== null, 'first frame after the change');
+          scene.renderer.render = render;
+          await new Promise((r) => setTimeout(r, 1500));
+        } finally {
+          scene.renderer.render = render;
+          setReduced(true);
+        }
+        changed[label] = {
+          heroBefore: first.heroBefore, hero: first.hero, laid: first.laid, dishes: first.dishes, offScreen: first.offScreen,
+          drift: +first.camPos.distanceTo(scene.camPos).toFixed(4), lensLeft: +Math.abs(first.fov - scene.camera.fov).toFixed(3),
+          framingLeft: +first.view.distanceTo(scene.landingView).toFixed(4), sticksOff: first.sticksOff,
+        };
+        scene.setLandingOverlay(null);
+      }
+      // The other way round: resized on the landing, then dealt before the next frame. The deal glides as ever (the
+      // resize reframed the landing it left): on its first seated frame the hero still shows and the camera is on its way.
+      {
+        scene.setPlates([], ''); scene.setHand([]);
+        container.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px';
+        scene.resize();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await wait(() => scene.heroAmount > 0.999, 'hero back before the resize and deal');
+        setReduced(false);
+        // The stage's own observer reports the same change again a frame later: the glide goes on through it (the hero
+        // still shows and the camera still moves a third of a second of the table's time in, three frames at least).
+        let first = null, tenth = null, seatedFrames = 0, frameAt = null, startedAt = null;
+        const render = scene.renderer.render;
+        scene.renderer.render = function (...args) {
+          if (!scene.idle() && scene.time !== frameAt) {
+            frameAt = scene.time;
+            seatedFrames++;
+            if (first === null) {
+              first = { hero: scene.heroGroup.visible, camPos: scene.camPos.clone() };
+              startedAt = scene.time;
+            }
+            if (tenth === null && seatedFrames >= 3 && scene.time - startedAt >= 0.33) tenth = { hero: scene.heroGroup.visible, camPos: scene.camPos.clone() };
+          }
+          return render.apply(this, args);
+        };
+        try {
+          container.style.cssText = 'position:fixed;left:0;top:0;width:1439px;height:900px';
+          scene.resize();
+          scene.setPlates(players([], 2), 'p0');
+          // (A glide cut short stops the frames early: no such frame then.)
+          await wait(() => tenth !== null, 'a third of a second into the glide', 5000).catch(() => {});
+          scene.renderer.render = render;
+          await new Promise((r) => setTimeout(r, 1500));
+        } finally {
+          scene.renderer.render = render;
+          setReduced(true);
+        }
+        changed.resizedThenDealt = { hero: first.hero, onItsWay: +first.camPos.distanceTo(scene.camPos).toFixed(4), heroAtTenth: tenth?.hero ?? false, onItsWayAtTenth: tenth ? +tenth.camPos.distanceTo(scene.camPos).toFixed(4) : 0 };
+      }
+      // Only the pixel ratio changes mid-glide (the window moved to a display of another scale): the view is the same, so
+      // the glide goes on, the hero still showing a third of a second in.
+      {
+        scene.setPlates([], ''); scene.setHand([]);
+        container.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px';
+        scene.resize();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await wait(() => scene.heroAmount > 0.999, 'hero back before the ratio change');
+        setReduced(false);
+        let later = null, startedAt = null, frameAt = null, seatedFrames = 0;
+        const ratio = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+        const ratioWas = scene.renderer.getPixelRatio();
+        const render = scene.renderer.render;
+        scene.renderer.render = function (...args) {
+          if (!scene.idle() && scene.time !== frameAt) {
+            frameAt = scene.time;
+            seatedFrames++;
+            startedAt ??= scene.time;
+            if (seatedFrames === 3) {
+              queueMicrotask(() => {
+                Object.defineProperty(window, 'devicePixelRatio', { value: ratioWas > 1 ? 1 : 2, configurable: true });
+                scene.resize();
+              });
+            }
+            if (later === null && seatedFrames > 3 && scene.time - startedAt >= 0.33) later = { hero: scene.heroGroup.visible, camPos: scene.camPos.clone(), ratio: scene.renderer.getPixelRatio() };
+          }
+          return render.apply(this, args);
+        };
+        try {
+          scene.setPlates(players([], 2), 'p0');
+          await wait(() => later !== null, 'a third of a second into the glide', 5000).catch(() => {});
+          scene.renderer.render = render;
+          await new Promise((r) => setTimeout(r, 1500));
+        } finally {
+          scene.renderer.render = render;
+          if (ratio) Object.defineProperty(window, 'devicePixelRatio', ratio);
+          else delete window.devicePixelRatio;
+          setReduced(true);
+        }
+        changed.ratioOnly = { ratioWas, ratio: later?.ratio ?? null, hero: later?.hero ?? false, onItsWay: later ? +later.camPos.distanceTo(scene.camPos).toFixed(4) : 0 };
+      }
+      scene.setPlates([], ''); scene.setHand([]);
+      container.style.cssText = 'position:fixed;inset:0';
+      scene.resize();
+      await settled();
+      const good = (c) => c.heroBefore && !c.hero && c.laid && c.dishes === 9 && c.offScreen.length === 0 && c.drift < 0.01 && c.lensLeft < 0.01 && c.framingLeft < 1e-4 && c.sticksOff < 1e-3;
+      results.push({
+        name: 'the window changing while the hero still fades at the first deal: the hero goes, the setting is laid and the view is the new one at once',
+        ok: good(changed.turn) && good(changed.nudge) && changed.resizedThenDealt.hero && changed.resizedThenDealt.onItsWay > 0.05 && changed.resizedThenDealt.heroAtTenth && changed.resizedThenDealt.onItsWayAtTenth > 0.05 &&
+          changed.ratioOnly.ratio !== changed.ratioOnly.ratioWas && changed.ratioOnly.hero && changed.ratioOnly.onItsWay > 0.05, ...changed,
+      });
+    }
+
+    // A pair easing back to its rest after setting a dish down when the window is nudged by a pixel: it eases on (the
+    // rest barely moved), never jumping onto the rest in one frame.
+    {
+      container.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px';
+      scene.resize();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await calm([], [{ id: 'r1', type: 'nigiri', variant: 1 }, { id: 'r2', type: 'tempura' }], 2);
+      scene.setCovered(false);
+      await quiet();
+      scene.setSelected('r1');
+      await quiet();
+      setReduced(false);
+      let nudged = null, step = null, tip = null, maxStep = 0, frameAt = null, frameWas = null, leftAfter = null, took = null, allowed = null;
+      const render = scene.renderer.render;
+      scene.renderer.render = function (...args) {
+        // Once a frame (the post chain draws several passes).
+        if (scene.time === frameAt) return render.apply(this, args);
+        frameWas = frameAt;
+        frameAt = scene.time;
+        const now = scene.stickPose.tip.clone();
+        if (tip) {
+          const moved = now.distanceTo(tip);
+          if (nudged !== null && step === null) {
+            step = +moved.toFixed(4);
+            // Easing, the frame after takes no more of the way home than the ease does in that frame's time (7/s, over
+            // however long the frame was); a jump takes all of it, or most.
+            leftAfter = +poseApart(scene.stickPose, scene.restPose(restPose)).toFixed(4);
+            took = +(1 - leftAfter / nudged).toFixed(4);
+            allowed = +(1 - Math.exp(-7 * (scene.time - frameWas)) + 0.1).toFixed(4);
+          }
+          else if (nudged === null) maxStep = Math.max(maxStep, moved);
+        }
+        tip = now;
+        if (nudged === null && scene.heldId === null && !(scene.stepStarted && scene.steps[0]?.sticks) && poseApart(scene.stickPose, scene.restPose(restPose)) > 0.3) {
+          nudged = +poseApart(scene.stickPose, scene.restPose(restPose)).toFixed(3);
+          queueMicrotask(() => {
+            container.style.width = '1439px';
+            scene.resize();
+          });
+        }
+        return render.apply(this, args);
+      };
+      try {
+        scene.setPlates(players([{ id: 'r1', type: 'nigiri', variant: 1 }], 2), 'p0');
+        scene.setHand([{ id: 'r2', type: 'tempura' }]);
+        await wait(() => step !== null, 'the pair eased back with a nudge', 20000).catch(() => {});
+      } finally {
+        scene.renderer.render = render;
+        setReduced(true);
+        container.style.cssText = 'position:fixed;inset:0';
+        scene.resize();
+      }
+      scene.setPlates([], ''); scene.setHand([]);
+      await settled();
+      results.push({
+        name: 'a pair easing back to its rest goes on easing through a nudged window, not jumping onto the rest',
+        ok: nudged !== null && took !== null && took <= allowed, easingWhenNudged: nudged, leftAfter, took, allowed, step, maxPlaybackStep: +maxStep.toFixed(4),
+      });
+    }
+
+    // The lanterns' shadows keep the food's contact shadows attached (a larger depth or normal offset left bright gaps
+    // under the hero's egg and salmon nigiri): every shadow-casting light keeps a small offset.
+    {
+      const casters = [];
+      scene.scene.traverse((o) => { if (o.isLight && o.castShadow) casters.push({ bias: o.shadow.bias, normalBias: o.shadow.normalBias }); });
+      // And the landing hero's platter (its widest part) takes the shadows its sushi casts.
+      const parts = [];
+      scene.heroDisplay.traverse((o) => { if (o.isMesh) parts.push(o); });
+      const wide = (o) => { const b = new THREE.Box3().setFromObject(o); return (b.max.x - b.min.x) * (b.max.z - b.min.z); };
+      const platter = parts.reduce((a, o) => (wide(o) > wide(a) ? o : a), parts[0]);
+      const foodCasts = parts.filter((o) => o !== platter && o.castShadow).length;
+      results.push({
+        name: "the lanterns' shadows keep the food's contact shadows attached (small offsets; the hero's platter takes them)",
+        ok: casters.length > 0 && casters.every((c) => Math.abs(c.bias) <= 1e-4 && c.normalBias <= 0.005) && !!platter?.receiveShadow && foodCasts > 0,
+        casters, platterReceives: !!platter?.receiveShadow, foodCasts,
+      });
+    }
+
+    // The idle hero shows only while the landing panels leave it room on screen (setLandingOverlay): covered by them, it
+    // fades out on the idle table; given room again, it comes back.
+    {
+      const hero = scene.heroGroup;
+      scene.setPlates([], ''); scene.setHand([]);
+      await wait(() => scene.heroAmount > 0.999, 'hero back before the landing check');
+      // Panels covering the whole screen: no room above or beside them.
+      scene.setLandingOverlay({ top: window.innerHeight, formLeft: 0, formTop: 0 });
+      await wait(() => !hero.visible, 'hero gone behind the landing panels');
+      const hidden = !hero.visible && scene.heroAmount === 0;
+      scene.setLandingOverlay(null);
+      await wait(() => scene.heroAmount > 0.999, 'hero back with room');
+      results.push({ name: 'the idle hero hides while the landing panels leave it no room, and comes back with room', ok: hidden && hero.visible, hidden });
+      // The view moves the platter into the room the panels leave: left of a form over the right part of a wide screen,
+      // below the header band; above a form across the bottom of a phone. Its on-screen box, from the display's world
+      // bounds, clears both.
+      // The hero display's on-screen box, from its world bounds.
+      const heroScreen = (box) => {
+        const world = new THREE.Box3().setFromObject(scene.heroDisplay);
+        const screen = new THREE.Box2(), corner = new THREE.Vector3();
+        for (const x of [world.min.x, world.max.x]) for (const y of [world.min.y, world.max.y]) for (const z of [world.min.z, world.max.z]) {
+          corner.set(x, y, z).project(scene.camera);
+          screen.expandByPoint(new THREE.Vector2(box.left + (1 + corner.x) * box.width / 2, box.top + (1 - corner.y) * box.height / 2));
+        }
+        return screen;
+      };
+      // Wholly inside the room the panels leave: on screen, below the band, and left of the form or above it.
+      const inRoom = (screen, box, overlay) => {
+        const right = overlay.formTop > overlay.top + 1 ? box.right : overlay.formLeft;
+        const bottom = overlay.formTop > overlay.top + 1 ? overlay.formTop : box.bottom;
+        return { inside: screen.min.x >= box.left - 1 && screen.max.x <= right + 1 && screen.min.y >= overlay.top - 1 && screen.max.y <= bottom + 1, right, bottom };
+      };
+      const fitIn = async (size, place) => {
+        container.style.cssText = size;
+        scene.resize();
+        await settled();
+        const box = scene.renderer.domElement.getBoundingClientRect();
+        const overlay = place(box);
+        scene.setLandingOverlay(overlay);
+        await settled();
+        // Shown there (fully, not hidden or faded because a form is present)...
+        const fitted = hero.visible && scene.heroAmount > 0.999;
+        const screen = heroScreen(box);
+        scene.setLandingOverlay(null);
+        await settled();
+        // ...and wholly inside the room.
+        const { inside, right, bottom } = inRoom(screen, box, overlay);
+        return {
+          ok: fitted && inside,
+          fitted, left: +screen.min.x.toFixed(1), right: +screen.max.x.toFixed(1), roomRight: +right.toFixed(1),
+          topEdge: +screen.min.y.toFixed(1), band: +overlay.top.toFixed(1), bottom: +screen.max.y.toFixed(1), roomBottom: +bottom.toFixed(1),
+        };
+      };
+      try {
+        const beside = await fitIn('position:fixed;inset:0', (box) => ({ top: box.top + box.height * 0.12, formLeft: box.left + box.width * 0.55, formTop: box.top + box.height * 0.12 }));
+        const above = await fitIn('position:fixed;left:0;top:0;width:390px;height:844px', (box) => ({ top: box.top + box.height * 0.1, formLeft: box.left, formTop: box.top + box.height * 0.55 }));
+        results.push({
+          name: 'beside a landing form, or above one on a phone, the idle hero sits wholly in the room below the header band',
+          ok: beside.ok && above.ok, beside, above,
+        });
+        // A phone turned from landscape to portrait on the landing, the panels re-flowing with it: the first frame drawn
+        // after the turn already shows the hero in the room above the form, not easing in from the landscape view.
+        // In normal motion: reduced motion's fast easing would all but hide a camera left easing. The landing camera
+        // sways for ever then, so the scene never idles: the landscape view gets a while to come to its place instead.
+        setReduced(false);
+        container.style.cssText = 'position:fixed;left:0;top:0;width:844px;height:390px';
+        scene.resize({ top: 39, formLeft: 464, formTop: 39 });
+        await wait(() => scene.heroAmount > 0.999, 'hero shown in landscape');
+        await new Promise((r) => setTimeout(r, 1500));
+        container.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px';
+        const portrait = { top: 84.4, formLeft: 0, formTop: 464.2 };
+        let first = null;
+        const render = scene.renderer.render;
+        scene.renderer.render = function (...args) {
+          if (!first) first = { shown: hero.visible, screen: heroScreen(scene.renderer.domElement.getBoundingClientRect()) };
+          return render.apply(this, args);
+        };
+        try {
+          scene.resize(portrait);
+          await wait(() => first !== null, 'first frame after the turn');
+        } finally { scene.renderer.render = render; }
+        // Then shrunk to where the panels leave it no room (a short window with an error under the form): gone from the
+        // first frame after, not drawn over the form while fading out.
+        await wait(() => scene.heroAmount > 0.999, 'hero shown before the squeeze');
+        let squeezed = null;
+        scene.renderer.render = function (...args) {
+          if (squeezed === null) squeezed = hero.visible;
+          return render.apply(this, args);
+        };
+        try {
+          container.style.cssText = 'position:fixed;left:0;top:0;width:320px;height:285px';
+          scene.resize({ top: 40, formLeft: 0, formTop: 72 });
+          await wait(() => squeezed !== null, 'first frame after the squeeze');
+        } finally {
+          scene.renderer.render = render;
+          setReduced(true);
+        }
+        scene.setLandingOverlay(null);
+        container.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px';
+        scene.resize();
+        await settled();
+        const turned = inRoom(first.screen, { left: 0, top: 0, right: 390, bottom: 844 }, portrait);
+        results.push({
+          name: 'turned to portrait on the landing, the very first frame shows the hero in the room above the form; squeezed out of room, it is gone at once',
+          ok: first.shown && turned.inside && squeezed === false,
+          squeezedShown: squeezed, shown: first.shown, left: +first.screen.min.x.toFixed(1), right: +first.screen.max.x.toFixed(1), topEdge: +first.screen.min.y.toFixed(1), bottom: +first.screen.max.y.toFixed(1), roomBottom: turned.bottom,
+        });
+      } finally {
+        container.style.cssText = 'position:fixed;inset:0';
+        scene.resize();
+        await settled();
+      }
+    }
+
+    // The app itself tells the table where its landing panels are: the real landing page (in a frame of its own) hands
+    // the table its form's bounds, and again when the form moves.
+    {
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'position:fixed;left:0;top:0;width:1280px;height:800px;border:0;visibility:hidden';
+      frame.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="app"></div>
+        <script type="module">
+          // The table's module exactly as the app imports it (the dev server may stamp its URL after an edit).
+          const served = await (await fetch(${JSON.stringify(appPath)})).text();
+          const { SushiScene } = await import(served.match(/from\\s*["']([^"']*\\/scene\\.ts[^"']*)["']/)[1]);
+          const set = SushiScene.prototype.setLandingOverlay;
+          const resize = SushiScene.prototype.resize;
+          window.overlays = [];
+          window.resized = [];
+          SushiScene.prototype.setLandingOverlay = function (overlay) { window.overlays.push(overlay); return set.call(this, overlay); };
+          // Each resize's bounds with the form's as they are at that moment (a transition may still be moving it).
+          SushiScene.prototype.resize = function (...args) {
+            window.resized.push({ overlay: args.length ? args[0] : 'kept', form: document.querySelector('#entry-form')?.getBoundingClientRect().toJSON() });
+            return resize.apply(this, args);
+          };
+          await import(${JSON.stringify(appPath)});
+        </script></body></html>`;
+      let told = null;
+      try {
+        document.body.append(frame);
+        const app = () => frame.contentWindow;
+        const formBox = () => app()?.document.querySelector('#entry-form')?.getBoundingClientRect();
+        const barBottom = () => app()?.document.querySelector('.topbar')?.getBoundingClientRect().bottom;
+        // The form's corner, and a header band from below the toolbar, and below the headline while it shows, ending above
+        // the form's foot (beside a wide form the heading may reach below the form's top).
+        const fits = (overlay) => {
+          const box = formBox(), bar = barBottom();
+          // The headline shows unless the form covers it (judged from the boxes, not from what the app chose).
+          const heading = app()?.document.querySelector('.hero-copy h1');
+          const h = heading?.getBoundingClientRect();
+          const covered = !!h && h.left + Math.max(h.width, heading.scrollWidth) > box.left && h.left < box.right && h.bottom > box.top && h.top < box.bottom;
+          if (heading && covered !== (app().getComputedStyle(heading).opacity === '0')) return false;
+          const headline = heading && !covered ? h.bottom : -Infinity;
+          return !!overlay && typeof overlay === 'object' && !!box && bar !== undefined && Math.abs(overlay.formLeft - box.left) < 1 &&
+            Math.abs(overlay.formTop - box.top) < 1 && overlay.top >= Math.max(bar, headline) - 1 && overlay.top < box.bottom - 1;
+        };
+        const matches = () => fits(app()?.overlays?.at(-1));
+        await wait(() => matches(), 'the landing page tells the table its form', 30000).catch(() => {});
+        const first = matches();
+        // The frame narrows to a phone: the form moves under the heading, and the table is told again, the resize itself
+        // already carrying the new bounds (its first frame lays the view out for them).
+        const resizes = app()?.resized?.length ?? 0;
+        frame.style.width = '390px'; frame.style.height = '844px';
+        await wait(() => matches() && app().overlays.at(-1).formLeft < 50 && app().resized.length > resizes, 'told again after the form moved', 10000).catch(() => {});
+        const resizedWith = app()?.resized?.[resizes];
+        const again = matches();
+        const freshOnResize = !!resizedWith && typeof resizedWith.overlay === 'object' && !!resizedWith.overlay && !!resizedWith.form &&
+          Math.abs(resizedWith.overlay.formLeft - resizedWith.form.left) < 1 && Math.abs(resizedWith.overlay.formTop - resizedWith.form.top) < 1 && resizedWith.overlay.formLeft < 50;
+        // The heading grows at the same window size (as a longer line would): the header band reaches lower, and the table
+        // is told by the panels' own resize, not the window's.
+        const heading = app()?.document.querySelector('.hero-copy h1');
+        const before = app()?.overlays?.at(-1);
+        if (heading) heading.style.paddingBottom = '80px';
+        const reflow = () => matches() && app().overlays.at(-1) !== before && app().overlays.at(-1).top > (before?.top ?? 0) + 40;
+        await wait(reflow, 'told after the panels changed', 10000).catch(() => {});
+        const reflowed = reflow();
+        // The form itself grows at the same size (an error line under it): the table is told of its new bounds.
+        const form = app()?.document.querySelector('#entry-form');
+        const formWas = formBox();
+        const formOverlays = app()?.overlays?.length ?? 0;
+        if (form) form.style.paddingBottom = '60px';
+        const formTold = () => matches() && app().overlays.length > formOverlays && formBox()?.height > (formWas?.height ?? 0) + 40;
+        await wait(formTold, 'told after the form grew', 10000).catch(() => {});
+        const grown = formTold();
+        // A short phone window with the grown form: the form covers the headline, which hides (the band starts below
+        // the toolbar).
+        frame.style.width = '320px'; frame.style.height = '390px';
+        const headingCovered = () => {
+          const h = app()?.document.querySelector('.hero-copy h1')?.getBoundingClientRect(), f = formBox();
+          return !!h && !!f && h.bottom > f.top && h.top < f.bottom && h.right > f.left && h.left < f.right;
+        };
+        await wait(() => matches() && headingCovered(), 'told at the short window', 10000).catch(() => {});
+        const short = { covered: headingCovered(), told: matches() };
+        told = { first, again, reflowed, formTold: grown, short, freshOnResize, calls: app()?.overlays?.length ?? 0, last: app()?.overlays?.at(-1) ?? null, resizedWith: resizedWith ?? null };
+      } finally {
+        frame.remove();
+      }
+      results.push({ name: "the landing page tells the table where its form is, and again when it moves", ok: told.first && told.again && told.reflowed && told.formTold && told.short.covered && told.short.told && told.freshOnResize, ...told });
+    }
+
+    // Sitting down from the landing eases the framing a form gave it and the lens with the camera's glide: on the first
+    // seated frame neither has jumped to the seat's yet (the hero is still fading then). The framing at full size with a
+    // form over the right part (it moves and zooms the view there); the lens in a short landscape window, where the
+    // seat's differs from the landing's.
+    {
+      // How far the landing view is from the plain one.
+      const off = () => Math.abs(scene.landingView.x) + Math.abs(scene.landingView.y) + Math.abs(1 - scene.landingView.z);
+      const sitDown = async (size, form) => {
+        container.style.cssText = size;
+        scene.resize();
+        scene.setPlates([], ''); scene.setHand([]);
+        const box = scene.renderer.domElement.getBoundingClientRect();
+        scene.setLandingOverlay(form ? { top: box.top + box.height * 0.12, formLeft: box.left + box.width * 0.55, formTop: box.top + box.height * 0.12 } : null);
+        // A frame or two first: the camera only starts moving once a frame has seen the new framing.
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await wait(() => scene.heroAmount > 0.999 && !scene.cameraMoving, 'landing framed');
+        const framed = { off: off(), fov: scene.camera.fov };
+        let first = null;
+        // Every frame whose projection (framing or lens) changed reports the look again, its last step too: the
+        // private-tray redaction follows the drawn centre ray.
+        let reported = false, unreported = 0;
+        const view = () => [scene.landingView.x, scene.landingView.y, scene.landingView.z, scene.camera.fov].join();
+        let projection = view();
+        // The drawn projection is the one the lens and the landing framing give on every frame (no stale projection
+        // matrix, no offset left behind), rebuilt here from them as applyLandingView sets it.
+        const expected = new THREE.PerspectiveCamera();
+        const rebuild = () => {
+          expected.copy(scene.camera);
+          const v = scene.landingView, aspect = scene.camera.aspect;
+          if (v.x === 0 && v.y === 0 && v.z === 1) expected.clearViewOffset();
+          else expected.setViewOffset(aspect, 1, v.x * aspect, v.y, aspect / v.z, 1 / v.z);
+          expected.updateProjectionMatrix();
+          return expected;
+        };
+        // Each look report aims along the ray through the drawn centre dot, also while the framing is off centre (where
+        // the camera's forward axis points elsewhere), and tells the table what the view along that ray is on: a report
+        // judged along the forward axis could call the private tray something else and share the pitch. The expected
+        // answer is the table's own judgement for a camera looking straight along the drawn ray. The seat looks down by
+        // 0.2 from the first seated frame, so that during the glide the two rays disagree about the tray (about 15 reports
+        // at 1440x900 at 60 Hz).
+        let staleLens = 0, offCentre = 0, misaimed = 0, trayApart = 0, leaked = 0, lastOnTray = null;
+        const caster = new THREE.Raycaster(), forward = new THREE.Vector3(), eye = new THREE.Vector3();
+        const centre = new THREE.Vector2(0, 0);
+        const onLook = scene.options.onLook;
+        scene.options.onLook = (look, at, onTray) => { lastOnTray = onTray; };
+        const render = scene.renderer.render;
+        const report = scene.reportLook;
+        const along = new THREE.PerspectiveCamera();
+        const judged = (origin, direction) => {
+          along.copy(scene.camera);
+          along.clearViewOffset();
+          along.position.copy(origin);
+          along.lookAt(origin.clone().add(direction));
+          along.updateMatrixWorld();
+          const camera = scene.camera;
+          scene.camera = along;
+          try { report.call(scene); } finally { scene.camera = camera; }
+          return lastOnTray;
+        };
+        scene.reportLook = function (...args) {
+          reported = true;
+          const out = report.apply(this, args);
+          const told = lastOnTray;
+          caster.setFromCamera(centre, rebuild());
+          scene.camera.getWorldDirection(forward);
+          scene.camera.getWorldPosition(eye);
+          if (caster.ray.direction.angleTo(forward) > 1e-3) offCentre++;
+          if (scene.lookRay.direction.angleTo(caster.ray.direction) > 1e-4 || scene.lookRay.origin.distanceTo(caster.ray.origin) > 1e-4) misaimed++;
+          const drawn = judged(caster.ray.origin.clone(), caster.ray.direction.clone());
+          if (told !== drawn) leaked++;
+          if (drawn !== judged(eye.clone(), forward.clone())) trayApart++;
+          lastOnTray = told;
+          return out;
+        };
+        // Seated, each frame takes off at most a share of what is left of the framing and of the lens (an eased step
+        // removes at most about half at the longest frame step), never the rest in one jump; the last hundredth may snap.
+        let left = null, jumps = 0;
+        // The camera's place and aim point too, per seated frame from the landing's (judged once it has come to rest).
+        const path = [{ pos: scene.camPos.clone(), look: scene.camLook.clone() }];
+        scene.renderer.render = function (...args) {
+          if (!scene.idle()) {
+            const now = { off: off(), fov: Math.abs(scene.camera.fov - scene.layout.fov) };
+            // The first seated frame steps from the landing's framing and lens.
+            const was = left ?? { off: framed.off, fov: Math.abs(framed.fov - scene.layout.fov) };
+            if ((was.off > 0.01 && now.off < 0.4 * was.off) || (was.fov > 0.05 && now.fov < 0.4 * was.fov)) jumps++;
+            left = now;
+            path.push({ pos: scene.camPos.clone(), look: scene.camLook.clone() });
+          }
+          if (!first && !scene.idle()) {
+            first = { off: off(), fov: scene.camera.fov, seatFov: scene.layout.fov };
+            scene.turn({ yaw: 0, pitch: -0.2 });
+          }
+          const now = view();
+          if (now !== projection && !reported) unreported++;
+          projection = now;
+          reported = false;
+          if (!rebuild().projectionMatrix.equals(scene.camera.projectionMatrix)) staleLens++;
+          return render.apply(this, args);
+        };
+        try {
+          scene.setPlates(players([], 2), 'p0');
+          await wait(() => first !== null, 'first seated frame');
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          await wait(() => !scene.cameraMoving, 'seated camera at rest');
+        } finally {
+          scene.renderer.render = render;
+          scene.reportLook = report;
+          scene.options.onLook = onLook;
+        }
+        // No frame takes more than 60% of what is left of the camera's way or of its aim point's either.
+        const end = path.at(-1);
+        for (let i = 1; i < path.length; i++) {
+          for (const key of ['pos', 'look']) {
+            const was = path[i - 1][key].distanceTo(end[key]), now = path[i][key].distanceTo(end[key]);
+            if (was > 0.01 && now < 0.4 * was) jumps++;
+          }
+        }
+        const rested = off() === 0 && scene.camera.fov === scene.layout.fov && unreported === 0 && staleLens === 0 && misaimed === 0 && leaked === 0 && jumps === 0;
+        scene.setLandingOverlay(null);
+        scene.setPlates([], '');
+        return { framed, first, rested, unreported, staleLens, offCentre, misaimed, trayApart, leaked, jumps };
+      };
+      setReduced(false);
+      try {
+        // A fixed desktop size, whatever the browser's window: the look-down below makes the two rays disagree there.
+        const framing = await sitDown('position:fixed;left:0;top:0;width:1440px;height:900px', true);
+        const lens = await sitDown('position:fixed;left:0;top:0;width:640px;height:320px', false);
+        const framingEases = framing.framed.off > 0.05 && framing.first.off > 0.01 && framing.offCentre > 0 && framing.trayApart > 0 && framing.rested;
+        const lensDiffers = Math.abs(lens.framed.fov - lens.first.seatFov) > 0.5;
+        const lensEases = lensDiffers && Math.abs(lens.first.fov - lens.first.seatFov) > 0.05 && lens.rested;
+        results.push({
+          name: 'sitting down from the landing eases its framing and the lens with the glide',
+          ok: framingEases && lensEases,
+          framing: { unreported: framing.unreported, staleLens: framing.staleLens, offCentre: framing.offCentre, misaimed: framing.misaimed, trayApart: framing.trayApart, leaked: framing.leaked, jumps: framing.jumps },
+          lens: { unreported: lens.unreported, staleLens: lens.staleLens, misaimed: lens.misaimed, leaked: lens.leaked, jumps: lens.jumps },
+          framedOff: +framing.framed.off.toFixed(3), firstOff: +framing.first.off.toFixed(3), landingFov: +lens.framed.fov.toFixed(2), firstFov: +lens.first.fov.toFixed(2), seatFov: +lens.first.seatFov.toFixed(2),
+        });
+      } finally {
+        setReduced(true);
+        container.style.cssText = 'position:fixed;inset:0';
+        scene.resize();
+        await settled();
+      }
     }
 
     // renderer.info counts a geometry from its first draw: each pass also records what it first drew (three.js listens
@@ -1764,7 +2509,8 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts') {
       // Reframing moves the camera without a turn (a narrow window pulls it back): the table is told again who the
       // view centre rests on now.
       const aimed = reports.length;
-      container.style.width = '320px';
+      // Narrower than it is now (a resize to the same width changes nothing).
+      container.style.width = container.clientWidth === 320 ? '300px' : '320px';
       scene.resize();
       await quiet();
       await wait(() => !scene.cameraMoving, 'camera reframed');

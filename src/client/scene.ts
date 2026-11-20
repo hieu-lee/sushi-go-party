@@ -248,6 +248,8 @@ function pathAt(sIn: number, offset = 0): PathPoint {
 
 const AXIS_X = new THREE.Vector3(1, 0, 0);
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
+/** The centre of the view in normalised device coordinates (where the look dot sits). */
+const SCREEN_CENTRE = new THREE.Vector2(0, 0);
 /** A view centred within this angle (radians) of an opponent's buddy is looking at that player. */
 const GAZE_CONE = 0.2;
 /** The own tray's extent in its own frame, with room for the dome and a lifted dish: the view centre there is private. */
@@ -455,6 +457,11 @@ export class SushiScene {
   /** A seat buddy is still turning towards its look (or its speaker easing): frames continue. */
   private buddiesMoving = false;
   private ownPlate!: THREE.Group;
+  /**
+   * What lies at the own seat, each with whether it shows only once seated (see showOwnPlate): the platter, the mat and
+   * the fittings; the rest, the chopsticks, the teacup and the soy dish also show on the idle table.
+   */
+  private readonly ownSetting: [THREE.Object3D, boolean][] = [];
   private ownPlateMesh!: THREE.Mesh;
   private readonly ownItems = new Map<string, Dish>();
   private ownPlayedIds = new Set<string>();
@@ -578,8 +585,8 @@ export class SushiScene {
     this.buildDecor();
 
     this.bindEvents();
+    // Places the camera too (the table starts idle).
     this.resize();
-    this.applyCamera(1);
     copyPose(this.stickPose, this.restPose(this.stickGoal));
     // The first frame would link every program of the room in one long task (seconds on a cold shader cache), and the
     // page cannot paint its UI before that frame ends. Linking in parallel first keeps the main thread free meanwhile.
@@ -687,8 +694,12 @@ export class SushiScene {
 
   /** Public played dishes and kept desserts for every seat, in seating order. `selfId` is the local player. */
   setPlates(players: ScenePlayer[], selfId: string): void {
+    const wasIdle = this.idle();
     this.players = players.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, played: p.played.map((c) => ({ ...c })), desserts: (p.desserts ?? []).map((c) => ({ id: c.id, type: c.type, variant: c.variant })) }));
     this.selfId = selfId;
+    // The landing fit only applies to the idle table: measured again as soon as the table empties or fills, not when a
+    // frame next notices (a game left before its first frame would otherwise keep the fit measured while seated).
+    if (this.idle() !== wasIdle) this.fitLandingView();
     if (players.length === 0) this.tableCleared = true;
     this.pendingPlates = true;
     this.requestFrame();
@@ -748,16 +759,43 @@ export class SushiScene {
     const w = Math.max(1, this.container.clientWidth || window.innerWidth);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     const coarse = window.matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse || w < 820 ? 1.5 : 1.75));
-    this.renderer.setSize(w, h, false);
-    this.post?.setSize(w, h, this.renderer.getPixelRatio());
+    const ratio = Math.min(window.devicePixelRatio || 1, coarse || w < 820 ? 1.5 : 1.75);
+    if (ratio !== this.renderer.getPixelRatio() || `${w}x${h}` !== this.sizedAs) {
+      this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(w, h, false);
+      this.post?.setSize(w, h, ratio);
+    }
+    // The same size again (the window's handler and the stage's observer both report one change, or only the pixel
+    // ratio changed: the view is the same): nothing jumped, so nothing is reframed (a glide begun since goes on); only
+    // the landing panels' bounds are taken.
+    if (`${w}x${h}` === this.sizedAs) {
+      this.setLandingOverlay(overlay);
+      return;
+    }
+    this.sizedAs = `${w}x${h}`;
     this.camera.aspect = w / h;
+    // The layout is computed for the table as it is now: updateCamera then knows whether it still has to switch it.
+    this.wasIdle = this.idle();
     this.layout = this.computeLayout();
-    this.camera.fov = this.layout.fov;
+    // The new aspect applies at once; the lens follows the new layout with the camera (below).
     this.camera.updateProjectionMatrix();
+    // A pair lying on its rest goes with it (a reach starting before the next frame sets off from the moved rest); one
+    // still easing back to it (after setting a dish down) eases on to the new place.
+    this.restingAtResize ||= this.sticksOnRest();
     this.placeOwnPlate();
+    if (this.restingAtResize) this.restSticks();
     this.landingOverlay = overlay;
     this.fitLandingView();
+    // The view itself jumped (a rotation, a resized window, a browser bar): the lens, the camera and the landing framing
+    // take the new layout at once, as the platter and the hero's size do, rather than easing from the old one through
+    // views that put the hero or the seat's dishes off screen or behind the panels; the next frame does so again once the
+    // table has caught up with a pending view (its platter may grow then), and the look is reported from the new view. A
+    // glide under way ends there. A hero left no room by the panels, or still fading out at the seat (it belonged to the
+    // view before), goes at once.
+    this.applyCamera(1);
+    this.reframe = true;
+    this.lookDirty = true;
+    if (this.heroAmount > 0 && (!this.idle() || !this.landingFits)) this.clearHero();
     this.shadowsStale = true;
     this.requestFrame();
   }
@@ -947,6 +985,9 @@ export class SushiScene {
         this.steps.splice(0, 1, ...step.expand());
         continue;
       }
+      // A chopstick gesture never runs while the seat's setting, the sticks included, waits for the fading hero (see
+      // showOwnPlate): the hero, all but gone by the time a dish can be picked, leaves at once.
+      if (!this.stepStarted && step.sticks && !this.idle() && !this.ownPlate.visible) this.clearHero();
       if (!this.stepStarted) {
         step.start?.();
         this.stepStarted = true;
@@ -1120,6 +1161,7 @@ export class SushiScene {
     b.flush(fittings);
     fittings.position.y = COUNTER_Y;
     this.scene.add(fittings);
+    this.ownSetting.push([this.ownPlate, true], [mat, true], [fittings, true], [rest, false], [this.sticks.root, false], [tea, false], [soy, false]);
   }
 
   /**
@@ -1164,7 +1206,7 @@ export class SushiScene {
   private ownMatUv: Float32Array | null = null;
   private readonly footprints = new Map<string, { minX: number; maxX: number; minZ: number; maxZ: number }>();
 
-  /** Exact plan extents of the current own platter (head, arm and hips included) rotated by `yaw`, centre-relative. */
+  /** Exact plan extents of the current own platter (its rim included) rotated by `yaw`, centre-relative. */
   private platterFootprint(yaw: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
     const g = this.ownPlateMesh.geometry;
     const key = `${g.uuid}:${yaw}`;
@@ -1271,7 +1313,6 @@ export class SushiScene {
       const scaleZ = (matFront - matBack) / OWN_MAT_DEPTH;
       mat.position.set(0, MAT_Y, (matBack + matFront) / 2);
       mat.scale.z = scaleZ;
-      mat.visible = seated;
       // Keep the woven slats at their printed density on a longer mat.
       const uv = mat.geometry.getAttribute('uv');
       if (this.ownMatUv) for (let i = 0; i < uv.count; i++) uv.setY(i, (this.ownMatUv[i * 2 + 1] ?? 0) * scaleZ);
@@ -1280,7 +1321,6 @@ export class SushiScene {
     const fittings = this.scene.getObjectByName('own-fittings');
     if (fittings) {
       fittings.position.z = matBack - 0.045;
-      fittings.visible = seated;
     }
     const rest = this.scene.getObjectByName('chopstick-rest');
     if (rest) {
@@ -1301,7 +1341,9 @@ export class SushiScene {
       const soyX = soyZ - SOY_R < restZ + REST_HALF_Z ? Math.max(restAt.x + 0.25, restX + REST_HALF_X + SOY_R) : restAt.x + 0.25;
       soy.position.set(soyX, onMat(soyZ, SOY_R) ? MAT_TOP : COUNTER_Y, soyZ);
     }
-    if (this.heroDisplay) {
+    // The landing's size for the hero; seated, a hero still fading out keeps the size it left with (a rotation then would
+    // pop it).
+    if (this.heroDisplay && !seated) {
       const blend = this.portraitLandingBlend();
       this.heroDisplay.scale.setScalar(blend === null ? 1 : THREE.MathUtils.lerp(0.54, 0.74, blend));
     }
@@ -1858,7 +1900,6 @@ export class SushiScene {
     });
     for (const id of [...this.seats.keys()]) if (!keep.has(id)) this.removeSeat(id);
     this.lookDirty = true;
-    this.ownPlate.visible = n > 0;
     this.placeOwnPlate();
   }
 
@@ -2831,7 +2872,9 @@ export class SushiScene {
    * own cloche is lifted and staying up. Effects end as soon as this turns false, so nothing shows through a dome.
    */
   private fxVisible(d: Dish): boolean {
-    if (d.root.parent === null || d.food.parent !== d.holder || !d.holder.visible) return false;
+    if (d.root.parent === null || d.food.parent !== d.holder) return false;
+    // Hidden anywhere up the graph (the own platter waits for the fading hero, see showOwnPlate): not drawn, so no fx.
+    for (let o: THREE.Object3D | null = d.holder; o; o = o.parent) if (!o.visible) return false;
     if (d.plate === null) return !d.leaving;
     const own = this.ownTray();
     return own !== undefined && own.domeTarget === 1 && own.domeOpen > DOME_FX_OPEN;
@@ -3244,6 +3287,12 @@ export class SushiScene {
    * follow its beat; otherwise they hold the selected dish or drift back to the rest.
    */
   private updateChopsticks(dt: number): void {
+    // Hidden until the seat's setting is laid (see showOwnPlate; their first beat lays it), the pair lies on its rest,
+    // wherever a resize moves that meanwhile.
+    if (!this.idle() && !this.ownPlate.visible) {
+      this.sticks.apply(this.restPose(this.stickPose));
+      return;
+    }
     const current = this.steps[0];
     const gesture = current && this.stepStarted ? current.sticks : undefined;
     if (current && !this.stepStarted) {
@@ -3341,6 +3390,35 @@ export class SushiScene {
     copyPose(this.heldPose, this.gripPose(d, false, 0, this.stickGoal));
   }
 
+  /**
+   * The seat's setting (the platter and what lies around it at a game) takes the place where the landing hero stands:
+   * it is laid once the fading hero has gone, so the two never show through each other at the first deal. The idle
+   * table keeps its rest, chopsticks, teacup and soy dish.
+   */
+  private showOwnPlate(): void {
+    const idle = this.idle();
+    const laid = !idle && this.heroAmount === 0;
+    for (const [object, seatedOnly] of this.ownSetting) {
+      const visible = seatedOnly ? laid : idle || laid;
+      if (object.visible === visible) continue;
+      object.visible = visible;
+      this.shadowsStale = true;
+    }
+  }
+
+  /**
+   * End the landing hero's fade now and lay the seat's setting, the hidden pair on its rest as it is now (a resize may
+   * have moved it since the last frame posed them), so a reach starting next starts there.
+   */
+  private clearHero(): void {
+    this.restPose(this.stickPose);
+    const from = this.heroAmount;
+    this.heroAmount = 0;
+    this.fadeHero(from);
+    this.heroGroup.visible = false;
+    this.showOwnPlate();
+  }
+
   private updateAmbient(dt: number, motion: number): void {
     for (const l of this.lanterns) {
       const ph = Number(l.userData.phase ?? 0);
@@ -3360,6 +3438,7 @@ export class SushiScene {
     // The last hundredth is invisible either way; snapping it ends the fade there.
     if (Math.abs(this.heroAmount - heroGoal) < 0.01) this.heroAmount = heroGoal;
     if (this.heroAmount !== h0) this.fadeHero(h0);
+    this.showOwnPlate();
     this.heroGroup.visible = this.heroAmount > 0;
     if (!this.heroGroup.visible) return;
     this.heroItems.forEach((f) => {
@@ -3494,17 +3573,21 @@ export class SushiScene {
     this.landingTarget.set((center.x - centerX / zoom) / width, (center.y - centerY / zoom) / height, zoom);
   }
 
-  private applyLandingView(blend: number): void {
+  /** Ease the landing framing towards its target; whether it changed (and so rebuilt the projection). */
+  private applyLandingView(blend: number): boolean {
     const view = this.landingView, target = this.landingTarget;
-    if (view.equals(target)) return;
+    if (view.equals(target)) return false;
     view.lerp(target, blend);
     if (view.distanceToSquared(target) < 1e-8) view.copy(target);
-    else this.cameraMoving = true;
+    // The projection changed this frame, the last step too: the look is reported again (reportLook follows the drawn
+    // centre ray, which the tray redaction relies on).
+    this.cameraMoving = true;
     if (view.x === 0 && view.y === 0 && view.z === 1) this.camera.clearViewOffset();
     else {
       const aspect = this.camera.aspect;
       this.camera.setViewOffset(aspect, 1, view.x * aspect, view.y, aspect / view.z, 1 / view.z);
     }
+    return true;
   }
 
   private computeLayout(): Layout {
@@ -3584,7 +3667,14 @@ export class SushiScene {
   private applyCamera(blend: number): void {
     const L = this.layout;
     const dist = this.layoutDistance();
-    this.applyLandingView(blend);
+    const lens = this.camera.fov !== L.fov;
+    if (lens) {
+      const fov = THREE.MathUtils.lerp(this.camera.fov, L.fov, blend);
+      this.camera.fov = Math.abs(fov - L.fov) < 1e-3 ? L.fov : fov;
+      this.cameraMoving = true;
+    }
+    // A framing step rebuilds the projection (with the new lens too); a lens step alone rebuilds it here.
+    if (!this.applyLandingView(blend) && lens) this.camera.updateProjectionMatrix();
     const pos = new THREE.Vector3(L.target.x + this.parallax.x * 0.25, L.target.y + Math.sin(L.pitch) * dist + this.parallax.y * 0.12, L.target.z + Math.cos(L.pitch) * dist);
     if (this.camPos.distanceToSquared(pos) > 1e-7 || this.camLook.distanceToSquared(L.target) > 1e-7) this.cameraMoving = true;
     this.camPos.lerp(pos, blend);
@@ -3606,7 +3696,8 @@ export class SushiScene {
    * third row of dishes is never hidden under the seat bar. Returns `dist` unchanged when idle or when it already fits.
    */
   private frameDistance(dist: number): number {
-    if (this.idle() || !this.ownPlate.visible) return dist;
+    // (Also while the platter waits for the hero to fade: the camera settles once, not twice.)
+    if (this.idle()) return dist;
     const L = this.layout;
     const h = this.renderer.domElement.clientHeight || window.innerHeight;
     const limit = -1 + (2 * DOCK_PX) / h;
@@ -3638,17 +3729,25 @@ export class SushiScene {
 
   private readonly frameV = new THREE.Vector3();
   private wasIdle = true;
+  /** The size (in CSS pixels) the table was last laid out for (see resize). */
+  private sizedAs = '';
+  /** A resize since the last frame: the next frame takes the camera's new framing at once (see resize). */
+  private reframe = false;
 
   private updateCamera(dt: number, motion: number): void {
     const idleNow = this.idle();
     if (idleNow !== this.wasIdle) {
       this.wasIdle = idleNow;
+      // Its lens (fov) eases with the glide too (applyCamera), rather than switching in one frame.
       this.layout = this.computeLayout();
-      this.camera.fov = this.layout.fov;
-      this.camera.updateProjectionMatrix();
       this.placeOwnPlate();
+      // Sitting down (or leaving) right after a resize glides as ever: the resize reframed the view it left.
+      this.reframe = false;
+      this.restingAtResize = false;
+      this.restSticks();
       this.fitLandingView();
-      if (!idleNow) this.applyLandingView(1);
+      // The landing framing eases out with the camera's glide to the seat (applyCamera), rather than in one frame while
+      // the hero is still fading.
       this.shadowsStale = true;
     }
     // Seated, the player looks around themselves (see look.ts): the pointer no longer sways the camera.
@@ -3660,7 +3759,30 @@ export class SushiScene {
     }
     const sway = idleNow ? Math.sin(this.time * 0.25) * 0.08 * motion : 0;
     this.parallax.x += sway * dt;
-    this.applyCamera(1 - Math.exp(-(motion ? 2.6 : 30) * dt));
+    if (this.reframe && this.restingAtResize) this.restSticks();
+    this.applyCamera(this.reframe ? 1 : 1 - Math.exp(-(motion ? 2.6 : 30) * dt));
+    this.reframe = false;
+    this.restingAtResize = false;
+  }
+
+  /** Whether the pair lies on its rest: nothing held, no chopstick beat running, and posed there. */
+  private sticksOnRest(): boolean {
+    if (this.heldId !== null || (this.stepStarted && this.steps[0]?.sticks)) return false;
+    const rest = this.restPose(this.restScratch), p = this.stickPose;
+    return p.tip.distanceTo(rest.tip) < 1e-3 && p.back.angleTo(rest.back) < 1e-3 && Math.abs(p.gap - rest.gap) < 1e-3;
+  }
+
+  private readonly restScratch = makePose();
+  /** The pair lay on its rest when a resize since the last frame moved it (see resize). */
+  private restingAtResize = false;
+
+  /**
+   * The pair, unless held or in a gesture, goes onto its rest when the layout moves it (between the lobby and the seat,
+   * and after a resize when it lay there) rather than sliding across the table to it (through the hero fading back in
+   * at the lobby, or over the platter).
+   */
+  private restSticks(): void {
+    if (this.heldId === null && !(this.stepStarted && this.steps[0]?.sticks)) copyPose(this.stickPose, this.restPose(this.stickGoal));
   }
 
   /* ---------------------------------------------------------------------------------------------
@@ -3724,7 +3846,11 @@ export class SushiScene {
 
   /** Tell the table where the view centre is: the opponent it rests on, or the own tray (private), or neither. */
   private reportLook(): void {
-    const ray = this.lookRay.set(this.camera.position, this.camera.getWorldDirection(this.lookV));
+    // The ray through the centre dot as drawn: while the landing framing eases out (an off-centre projection), the
+    // camera's forward axis points elsewhere, and the tray check must judge where the player actually aims. updateCamera
+    // has just updated the camera's matrices.
+    this.lookCaster.setFromCamera(SCREEN_CENTRE, this.camera);
+    const ray = this.lookRay.copy(this.lookCaster.ray);
     let at: string | null = null;
     let best = GAZE_CONE;
     for (const seat of this.seats.values()) {
@@ -3744,6 +3870,7 @@ export class SushiScene {
   }
 
   private readonly lookRay = new THREE.Ray();
+  private readonly lookCaster = new THREE.Raycaster();
   private readonly lookV = new THREE.Vector3();
   private readonly lookW = new THREE.Vector3();
   private readonly lookM = new THREE.Matrix4();

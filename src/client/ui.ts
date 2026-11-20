@@ -65,6 +65,8 @@ export const seatColors = [
 ];
 /** The home link (with an id, so a render that parses the header again keeps its focus). */
 export const brand = `<a class="brand" id="home-link" href="/" aria-label="Sushi Go Party home"><span class="brand-mark">${icon("sushi")}</span><span class="wordmark">Sushi Go!<small>PARTY AT THE TABLE</small></span></a>`;
+/** The divider above the join row; a table-code error takes its place (see landingPanel and main.ts's input listener). */
+export const JOIN_DIVIDER = '<div class="divider">or join</div>';
 /** `typed`: a table code typed into the join row but not sent yet, kept across renders. */
 export function landingPanel(name: string, code: string, buddy: Avatar, typed: string, error: { field: "name" | "code"; message: string } | null, recent: string | null): string {
   const resume = recent
@@ -74,7 +76,7 @@ export function landingPanel(name: string, code: string, buddy: Avatar, typed: s
   const nameError = error?.field === "name";
   const codeError = error?.field === "code";
   const invalid = ' aria-invalid="true" aria-describedby="entry-error"';
-  const join = `<div class="entry-join-actions">${codeError ? alert : '<div class="divider">or join</div>'}${resume}</div><div class="join-row"><input id="room-code" aria-label="Table code" maxlength="8" placeholder="TABLE CODE" autocomplete="off" value="${escape(typed)}"${codeError ? invalid : ""}><button type="button" data-action="join" aria-label="Join table">${icon("arrow")}</button></div>`;
+  const join = `<div class="entry-join-actions">${codeError ? alert : JOIN_DIVIDER}${resume}</div><div class="join-row"><input id="room-code" aria-label="Table code" maxlength="8" placeholder="TABLE CODE" autocomplete="off" value="${escape(typed)}"${codeError ? invalid : ""}><button type="button" data-action="join" aria-label="Join table">${icon("arrow")}</button></div>`;
   const invite = `<input type="hidden" id="room-code" value="${escape(code)}"><button class="small-button" type="button" data-action="home">Start your own table</button>${resume}`;
   return `<section class="hero-copy"><h1>Good food.<br><em>Great company.</em></h1></section>
   <form class="host-panel" id="entry-form">${nameError ? alert : ""}<label class="sr-only" for="player-name">Your name</label><input id="player-name" name="name" maxlength="20" autocomplete="nickname" placeholder="Your name" required value="${escape(name)}"${nameError ? invalid : ""}>${avatarPicker(buddy)}<button class="primary" type="submit" data-action="${code ? "join" : "create"}">${icon(code ? "people" : "plus")}${code ? `Join table ${escape(code)}` : "Set a table"}</button>${code ? invite : join}</form>`;

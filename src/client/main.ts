@@ -54,6 +54,7 @@ import {
   dishImage,
   escape,
   icon,
+  JOIN_DIVIDER,
   landingPanel,
   paperMenu,
 } from "./ui";
@@ -2957,10 +2958,29 @@ uiEl.addEventListener("submit", (event) => {
 
 uiEl.addEventListener("input", (event) => {
   const target = event.target;
-  if (target instanceof HTMLInputElement && target.id === "player-name")
+  if (!(target instanceof HTMLInputElement)) return;
+  let field: "name" | "code" | null = null;
+  if (target.id === "player-name") {
     ui.name = target.value;
-  else if (target instanceof HTMLInputElement && target.id === "room-code" && target.type !== "hidden")
+    field = "name";
+  } else if (target.id === "room-code" && target.type !== "hidden") {
     ui.codeDraft = target.value;
+    field = "code";
+  }
+  // Editing the field an error is about retires it (its alert, aria-invalid and the description): the next submit
+  // judges the new value. Done in place, not by a render, which would replace the field mid-word and break an IME
+  // composition; the markup then matches what landingPanel draws without the error.
+  if (field !== null && ui.entryError?.field === field) {
+    ui.entryError = null;
+    target.removeAttribute("aria-invalid");
+    target.removeAttribute("aria-describedby");
+    const alert = uiEl.querySelector("#entry-error");
+    if (field === "code") alert?.insertAdjacentHTML("beforebegin", JOIN_DIVIDER);
+    alert?.remove();
+    // patchUi compares cached keys only: the form's no longer matches its nodes, so the next render parses it again
+    // (and the same error, raised again, is drawn).
+    staleRegion(target);
+  }
 });
 
 uiEl.addEventListener("change", (event) => {
