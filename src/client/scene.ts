@@ -183,6 +183,8 @@ function programLinked(state: unknown): boolean {
   const program = (state as { currentProgram?: { isReady?: () => boolean | null } } | undefined)?.currentProgram;
   return program?.isReady?.() !== false;
 }
+/** three numbers materials in the order they are made (`id`, which @types/three leaves out); its draw order uses it. */
+const materialId = (material: THREE.Material): number => (material as THREE.Material & { readonly id: number }).id;
 const DOME_OPEN = 0.85;
 const DOME_CLOSE = 0.45;
 /** Tray effects (steam, ripples) exist only while the cloche is lifted at least this far and staying up. */
@@ -539,6 +541,7 @@ export class SushiScene {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Redrawn only on frames where a shadow caster moved (see frame()).
     this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.setOpaqueSort(this.opaqueOrder);
     this.renderer.setClearColor(PALETTE.cream);
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -944,6 +947,30 @@ export class SushiScene {
       this.renderer.render(this.scene, this.camera);
     }
     if (!this.drawn) this.drawn = !this.renderer.getContext().isContextLost();
+  }
+
+  /**
+   * Opaque draw order: three's own (render order, then material, then front to back), except that materials sharing a
+   * shader program are drawn one after another. three orders materials by id, i.e. by when they were made, so the
+   * food, the room and the seats interleave programs, and every switch sends the lights and the camera to the new
+   * program again: grouped, a seated frame switches programs about 50 times instead of 130, and the scene draw takes a
+   * tenth to a quarter less main-thread time (scripts/bench/scene-draw-order.js). Opaque surfaces are depth-tested and
+   * three's order is no less arbitrary, so nothing may rely on it: only a sample exactly level with two surfaces where
+   * they meet can come out the other way (a few isolated pixels per frame).
+   */
+  private readonly opaqueOrder = (a: THREE.RenderItem, b: THREE.RenderItem): number => {
+    if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
+    if (a.renderOrder !== b.renderOrder) return a.renderOrder - b.renderOrder;
+    if (a.material !== b.material) {
+      const pa = this.programOf(a.material), pb = this.programOf(b.material);
+      return pa !== pb ? pa - pb : materialId(a.material) - materialId(b.material);
+    }
+    return a.z !== b.z ? a.z - b.z : a.id - b.id;
+  };
+
+  /** Id of the program three last drew `material` with (untyped in @types/three); 0 before its first draw. */
+  private programOf(material: THREE.Material): number {
+    return (this.renderer.properties.get(material) as { currentProgram?: { id: number } } | undefined)?.currentProgram?.id ?? 0;
   }
 
   /** A frame has been drawn (see updateAmbient: before it, the hero has nothing to fade from). */
