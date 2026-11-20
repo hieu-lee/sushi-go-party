@@ -21,6 +21,7 @@ import {
 } from '../shared/schemas';
 import { iceConfigFromEnv, iceServersFor, type IceConfig } from './ice';
 import { DEFAULT_REGISTRY_LIMITS, RoomRegistry, type RegistryLimits, type Result, type Room, type Seat } from './rooms';
+import { preEncoding, stringifyShared } from './shared-json';
 
 export interface BucketSpec {
   capacity: number;
@@ -248,11 +249,17 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
 
   const socketById = (id: string): GameSocket | undefined => io.sockets.sockets.get(id) as GameSocket | undefined;
 
+  const preEncode = preEncoding(io.encoder);
+
   /** Sends every connected seat its view. `except` skips a socket whose acknowledgement already carries its view. */
   const publish = (room: Room, except?: string): void => {
-    for (const seat of room.seats) {
-      if (seat.socketId !== null && seat.socketId !== except) socketById(seat.socketId)?.emit('room:view', room.viewFor(seat));
-    }
+    const seats = room.seats.filter((seat) => seat.socketId !== null && seat.socketId !== except);
+    const views = room.viewsFor(seats);
+    const texts = stringifyShared(views);
+    seats.forEach((seat, i) => {
+      preEncode(views[i]!, texts[i]!);
+      socketById(seat.socketId!)?.emit('room:view', views[i]!);
+    });
   };
 
   /** The room and seat this socket currently owns, or null if it is not (or no longer) seated. */

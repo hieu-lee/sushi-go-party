@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_MENU, validateMenu, type Menu } from '../game/catalog';
-import { GameRuleError, act, createGame, nextRound, projectView } from '../game/engine';
+import { GameRuleError, act, createGame, nextRound, projectViews } from '../game/engine';
 import type { GameState } from '../game/types';
 import { DEFAULT_AVATAR, type Avatar, type SeatLook } from '../shared/avatars';
 import { MAX_PLAYERS, MIN_PLAYERS, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from '../shared/limits';
@@ -79,16 +79,23 @@ export class Room {
   }
 
   viewFor(seat: Seat): RoomView {
-    return {
+    return this.viewsFor([seat])[0]!;
+  }
+
+  /** `viewFor` for several seats: what every seat sees alike is built once and is the same object in each view. */
+  viewsFor(seats: readonly Seat[]): RoomView[] {
+    const players = this.seats.map((s) => ({ id: s.id, name: s.name, avatar: s.avatar, connected: s.socketId !== null, look: { ...s.look } }));
+    const games = this.game ? projectViews(this.game, seats.map((s) => s.id)) : null;
+    return seats.map((seat, i) => ({
       code: this.code,
       selfId: seat.id,
       hostId: this.hostId,
-      players: this.seats.map((s) => ({ id: s.id, name: s.name, avatar: s.avatar, connected: s.socketId !== null, look: { ...s.look } })),
-      game: this.game ? projectView(this.game, seat.id) : null,
+      players,
+      game: games ? games[i]! : null,
       endedBy: this.endedBy,
       menu: this.menu,
       revision: this.revision,
-    };
+    }));
   }
 
   /** Reclaims the seat that `token` belongs to (keeping its name and avatar), or seats a new player when the table is still open. */

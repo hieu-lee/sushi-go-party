@@ -1,9 +1,11 @@
 /**
  * Server CPU for one accepted game action at a full table, without sockets: Room.act, then what publish() does
- * for every seat (Room.viewFor + the socket.io packet encoding of 'room:view'). Plays seeded games with the testkit
- * bot on every preset menu valid for the seat count, and prints digests over every encoded packet and every engine
- * state so a refactor can prove the bytes did not change (same seeds -> same digests).
- *   pnpm exec tsx scripts/bench/publish-cost.ts [games=20] [seats=8]
+ * for every seat (Room.viewsFor, stringifyShared and the socket.io packet encoding of 'room:view' through the same
+ * pre-encoding hook the server installs). `--plain` measures the way it was done before: Room.viewFor per seat and
+ * the stock encoder, so both can be compared on one checkout. Plays seeded games with the testkit bot on every preset
+ * menu valid for the seat count, and prints digests over every encoded packet and every engine state so a refactor
+ * can prove the bytes did not change (same seeds -> same digests, with or without `--plain`).
+ *   pnpm exec tsx scripts/bench/publish-cost.ts [games=20] [seats=8] [--plain]
  */
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -12,12 +14,16 @@ import { PRESET_MENUS } from '../../src/game/catalog';
 import { createGame } from '../../src/game/engine';
 import { botAction, players, seededRandom } from '../../src/game/testkit';
 import { Room } from '../../src/server/rooms';
+import { preEncoding, stringifyShared } from '../../src/server/shared-json';
 
-const GAMES = Number(process.argv[2] ?? 20);
-const SEATS = Number(process.argv[3] ?? 8);
+const PLAIN = process.argv.includes('--plain');
+const positional = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const GAMES = Number(positional[0] ?? 20);
+const SEATS = Number(positional[1] ?? 8);
 const require = createRequire(createRequire(import.meta.url).resolve('socket.io'));
 const { Encoder } = require('socket.io-parser') as { Encoder: new () => { encode(packet: object): (string | Buffer)[] } };
 const encoder = new Encoder();
+const preEncode = PLAIN ? null : preEncoding(encoder as unknown as Parameters<typeof preEncoding>[0]);
 const menus = PRESET_MENUS.filter((m) => SEATS >= m.players.min && SEATS <= m.players.max).map((m) => m.menu);
 
 const gc = { minor: 0, major: 0, ms: 0 };
@@ -73,9 +79,10 @@ for (let n = 0; n < GAMES; n++) {
     }
     actMs += performance.now() - start;
     start = performance.now();
-    const views = room.seats.map((s) => room.viewFor(s));
+    const views = PLAIN ? room.seats.map((s) => room.viewFor(s)) : room.viewsFor(room.seats);
     viewMs += performance.now() - start;
     start = performance.now();
+    if (preEncode) stringifyShared(views).forEach((text, i) => preEncode(views[i]!, text));
     const packets = views.map((view) => encoder.encode({ type: 2, nsp: '/', data: ['room:view', view] })[0] as string);
     encodeMs += performance.now() - start;
     for (const p of packets) {
@@ -87,9 +94,9 @@ for (let n = 0; n < GAMES; n++) {
   }
 }
 const us = (ms: number) => ((ms / steps) * 1000).toFixed(0).padStart(6);
-console.log(`${GAMES} games x ${SEATS} seats, ${steps} published steps, ${(bytes / steps / SEATS / 1024).toFixed(1)} KB per view`);
+console.log(`${PLAIN ? 'plain' : 'shared'}: ${GAMES} games x ${SEATS} seats, ${steps} published steps, ${(bytes / steps / SEATS / 1024).toFixed(1)} KB per view`);
 console.log(`act or next        ${us(actMs)} us / step`);
-console.log(`${SEATS} x viewFor       ${us(viewMs)} us / step`);
+console.log(`${SEATS} views          ${us(viewMs)} us / step`);
 console.log(`${SEATS} x encode        ${us(encodeMs)} us / step`);
 console.log(`total              ${us(actMs + viewMs + encodeMs)} us / step`);
 await new Promise((r) => setTimeout(r, 50));

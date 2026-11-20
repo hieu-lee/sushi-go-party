@@ -36,15 +36,15 @@ let auditing = false;
 function auditViews(): void {
   if (auditing) return;
   auditing = true;
-  const build = Room.prototype.viewFor;
-  Room.prototype.viewFor = function (this: Room, seat) {
+  const build = Room.prototype.viewsFor;
+  Room.prototype.viewsFor = function (this: Room, seats) {
     snapshots.set(`${this.code}:${this.revision}:${this.hostId}`, {
       game: this.game && structuredClone(this.game),
       hostId: this.hostId,
       seats: this.seats.map(({ id, name, avatar }) => ({ id, name, avatar })),
       menu: structuredClone(this.menu),
     });
-    return build.call(this, seat);
+    return build.call(this, seats);
   };
 }
 

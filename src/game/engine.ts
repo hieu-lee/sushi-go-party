@@ -616,37 +616,47 @@ export const getView = (game: GameState, playerId: string): GameView => structur
  * `getView` without the copy: the result shares arrays and objects with `game`, which is never mutated once
  * returned by the engine. Serialize it (as socket.io does synchronously on emit) or clone it before mutating.
  */
-export function projectView(game: GameState, playerId: string): GameView {
-  const me = playerOf(game, playerId);
+export const projectView = (game: GameState, playerId: string): GameView => projectViews(game, [playerId])[0]!;
+
+/**
+ * `projectView` for several players at once. What does not depend on the viewer is built once, so those values are
+ * the same objects in every view; the server serialises them once for the whole table (see stringifyShared).
+ */
+export function projectViews(game: GameState, playerIds: readonly string[]): GameView[] {
   const waitingFor = game.pending?.playerId ?? null;
   const drafting = game.phase === 'draft';
-  return {
-    phase: game.phase,
-    round: game.round,
-    turn: game.turn,
-    totalRounds: TOTAL_ROUNDS,
-    menu: game.menu,
-    hand: me.hand,
-    players: game.players.map((p) => ({
-      id: p.id,
-      name: p.name,
-      played: p.played,
-      desserts: p.desserts,
-      score: p.score,
-      handCount: p.hand.length,
-      ready: drafting ? p.pick !== null : game.phase === 'actions' ? p.id !== waitingFor : true,
-    })),
-    choice: choiceView(game, me),
-    waitingFor,
-    calls: [...(game.active ? [game.active] : []), ...game.queue].map(publicCall),
-    myPick: me.pick?.cardId ?? null,
-    bonuses: drafting
-      ? { chopsticks: usableBonus(game, me, 'chopsticks').map((c) => c.id), spoon: usableBonus(game, me, 'spoon').map((c) => c.id) }
-      : { chopsticks: [], spoon: [] },
-    deckCount: game.deck.length,
-    lastReveal: game.reveal,
-    roundScores: game.roundScores,
-    dessertScores: game.dessertScores,
-    winners: game.winners,
-  };
+  const players = game.players.map((p) => ({
+    id: p.id,
+    name: p.name,
+    played: p.played,
+    desserts: p.desserts,
+    score: p.score,
+    handCount: p.hand.length,
+    ready: drafting ? p.pick !== null : game.phase === 'actions' ? p.id !== waitingFor : true,
+  }));
+  const calls = [...(game.active ? [game.active] : []), ...game.queue].map(publicCall);
+  return playerIds.map((playerId) => {
+    const me = playerOf(game, playerId);
+    return {
+      phase: game.phase,
+      round: game.round,
+      turn: game.turn,
+      totalRounds: TOTAL_ROUNDS,
+      menu: game.menu,
+      hand: me.hand,
+      players,
+      choice: choiceView(game, me),
+      waitingFor,
+      calls,
+      myPick: me.pick?.cardId ?? null,
+      bonuses: drafting
+        ? { chopsticks: usableBonus(game, me, 'chopsticks').map((c) => c.id), spoon: usableBonus(game, me, 'spoon').map((c) => c.id) }
+        : { chopsticks: [], spoon: [] },
+      deckCount: game.deck.length,
+      lastReveal: game.reveal,
+      roundScores: game.roundScores,
+      dessertScores: game.dessertScores,
+      winners: game.winners,
+    };
+  });
 }
