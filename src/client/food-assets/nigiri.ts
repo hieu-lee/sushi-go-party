@@ -1,7 +1,7 @@
 /**
  * Nigiri (egg, salmon, squid), modelled on the Sushi Go Party card art: a lumpy rice pillow with a face on
  * its front, under a thick rounded tamago block tied with an off-centre nori band, a heavy salmon slice
- * draped so its ends hang to the base, or a glossy squid slice with flared ends and chopped scallions.
+ * draped so its ends hang to the base, or a moist squid slice with flared ends and chopped scallions.
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -112,9 +112,11 @@ const noriTexture = (): THREE.Texture =>
   });
 
 const N = {
-  salmon: () => glaze('nigiri-salmon', '#ffffff', { map: salmonTexture(), roughness: 0.34, clearcoat: 0.65, clearcoatRoughness: 0.22, sheen: 0.35, sheenColor: '#ffd3ab' }),
-  squid: () => glaze('nigiri-squid', '#ffffff', { map: squidTexture(), roughness: 0.26, clearcoat: 0.9, clearcoatRoughness: 0.12, sheen: 0.5, sheenColor: '#ffffff', emissive: '#1d1d1a', emissiveIntensity: 0.18 }),
-  tamago: () => glaze('nigiri-tamago', '#ffffff', { map: tamagoTexture(), roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.45 }),
+  // Raw fish and squid are moist, not lacquered: a broad soft highlight and a velvet sheen, with only a thin rough
+  // coat and a water-like IOR, so the lanterns' reflections read as flesh instead of glass. Tamago is a matte omelette.
+  salmon: () => glaze('nigiri-salmon', '#ffffff', { map: salmonTexture(), roughness: 0.55, clearcoat: 0.15, clearcoatRoughness: 0.45, sheen: 0.5, sheenColor: '#ffd3ab', ior: 1.35 }),
+  squid: () => glaze('nigiri-squid', '#ffffff', { map: squidTexture(), roughness: 0.55, clearcoat: 0.12, clearcoatRoughness: 0.45, sheen: 0.45, sheenColor: '#ffffff', ior: 1.35, emissive: '#1d1d1a', emissiveIntensity: 0.18 }),
+  tamago: () => std('nigiri-tamago', '#ffffff', 0.75, { map: tamagoTexture() }),
   nori: () => std('nigiri-nori', '#ffffff', 0.42, { map: noriTexture() }),
   scallion: () => noShadow(std('nigiri-scallion', '#ffffff', 0.45, { vertexColors: true })),
   blushLine: () => noShadow(std('nigiri-blush-line', '#e25a77', 0.6)),
