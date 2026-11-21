@@ -45,6 +45,12 @@ const LANTERNS: readonly (readonly [number, number, number, PaperColor])[] = [
   [-7.4, 3.6, 3.2, PALETTE.coral], [7.4, 3.6, 3.2, PALETTE.coral],
 ];
 
+/** Unlit lanterns behind the guests, over the front of house: the same glowing, swaying paper as LANTERNS, no lights. */
+const FRONT_LANTERNS: readonly (readonly [number, number, number, PaperColor])[] = [
+  [-9.4, 3.9, FRONT_Z - 3.6, PALETTE.ivory], [10.4, 3.9, FRONT_Z - 2.85, PALETTE.ivory],
+  [4.85, 4.5, FRONT_Z - 2.6, PALETTE.coral], [-4.85, 4.5, FRONT_Z - 2.6, PALETTE.coral],
+];
+
 /* ------------------------------------------------------------------------------------------------
  * Small helpers
  * ---------------------------------------------------------------------------------------------- */
@@ -1410,7 +1416,7 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   // No planter in the back-left corner: that part of the room sits behind the DOM wordmark and must stay light.
   for (const [x, z] of [[12.1, -10.3], [-11.6, 5.5]] as const) bamboo(b, kit, x, z);
   const ribs = kit.own(canvasTex(128, 256, lanternPaperDraw));
-  const beckoning = buildFrontOfHouse(scene, b, kit, ribs);
+  const beckoning = buildFrontOfHouse(scene, b, kit);
   b.flush(scene);
   return { lanterns: buildLanterns(scene, kit, ribs), norenStrips, beckoning };
 }
@@ -1986,7 +1992,7 @@ function streetPane(w: number, h: number, cx: number, cy: number): THREE.BufferG
  * a register with a beckoning cat, a waiting bench, a raised tatami room, tables, menu tags and lanterns. Returns the
  * cat's swinging paw.
  */
-function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit, ribs: THREE.Texture): THREE.Object3D[] {
+function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.Object3D[] {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const wallH = CEILING_Y - FLOOR_Y, midY = (CEILING_Y + FLOOR_Y) / 2;
   // The plaster stops at the outer edges of the door jambs and above the lintel: their front faces lie in its plane.
@@ -2024,12 +2030,6 @@ function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit, rib
   bamboo(b, kit, -11.9, FRONT_Z - 1.6);
   menuTags(b, kit, -10.75, -7.85, 2.45, 3);
   menuTags(b, kit, 7.85, 10.75, 2.45, 0);
-  const lantern = chochinParts(16, 14);
-  const paper = lanternPaper(kit, ribs, 0.7, 0.9);
-  for (const [x, y, dz, color] of [[-9.4, 3.9, 3.6, PALETTE.ivory], [10.4, 3.9, 2.85, PALETTE.ivory],
-    [4.85, 4.5, 2.6, PALETTE.coral], [-4.85, 4.5, 2.6, PALETTE.coral]] as const) {
-    chochin(b, kit, lantern, x, y, FRONT_Z - dz, paper[color]);
-  }
   return [paw];
 }
 
@@ -2588,16 +2588,6 @@ function chochinParts(segments: number, rows: number): ChochinParts {
   };
 }
 
-/** Static paper lantern hanging from the ceiling at (x, y, z). */
-function chochin(b: Batch, kit: RestaurantKit, p: ChochinParts, x: number, y: number, z: number, paper: THREE.Material): void {
-  const ink = kit.mat('lacquerBlack');
-  b.add(p.body, paper, tf(x, y, z));
-  b.add(p.cap, ink, tf(x, y + 0.55, z));
-  b.add(p.cap, ink, tf(x, y - 0.55, z, Math.PI));
-  b.add(p.cord, ink, tf(x, y + 0.65, z, 0, 0, 0, 1, CEILING_Y - y - 0.65, 1));
-  b.add(p.tassel, kit.mat('rope'), tf(x, y - 0.91, z));
-}
-
 function bamboo(b: Batch, kit: RestaurantKit, x: number, z: number): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const r = rng(Math.round(x * 13 + z * 7) >>> 0);
@@ -2764,11 +2754,11 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit, ribs: THREE.Textu
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   }));
-  const halo = kit.own(addLight(new THREE.MeshBasicMaterial({ map: haloTex, depthWrite: false, transparent: true })));
+  const halo = kit.own(addLight(new THREE.MeshBasicMaterial({ map: haloTex, depthWrite: false, transparent: true, side: THREE.DoubleSide, forceSinglePass: true })));
   const haloPlane = kit.own(new THREE.PlaneGeometry(2.4, 2.4));
   const capMat = kit.mat('lacquerBlack');
   const out: THREE.Object3D[] = [];
-  LANTERNS.forEach(([x, y, z, color], i) => {
+  [...LANTERNS, ...FRONT_LANTERNS].forEach(([x, y, z, color], i) => {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     let fitting = fittings.get(y);
