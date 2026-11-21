@@ -1233,8 +1233,12 @@ function paintGeometry(g: THREE.BufferGeometry, fn: (x: number, y: number, z: nu
 const SHADOW_LANTERNS: readonly (readonly [number, number, readonly [number, number, number], number])[] = [
   [1, 95, [0, COUNTER_Y, 3], 0.55], [7, 90, [-1.2, COUNTER_Y, 4.6], 0.6], [8, 90, [1.2, COUNTER_Y, 4.6], 0.6],
 ];
-/** Shadowless fill lanterns [index, candela]: the island's outer pair and the back pair over the chef's bar. */
-const FILL_LANTERNS: readonly (readonly [number, number])[] = [[0, 12], [2, 12], [5, 10], [6, 10]];
+/**
+ * Shadowless fill lanterns [index, candela, range (0: unlimited)]: the island's outer pair and the back pair over the
+ * chef's bar light the room; the back corners' pair, hanging over the far guests, warms only their corner (walls, seats,
+ * the guests' backs). Fragments beyond a light's range skip it (LIT_ONLY), so the corners cost little elsewhere.
+ */
+const FILL_LANTERNS: readonly (readonly [number, number, number])[] = [[0, 12, 0], [2, 12, 0], [5, 10, 0], [6, 10, 0], [3, 24, 9], [4, 24, 9]];
 /** Candela of a shadow lantern beyond the first on the low tier, where it is a shadowless point light. */
 const LOW_TIER_SHADOW_FILL = 40;
 /** Warm lamplight behind washi: warm, but white enough to keep the food's and the glazes' colours. */
@@ -1285,13 +1289,31 @@ export function nightFill(): THREE.HemisphereLight {
 }
 
 /**
+ * three shades every light at every fragment, even where the light adds nothing: outside a spot's cone or a light's
+ * range, in its shadow, on a surface turned away from it (and from it under the clearcoat too). The spots light only
+ * the counter, so most of the room paid for BRDFs that came out black. Skipping those leaves every pixel as it was and
+ * takes about a seventh off the scene draw, at the landing and seated alike. The chunk is three's, shared by the whole
+ * page: a bench that loads another copy of src/client beside this one (a baseline) draws with the patch too, so a
+ * baseline for lighting cost belongs in a page of its own.
+ */
+const DIRECT_LIGHT = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+const LIT_ONLY = 'if ( directLight.color != vec3( 0.0 ) && ( dot( geometryNormal, directLight.direction ) > 0.0 || dot( geometryClearcoatNormal, directLight.direction ) > 0.0 ) ) ';
+if (!THREE.ShaderChunk.lights_fragment_begin.includes(LIT_ONLY)) {
+  const loops = THREE.ShaderChunk.lights_fragment_begin.split(DIRECT_LIGHT);
+  // Point, spot and directional: a three.js upgrade that reshapes them must not silently bring the cost back.
+  if (loops.length !== 4) throw new Error('three.js lights_fragment_begin changed: update LIT_ONLY in restaurant.ts');
+  THREE.ShaderChunk.lights_fragment_begin = loops.join(LIT_ONLY + DIRECT_LIGHT);
+}
+
+/**
  * The lanterns are the room's only lights: warm pools with inverse-square falloff. The shadow lanterns shine down as
  * soft-edged spots that cast the shadows (one shadow map each), the fill lanterns light the walls and the edges.
  */
 export function buildLighting(scene: THREE.Scene, quality: Quality): void {
   const high = quality === 'high';
   const shadowed = high ? SHADOW_LANTERNS : SHADOW_LANTERNS.slice(0, 1);
-  const fill = high ? FILL_LANTERNS : [...SHADOW_LANTERNS.slice(1).map(([i]) => [i, LOW_TIER_SHADOW_FILL] as const), ...FILL_LANTERNS.slice(0, 2)];
+  // The low tier keeps the island's pair and the back corners' (range-limited, cheap elsewhere), not the chef's bar pair.
+  const fill = high ? FILL_LANTERNS : [...SHADOW_LANTERNS.slice(1).map(([i]) => [i, LOW_TIER_SHADOW_FILL, 0] as const), ...FILL_LANTERNS.slice(0, 2), ...FILL_LANTERNS.slice(4)];
   shadowed.forEach(([index, candela, at, angle], i) => {
     const [x, y, z] = LANTERNS[index] ?? [0, 0, 0];
     const spot = new THREE.SpotLight(LANTERN_LIGHT, candela, 0, angle, 1, 2);
@@ -1306,9 +1328,9 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
     spot.shadow.normalBias = 0.003;
     scene.add(spot, spot.target);
   });
-  for (const [index, candela] of fill) {
+  for (const [index, candela, range] of fill) {
     const [x, y, z] = LANTERNS[index] ?? [0, 0, 0];
-    const light = new THREE.PointLight(LANTERN_LIGHT, candela, 0, 2);
+    const light = new THREE.PointLight(LANTERN_LIGHT, candela, range, 2);
     light.position.set(x, y - 0.1, z);
     scene.add(light);
   }

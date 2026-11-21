@@ -247,7 +247,6 @@ button:active:not(:disabled) {
   border-radius: 50%;
   background: #fff9ebdf;
   color: var(--green);
-  backdrop-filter: blur(12px);
 }
 .round-button:hover {
   background: white;
@@ -306,7 +305,6 @@ button:active:not(:disabled) {
   top: 29%;
   width: 304px;
   background: #fff9ebef;
-  backdrop-filter: blur(20px);
   border: 1px solid #fffdf4;
   border-radius: 9px;
   box-shadow: 0 16px 60px #263a2515;
@@ -542,7 +540,6 @@ input::placeholder {
   background: #fff9ebdc;
   border: 1px solid #fff9eb;
   border-radius: 40px;
-  backdrop-filter: blur(12px);
 }
 .seatbar:has(.seat-call) {
   bottom: calc(var(--rail-bottom) - 20px);
@@ -746,7 +743,6 @@ input::placeholder {
   padding: 11px 14px;
   background: #fff9ebef;
   box-shadow: 0 8px 35px #173d3512;
-  backdrop-filter: blur(12px);
   pointer-events: auto;
   flex-wrap: wrap;
   justify-content: center;
@@ -1631,7 +1627,11 @@ svg {
   margin: 12px 0 0;
 }
 
-/* Match HUD: the table is the screen. Only game state and contextual actions float over it. */
+/*
+ * Match HUD: the table is the screen. Only game state and contextual actions float over it. Panels over the table have
+ * no backdrop-filter: behind their near-opaque paper the blur looked the same, but re-blurring the live canvas every
+ * frame about doubled Chrome's GPU-process time per frame.
+ */
 .game-screen .topbar {
   top: 18px;
   left: 18px;
@@ -1645,7 +1645,6 @@ svg {
   padding: 0 13px;
   border-radius: 20px;
   background: #fff9ebcc;
-  backdrop-filter: blur(10px);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -1739,7 +1738,6 @@ svg {
   border: 0;
   background: none;
   box-shadow: none;
-  backdrop-filter: none;
 }
 .game-dock .primary {
   box-shadow: 0 6px 22px #173d3524;

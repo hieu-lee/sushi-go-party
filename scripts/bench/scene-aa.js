@@ -4,17 +4,18 @@
 // Builds the landing scene with reduced motion, lets it come to rest with its textures loaded, then times with
 // EXT_disjoint_timer_query_webgl2: the scene draw multisampled and single-sampled (drawMsaa, drawSingle); the FXAA pass
 // the chain uses without multisampling, over the image the chain hands it and onto the canvas, and three's SMAA pass,
-// the alternative it was chosen over, where three places it: over the linear image after AO and bloom, into a
+// the alternative it was chosen over, where three places it: over the linear image (the scene draw), into a
 // half-float buffer (fxaa, smaa); and
 // whole chain frames in both modes (frameMsaa, frameFxaa). Reports min and median ms of `frames` timed runs per part
-// and the samples the scene target had (0 for an `Msaa` part means the size cap or the driver kept it single-sampled;
-// a list, that rounds differed). Parts run in a fresh random order each round so a GPU that warms up or throttles does
-// not favour one. A shared, busy GPU makes the whole-frame numbers noisy; the per-pass ones are short enough to stay
-// stable.
+// and the samples the scene target had (0 for an `Msaa` part means the size cap or the driver kept it single-sampled; a
+// list, that rounds differed). Parts run in a fresh random order each round so a GPU that warms up
+// or throttles does not favour one. A shared, busy GPU makes the whole-frame numbers noisy; the per-pass ones are short
+// enough to stay stable.
 export default async function sceneAa({ frames = 20, rounds = 3 } = {}) {
   // A hidden page runs no scene frames (no shadows, no resting pose): there would be nothing real to time.
   if (document.hidden) throw new Error('run the bench in a visible tab');
   const { SushiScene } = await import('/src/client/scene.ts');
+  const { MSAA_MAX_PIXELS } = await import('/src/client/post.ts');
   const { SMAAPass } = await import('three/examples/jsm/postprocessing/SMAAPass.js');
   const { TextureLoader } = await import('three');
   const originalMedia = window.matchMedia;
@@ -66,7 +67,8 @@ export default async function sceneAa({ frames = 20, rounds = 3 } = {}) {
     // Every timing at this one resolution (SMAA keeps the size it is given): a resize mid-run would mix workloads.
     smaa.setSize(post.target.width, post.target.height);
     // The canvas too: a clamped target can keep its size while the canvas (FXAA, SMAA, the frames' output) changes.
-    const size = () => `${post.target.width}x${post.target.height}/${gl.drawingBufferWidth}x${gl.drawingBufferHeight}`;
+    // And the pixel ratio: a zoom can keep both sizes while it switches the multisampling rule (MSAA_MAX_RATIO).
+    const size = () => `${post.target.width}x${post.target.height}/${gl.drawingBufferWidth}x${gl.drawingBufferHeight}@${renderer.getPixelRatio()}`;
     const buffer = size();
     // Checked after every timed run: a hidden tab stops the scene's frames, a resize changes the workload.
     const stillValid = () => {
@@ -75,11 +77,23 @@ export default async function sceneAa({ frames = 20, rounds = 3 } = {}) {
     };
     // Through the chain once: its first draw after a reallocation checks that the driver took the framebuffer (and
     // drops multisampling if not), so `samples` below is what the draws really use.
-    const multisample = (on) => { post.msaaDropped = !on; post.applySamples(); post.render(0); };
+    // Multisampled parts take the driver's samples past the pixel-ratio rule, to measure what it saves; the size cap
+    // stays (beyond it the samples alone cost hundreds of MB).
+    const multisample = (on) => {
+      post.msaaDropped = !on;
+      post.applySamples();
+      if (on && post.target.samples !== post.msaaSupported && post.target.width * post.target.height <= MSAA_MAX_PIXELS) {
+        post.target.samples = post.msaaSupported;
+        post.target.dispose();
+        post.checkTarget = true;
+        post.smooth.enabled = false;
+      }
+      post.render(0);
+    };
     const draw = () => { renderer.setRenderTarget(post.target); renderer.render(scene.scene, scene.camera); };
     // A smoothing pass on its own, where it would sit in the chain (both do more work on higher-contrast edges): FXAA
     // over the tone-mapped sRGB image the chain hands it, onto the canvas; SMAA, as three places it (before the output
-    // pass), over the linear image after AO and bloom, into the other half-float buffer.
+    // pass), over the linear image, into the other half-float buffer.
     let input = null, output = null;
     const chainInput = () => {
       multisample(false);
@@ -88,14 +102,9 @@ export default async function sceneAa({ frames = 20, rounds = 3 } = {}) {
     const beforeOutput = () => {
       multisample(false);
       draw();
-      let read = post.target, write = post.spare;
-      for (const pass of [post.ao, post.bloom]) {
-        pass.renderToScreen = false;
-        pass.render(renderer, write, read, 0, false);
-        if (pass.needsSwap) [read, write] = [write, read];
-      }
-      input = read;
-      output = write;
+      // The chain applies AO and bloom in its output pass: the scene draw stands in for the image after them.
+      input = post.target;
+      output = post.spare;
     };
     const smooth = (pass, toScreen) => () => {
       pass.renderToScreen = toScreen;

@@ -54,7 +54,21 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
   const make = (reducedMotion) => {
     const media = reduced(reducedMotion);
     motion = media.motion;
-    try { return new SushiScene(container, () => {}); } finally { media.restore(); }
+    let made;
+    try { made = new SushiScene(container, () => {}); } finally { media.restore(); }
+    // The table's own time, as frame() steps it (each frame's interval, clamped): the ambient clock (scene.time) rests
+    // without focus, and the wall clock runs on through stalls the table's motion skips.
+    const frame = made.frame, getDelta = made.clock.getDelta;
+    let inFrame = false;
+    made.tableTime = 0;
+    // Frames drawn so far: a loop starting or a refresh the frame gate skips draws none.
+    made.framesDrawn = 0;
+    made.frame = function (...args) {
+      inFrame = true;
+      try { return frame.apply(this, args); } finally { inFrame = false; made.framesDrawn++; }
+    };
+    made.clock.getDelta = function () { const d = getDelta.call(this); if (inFrame) made.tableTime += Math.min(d, 0.25); return d; };
+    return made;
   };
   const setReduced = (on) => {
     motion.matches = on;
@@ -80,11 +94,28 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
   };
   // A new scene runs no frame until its first shader compile is done (`compiling`): it has not come to rest yet then.
   const settled = () => wait(() => !scene.running && !scene.compiling, 'scene idle');
+  // The next frame drawn: frames are capped at 30 fps, so refreshes can pass without one; a stopped loop owes none.
+  // Checked on each refresh, after the scene's own callback for it, so consecutive calls see consecutive frames.
+  const nextFrame = async () => {
+    const since = scene.framesDrawn, deadline = performance.now() + 20000;
+    do {
+      if (performance.now() > deadline) throw new Error('Timed out: a frame');
+      await new Promise((r) => requestAnimationFrame(r));
+    } while (scene.running && scene.framesDrawn === since);
+  };
+  // Calls fn once the next frame has drawn, or on the next refresh while the loop is stopped (it owes none): watchers
+  // sample per drawn frame, not per refresh, as at the 30 fps cap most refreshes draw nothing. A loop that runs but draws
+  // nothing for a second (a stuck scene) hands over all the same, so the watcher's own deadline can fail its check.
+  const afterFrame = (fn) => {
+    const since = scene.framesDrawn, t0 = performance.now();
+    const check = () => (!scene.running || scene.framesDrawn !== since || performance.now() - t0 > 1000 ? fn() : requestAnimationFrame(check));
+    requestAnimationFrame(check);
+  };
   // Normal motion may keep ambient frames running on a fast GPU: wait for the choreography itself to come to rest.
   // Let at least one frame run first: a state change made outside setPlates/setHand (setCovered, setSelected) is only
   // reflected in `moving` once a frame has seen it.
   const quiet = async () => {
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await nextFrame();
     await wait(() => scene.steps.length === 0 && !scene.moving && !scene.pendingPlates && !scene.pendingHand, 'choreography at rest').catch((e) => {
       throw new Error(`${e.message} (beats ${scene.steps.length}, moving ${scene.moving}, pending ${!!scene.pendingPlates}/${!!scene.pendingHand}, running ${scene.running})`);
     });
@@ -543,7 +574,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         // From a landscape window, whatever the browser's; a couple of frames for the container's own resize to land.
         container.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px';
         scene.resize();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await nextFrame();
         await wait(() => scene.heroAmount > 0.999, 'hero back before the early pick');
         const sticks = scene.scene.getObjectByName('own-chopsticks');
         let picked = null, reachAt = null, gestureFrames = 0, hiddenGesture = 0, heroGesture = 0, reachFrom = null, resizedBeforeReach = null;
@@ -556,7 +587,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           if (scene.stepStarted && scene.steps[0]?.sticks) {
             gestureFrames++;
             if (reachAt === null) {
-              reachAt = scene.time;
+              reachAt = scene.tableTime;
               // Where (and how aimed) the reach set off from.
               reachFrom = +poseApart(scene.stickFrom, scene.restPose(restPose)).toFixed(4);
             }
@@ -569,7 +600,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
             const at = new THREE.Box3().setFromObject(dish.proxy).getCenter(new THREE.Vector3()).project(scene.camera);
             scene.pointer.set(at.x, at.y);
             if (scene.pick() === 'e1') {
-              picked = { at: scene.time, heroAmount: scene.heroAmount, ahead: scene.steps.length };
+              picked = { at: scene.tableTime, heroAmount: scene.heroAmount, ahead: scene.steps.length };
               scene.setSelected('e1');
               // Turned once the pick's frame has been drawn, before the next frame can start the reach.
               if (turn) {
@@ -642,7 +673,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       // A phone's window, whatever the browser's; a couple of frames for the container's own resize to land.
       container.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px';
       scene.resize();
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       setReduced(false);
       try {
         scene.setPlates(players([{ id: 's1', type: 'miso-soup' }], 2), 'p0');
@@ -685,7 +716,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         scene.setPlates([], ''); scene.setHand([]);
         container.style.cssText = `position:fixed;left:0;top:0;${from}`;
         scene.resize();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await nextFrame();
         const box = scene.renderer.domElement.getBoundingClientRect();
         scene.setLandingOverlay(form ? { top: box.top + box.height * 0.12, formLeft: box.left + box.width * 0.55, formTop: box.top + box.height * 0.12 } : null);
         await wait(() => scene.heroAmount > 0.999, 'hero back before the change');
@@ -696,7 +727,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         try {
           const plate = Array.from({ length: 9 }, (_, i) => ({ id: `t${i}`, type: ['nigiri', 'tempura', 'maki-roll', 'dumpling', 'eel', 'tofu', 'sashimi', 'onigiri', 'temaki'][i], variant: i === 0 ? 1 : i === 2 ? 2 : i === 7 ? 1 : undefined }));
           scene.setPlates(players(plate, 2, [{ id: 'tk1', type: 'pudding' }, { id: 'tk2', type: 'green-tea-ice-cream' }]), 'p0');
-          for (let i = 0; i < frames; i++) await new Promise((r) => requestAnimationFrame(r));
+          for (let i = 0; i < frames; i++) await nextFrame();
           const heroBefore = scene.heroGroup.visible;
           container.style.cssText = `position:fixed;left:0;top:0;${to}`;
           scene.renderer.render = function (...args) {
@@ -737,22 +768,22 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         scene.setPlates([], ''); scene.setHand([]);
         container.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px';
         scene.resize();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await nextFrame();
         await wait(() => scene.heroAmount > 0.999, 'hero back before the resize and deal');
         setReduced(false);
         // The stage's own observer reports the same change again a frame later: the glide goes on through it (the hero
-        // still shows and the camera still moves a third of a second of the table's time in, three frames at least).
+        // still shows and the camera still moves a third of a second in, three frames at least).
         let first = null, tenth = null, seatedFrames = 0, frameAt = null, startedAt = null;
         const render = scene.renderer.render;
         scene.renderer.render = function (...args) {
-          if (!scene.idle() && scene.time !== frameAt) {
-            frameAt = scene.time;
+          if (!scene.idle() && scene.tableTime !== frameAt) {
+            frameAt = scene.tableTime;
             seatedFrames++;
             if (first === null) {
               first = { hero: scene.heroGroup.visible, camPos: scene.camPos.clone() };
-              startedAt = scene.time;
+              startedAt = scene.tableTime;
             }
-            if (tenth === null && seatedFrames >= 3 && scene.time - startedAt >= 0.33) tenth = { hero: scene.heroGroup.visible, camPos: scene.camPos.clone() };
+            if (tenth === null && seatedFrames >= 3 && scene.tableTime - startedAt >= 0.33) tenth = { hero: scene.heroGroup.visible, camPos: scene.camPos.clone() };
           }
           return render.apply(this, args);
         };
@@ -776,7 +807,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         scene.setPlates([], ''); scene.setHand([]);
         container.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px';
         scene.resize();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await nextFrame();
         await wait(() => scene.heroAmount > 0.999, 'hero back before the ratio change');
         setReduced(false);
         let later = null, startedAt = null, frameAt = null, seatedFrames = 0;
@@ -784,17 +815,17 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         const ratioWas = scene.renderer.getPixelRatio();
         const render = scene.renderer.render;
         scene.renderer.render = function (...args) {
-          if (!scene.idle() && scene.time !== frameAt) {
-            frameAt = scene.time;
+          if (!scene.idle() && scene.tableTime !== frameAt) {
+            frameAt = scene.tableTime;
             seatedFrames++;
-            startedAt ??= scene.time;
+            startedAt ??= scene.tableTime;
             if (seatedFrames === 3) {
               queueMicrotask(() => {
                 Object.defineProperty(window, 'devicePixelRatio', { value: ratioWas > 1 ? 1 : 2, configurable: true });
                 scene.resize();
               });
             }
-            if (later === null && seatedFrames > 3 && scene.time - startedAt >= 0.33) later = { hero: scene.heroGroup.visible, camPos: scene.camPos.clone(), ratio: scene.renderer.getPixelRatio() };
+            if (later === null && seatedFrames > 3 && scene.tableTime - startedAt >= 0.33) later = { hero: scene.heroGroup.visible, camPos: scene.camPos.clone(), ratio: scene.renderer.getPixelRatio() };
           }
           return render.apply(this, args);
         };
@@ -823,12 +854,58 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       });
     }
 
+    // Only the pixel ratio changes with the table at rest (the window moved to a display of another scale, nothing
+    // moving): resizing the buffers cleared the canvas, so a frame is drawn at once, and the loop rests again.
+    {
+      await settled();
+      const ratio = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+      const was = scene.renderer.getPixelRatio(), drawnAt = scene.framesDrawn;
+      let now = was, drawn = false;
+      try {
+        Object.defineProperty(window, 'devicePixelRatio', { value: was > 1 ? 1 : 2, configurable: true });
+        scene.resize();
+        now = scene.renderer.getPixelRatio();
+        drawn = await wait(() => scene.framesDrawn > drawnAt, 'a frame after the ratio change', 3000).then(() => true, () => false);
+        await settled();
+      } finally {
+        if (ratio) Object.defineProperty(window, 'devicePixelRatio', ratio);
+        else delete window.devicePixelRatio;
+        scene.resize();
+        await settled();
+      }
+      results.push({ name: 'a pixel-ratio change with the table at rest draws a frame, then rests', ok: now !== was && drawn && !scene.running, was, now, drawn });
+    }
+
+    // Dragging the window's edge: every refresh resizes the canvas (which clears it), and each is drawn on the very next
+    // refresh rather than at the next 30 Hz slot, so the room never shows blank between them.
+    {
+      await settled();
+      const css = container.style.cssText;
+      let drags = 0, drawnEach = 0;
+      try {
+        for (let i = 1; i <= 12; i++) {
+          container.style.cssText = `position:fixed;left:0;top:0;width:${1200 - i * 3}px;height:800px`;
+          scene.resize();
+          const before = scene.framesDrawn;
+          // The scene's own callback for this refresh was asked for first, so it has run by the time this one does.
+          await new Promise((r) => requestAnimationFrame(r));
+          drags++;
+          if (scene.framesDrawn > before) drawnEach++;
+        }
+      } finally {
+        container.style.cssText = css;
+        scene.resize();
+        await settled();
+      }
+      results.push({ name: 'a canvas cleared by a resize is drawn on the next refresh, cap or not', ok: drags === 12 && drawnEach === 12, drags, drawnEach });
+    }
+
     // A pair easing back to its rest after setting a dish down when the window is nudged by a pixel: it eases on (the
     // rest barely moved), never jumping onto the rest in one frame.
     {
       container.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px';
       scene.resize();
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       await calm([], [{ id: 'r1', type: 'nigiri', variant: 1 }, { id: 'r2', type: 'tempura' }], 2);
       scene.setCovered(false);
       await quiet();
@@ -839,9 +916,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       const render = scene.renderer.render;
       scene.renderer.render = function (...args) {
         // Once a frame (the post chain draws several passes).
-        if (scene.time === frameAt) return render.apply(this, args);
+        if (scene.tableTime === frameAt) return render.apply(this, args);
         frameWas = frameAt;
-        frameAt = scene.time;
+        frameAt = scene.tableTime;
         const now = scene.stickPose.tip.clone();
         if (tip) {
           const moved = now.distanceTo(tip);
@@ -851,7 +928,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
             // however long the frame was); a jump takes all of it, or most.
             leftAfter = +poseApart(scene.stickPose, scene.restPose(restPose)).toFixed(4);
             took = +(1 - leftAfter / nudged).toFixed(4);
-            allowed = +(1 - Math.exp(-7 * (scene.time - frameWas)) + 0.1).toFixed(4);
+            allowed = +(1 - Math.exp(-7 * (scene.tableTime - frameWas)) + 0.1).toFixed(4);
           }
           else if (nudged === null) maxStep = Math.max(maxStep, moved);
         }
@@ -1114,7 +1191,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         const box = scene.renderer.domElement.getBoundingClientRect();
         scene.setLandingOverlay(form ? { top: box.top + box.height * 0.12, formLeft: box.left + box.width * 0.55, formTop: box.top + box.height * 0.12 } : null);
         // A frame or two first: the camera only starts moving once a frame has seen the new framing.
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await nextFrame();
         await wait(() => scene.heroAmount > 0.999 && !scene.cameraMoving, 'landing framed');
         const framed = { off: off(), fov: scene.camera.fov };
         let first = null;
@@ -1202,7 +1279,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         try {
           scene.setPlates(players([], 2), 'p0');
           await wait(() => first !== null, 'first seated frame');
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          await nextFrame();
           await wait(() => !scene.cameraMoving, 'seated camera at rest');
         } finally {
           scene.renderer.render = render;
@@ -1395,9 +1472,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         if (scene.carried.has(d.food)) carried = true;
         const k = scene.ownKept.get('e1');
         if (original && k && !k.awaiting && k.holder.visible) twins++;
-        if (on) requestAnimationFrame(watch);
+        if (on) afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       // main.ts order: hand, plates, then the selection.
       scene.setHand([]);
       scene.setPlates(players([], 3, [{ id: 'e1', type: 'pudding' }]), 'p0');
@@ -1430,9 +1507,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       const watch = () => {
         const t = scene.ownItems.get('v1');
         if (t) ripples = Math.max(ripples, scene.fx.ripples.filter((r) => r.mesh.parent === t.food).length);
-        if (on) requestAnimationFrame(watch);
+        if (on) afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       scene.setPlates(players([{ id: 'v1', type: 'miso-soup' }], 2), 'p0');
       scene.setHand([{ id: 'v2', type: 'tempura' }]);
       await quiet();
@@ -1453,11 +1530,11 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       const d = scene.trayDishes.get('g1');
       if (d && scene.carried.size === 0) {
         lifts.push(d.lift * d.base);
-        requestAnimationFrame(probe);
+        afterFrame(probe);
       }
     };
     probe();
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await nextFrame();
     scene.setSelected(null);
     scene.setPlates(players([{ id: 'g1', type: 'green-tea-ice-cream' }], 2), 'p0');
     scene.setHand([{ id: 'g3', type: 'tempura' }, { id: 'g4', type: 'tofu' }]);
@@ -1481,9 +1558,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
             worst = Math.max(worst, pose.tip.distanceTo(scene.stickPose.tip));
             samples++;
           }
-          if (on) requestAnimationFrame(follow);
+          if (on) afterFrame(follow);
         };
-        requestAnimationFrame(follow);
+        afterFrame(follow);
         scene.setSelected(id);
         await quiet();
         scene.setSelected(null);
@@ -1509,9 +1586,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         const tick = () => {
           if (scene.heldId === 'r1' && d.lift > 0 && d.lift * d.base < up - 1e-4) resolve();
           else if (performance.now() - t0 > 5000) reject(new Error('Timed out: setting down'));
-          else requestAnimationFrame(tick);
+          else afterFrame(tick);
         };
-        requestAnimationFrame(tick);
+        afterFrame(tick);
       });
       scene.setSelected('r1');
       await quiet();
@@ -1535,9 +1612,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           worst = Math.max(worst, pose.tip.distanceTo(scene.stickPose.tip));
           samples++;
         }
-        if (on) requestAnimationFrame(follow);
+        if (on) afterFrame(follow);
       };
-      requestAnimationFrame(follow);
+      afterFrame(follow);
       scene.setPlates(players([{ id: 'k1', type: 'nigiri', variant: 2 }], 2), 'p0');
       scene.setHand([{ id: 'k2', type: 'miso-soup' }]);
       await quiet();
@@ -1552,11 +1629,11 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       scene.setCovered(false);
       await quiet();
       let carriedEver = 0, on = true;
-      const spy = () => { carriedEver = Math.max(carriedEver, scene.carried.size); if (on) requestAnimationFrame(spy); };
-      requestAnimationFrame(spy);
+      const spy = () => { carriedEver = Math.max(carriedEver, scene.carried.size); if (on) afterFrame(spy); };
+      afterFrame(spy);
       scene.setPlates(players([{ id: 'm1', type: 'miso-soup' }], 2), 'p0');
       scene.setHand([{ id: 'm2', type: 'tempura' }]);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       scene.setPlates(players([], 2), 'p0');
       await quiet();
       on = false;
@@ -1579,9 +1656,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           lowest = Math.min(lowest, d.lift * d.base);
           if (d.scaleTarget === 0) dissolved = true;
         }
-        if (on) requestAnimationFrame(watch);
+        if (on) afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       // main.ts order: hand, plates, then the selection.
       scene.setHand(next);
       scene.setPlates(players([], 2), 'p0');
@@ -1615,9 +1692,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
             own.root.updateWorldMatrix(true, true);
             if (parts.some((m) => bodyHits(scene.stickPose, { food: m }).length)) touching++;
           }
-          requestAnimationFrame(sample);
+          afterFrame(sample);
         };
-        requestAnimationFrame(sample);
+        afterFrame(sample);
         scene.setHand([{ id: `dn${pick}`, type: 'eel' }]);
         scene.setPlates(players([], 2, [], [[{ id: `do${pick}`, type: 'miso-soup' }]]), 'p0');
         scene.setSelected(null);
@@ -1637,8 +1714,8 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       const underClosed = wisps();
       // Lifting the cloche releases steam that stays visible while it rises.
       let opened = 0, on = true;
-      const watchSteam = () => { opened = Math.max(opened, scene.fx.wisps.filter((w) => w.anchor && w.age > 0.3).length); if (on) requestAnimationFrame(watchSteam); };
-      requestAnimationFrame(watchSteam);
+      const watchSteam = () => { opened = Math.max(opened, scene.fx.wisps.filter((w) => w.anchor && w.age > 0.3).length); if (on) afterFrame(watchSteam); };
+      afterFrame(watchSteam);
       scene.setCovered(false);
       await wait(() => scene.ownTray().domeOpen > 0.99, 'cloche lifted');
       await wait(() => opened > 0, 'cloche steam', 4000).catch(() => undefined);
@@ -1688,9 +1765,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           worst = Math.max(worst, pose.tip.distanceTo(scene.stickPose.tip));
           samples++;
         }
-        if (on) requestAnimationFrame(follow);
+        if (on) afterFrame(follow);
       };
-      requestAnimationFrame(follow);
+      afterFrame(follow);
       scene.setSelected(d.id);
       await quiet();
       on = false;
@@ -1763,9 +1840,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       const watch = () => {
         const t = scene.trayDishes.get('u0');
         if (t?.flight && t.flight.from.z > 1) flew = true;
-        if (on) requestAnimationFrame(watch);
+        if (on) afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       await quiet();
       on = false;
       results.push({ name: 'a utensil answered mid-transfer still flies back from the plate', ok: flew && scene.trayDishes.has('u0') && !scene.ownItems.has('u0') && scene.returning.size === 0, flew });
@@ -1796,9 +1873,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           samples++;
           for (const prop of props) if (bodyHits(scene.stickPose, { food: prop }).length) through++;
         }
-        if (on) requestAnimationFrame(watch);
+        if (on) afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       scene.setSelected('o0');
       await quiet();
       scene.setSelected(null);
@@ -1830,23 +1907,76 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       results.push({ name: 'looking around alone does not redraw shadows', ok: frames > 0 && shadowFrames === 0 && viewTurned > 0.3 && scene.look.yaw === 0, frames, shadowFrames, viewTurnedDeg: +((viewTurned * 180) / Math.PI).toFixed(1) });
     }
 
-    // Ambient sway (lanterns, noren) runs on over a settled table while frames keep up, and stops once they slow down.
+    // Ambient sway (lanterns, noren) runs on over a settled table while the renderer keeps up (refreshes at the cap) and
+    // the window has focus; it rests without focus, a move from the server still draws then without stirring it, it
+    // resumes when the focus comes back, and it stops once refreshes slow down.
     {
       await quiet();
-      const getDelta = scene.clock.getDelta;
-      let interval = 1 / 60;
-      scene.clock.getDelta = function () { getDelta.call(this); return interval; };
+      const raf = window.requestAnimationFrame;
+      let interval = 1 / 30;
+      let focused = true;
+      // Refreshes `interval` apart, however fast the page really runs.
+      // A callback asked for while faking but run after (the check over) gets the real timestamp.
+      let fakeNow = performance.now(), refreshes = 0, faking = true;
+      // Defined rather than assigned (an override already there may be read-only), and before rAF is patched: should
+      // this throw, nothing is left faked.
+      const focus = Object.getOwnPropertyDescriptor(document, 'hasFocus');
+      Object.defineProperty(document, 'hasFocus', { configurable: true, writable: true, value: () => focused });
+      window.requestAnimationFrame = (cb) => raf.call(window, (t) => {
+        if (!faking) return cb(t);
+        fakeNow += interval * 1000;
+        refreshes++;
+        cb(fakeNow);
+      });
+      const stopped = async () => {
+        const deadline = performance.now() + 3000;
+        while (scene.running && performance.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+        return !scene.running;
+      };
       try {
-        scene.frameAvg = 1 / 60;
+        scene.slowRefreshes = 0;
         scene.requestFrame();
         await new Promise((r) => setTimeout(r, 1000));
         const keptUp = scene.running;
+        // At 120 Hz the scene draws every 4th refresh: the 30 fps cap.
+        interval = 1 / 120;
+        const refreshesAt = refreshes, drawnAt = scene.framesDrawn;
+        // A fixed count of (faked) refreshes, however slowly the page really runs.
+        await wait(() => refreshes - refreshesAt >= 120, '120 refreshes at a faked 120 Hz');
+        const drawnShare = (scene.framesDrawn - drawnAt) / Math.max(1, refreshes - refreshesAt);
+        const capped = scene.running && Math.abs(drawnShare - 0.25) < 0.03;
+        interval = 1 / 30;
+        focused = false;
+        const rested = await stopped();
+        // An opponent plays a dish: drawn into the room (in the scene graph, shown, in a scene draw), the sway still.
+        const swayAt = scene.time, render = scene.renderer.render;
+        let shown = false;
+        scene.renderer.render = function (drawn, ...rest) {
+          const dish = scene.seats.get('p1')?.items.get('unfocused-play');
+          let o = dish?.root, visible = !!o, top = null;
+          for (; o && visible; o = o.parent) { visible = o.visible; top = o; }
+          shown ||= drawn === scene.scene && visible && top === scene.scene;
+          return render.call(this, drawn, ...rest);
+        };
+        scene.setPlates(players([], 2, [], [[{ id: 'unfocused-play', type: 'tempura' }]]), 'p0');
+        const served = (await stopped()) && shown && scene.time === swayAt;
+        scene.renderer.render = render;
+        focused = true;
+        window.dispatchEvent(new FocusEvent('focus'));
+        await new Promise((r) => setTimeout(r, 500));
+        const resumed = scene.running;
         interval = 0.1;
-        const deadline = performance.now() + 3000;
-        while (scene.running && performance.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-        results.push({ name: 'ambient sway runs while frames keep up and stops when they slow down', ok: keptUp && !scene.running, keptUp, stopped: !scene.running, frameAvg: +scene.frameAvg.toFixed(3) });
+        const slowed = await stopped();
+        results.push({ name: 'ambient sway runs at the 30 fps cap while frames keep up and stops when they slow down', ok: keptUp && capped && rested && served && resumed && slowed, keptUp, capped, drawnShare: +drawnShare.toFixed(3), rested, served, resumed, slowed, slowRefreshes: scene.slowRefreshes });
       } finally {
-        scene.clock.getDelta = getDelta;
+        faking = false;
+        window.requestAnimationFrame = raf;
+        if (focus) Object.defineProperty(document, 'hasFocus', focus);
+        else delete document.hasFocus;
+        // Back on the real clock: the gate's slots and the last refresh were on the faster fake one (a scene from before
+        // the frame gate, as a baseline, has none).
+        if (scene.gate) scene.gate = new scene.gate.constructor();
+        scene.loopStarted = true;
       }
     }
 
@@ -1877,26 +2007,34 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       const getDelta = scene.clock.getDelta;
       let frames = 0;
       scene.clock.getDelta = function () { getDelta.call(this); frames++; return 1 / 60; };
+      // Ambient motion runs only in a focused window (see ambientRuns): DevTools or another window holding the focus
+      // must not fail this.
+      const focus = Object.getOwnPropertyDescriptor(document, 'hasFocus');
+      Object.defineProperty(document, 'hasFocus', { configurable: true, writable: true, value: () => true });
       try {
         const angles = [];
         // Thirty frames of 1/60 s (half a second of scene time, however slowly they render) cover half a wave from
         // any phase.
         const deadline = performance.now() + 20000;
         while (frames < 30 && performance.now() < deadline) {
-          scene.frameAvg = 1 / 60;
+          scene.slowRefreshes = 0;
           scene.requestFrame();
           await new Promise((r) => requestAnimationFrame(r));
           angles.push(paw.rotation.x);
         }
         setReduced(true);
         scene.requestFrame();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        // Without ambient motion the loop stops once a frame has taken the request (frames are capped at 30 fps, so a
+        // few refreshes may pass first).
+        await wait(() => !scene.running, 'loop at rest under reduced motion');
         const still = paw.rotation.x;
         setReduced(false);
         const swing = Math.max(...angles) - Math.min(...angles);
         results.push({ name: 'the beckoning cat waves, and holds still under reduced motion', ok: shape > 0 && seenFromSeat > 0 && frames >= 30 && swing > 0.1 && still === 0, pawVertices: shape, seenFromSeat, frames, swing: +swing.toFixed(3), still });
       } finally {
         scene.clock.getDelta = getDelta;
+        if (focus) Object.defineProperty(document, 'hasFocus', focus);
+        else delete document.hasFocus;
       }
       await quiet();
     } catch (e) {
@@ -1951,7 +2089,8 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           scene.setPlates([], ''); scene.setHand([]);
           let deadline = performance.now() + 20000, still = 0;
           for (let y = follow().y, z = at.z; still < 5 && performance.now() < deadline; ) {
-            await new Promise((r) => requestAnimationFrame(r));
+            // A drawn frame each time: at the 30 fps cap most refreshes draw none and would count as still.
+            await nextFrame();
             follow();
             still = Math.abs(at.y - y) < 1e-4 && Math.abs(at.z - z) < 1e-4 ? still + 1 : 0;
             y = at.y; z = at.z;
@@ -1959,7 +2098,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           scene.setPlates(players([], 2), 'p0'); scene.setHand([]);
           deadline = performance.now() + 20000;
           do {
-            await new Promise((r) => requestAnimationFrame(r));
+            await nextFrame();
             follow();
           } while ((scene.cameraMoving || scene.steps.length > 0) && performance.now() < deadline);
           // Under the ceiling beams (they hang 0.43 below the boards), and in front of the wall.
@@ -2056,7 +2195,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         do {
           calls = 0;
           windows++;
-          for (let i = 0; i < 20; i++) { scene.requestFrame(); await new Promise((r) => requestAnimationFrame(r)); }
+          for (let i = 0; i < 20; i++) { scene.requestFrame(); await nextFrame(); }
         } while (calls > 0 && windows < 60);
       } finally {
         scene.gripPose = grip;
@@ -2084,11 +2223,11 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       let dissolved = false, on = true;
       const watch = () => {
         if (scene.trayDishes.get('x1') === first && first.scaleTarget === 0) dissolved = true;
-        if (on) requestAnimationFrame(watch);
+        if (on) afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       scene.setSelected('x2');
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       scene.setHand([{ id: 'x3', type: 'eel' }, { id: 'x4', type: 'tofu' }]);
       scene.setPlates(players([], 2), 'p0');
       scene.setSelected(null);
@@ -2118,9 +2257,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           worst = Math.max(worst, pose.tip.distanceTo(scene.stickFrom.tip));
           samples++;
         }
-        if (on) requestAnimationFrame(watch);
+        if (on) afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       scene.setSelected(null);
       await quiet();
       on = false;
@@ -2151,8 +2290,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       };
       scene.setSelected('bb1');
       await wait(() => poses.length >= 2, 'two frames');
-      // The own property shadows the prototype method: deleting it restores that.
-      delete scene.frame;
+      scene.frame = frame;
       scene.clock.getDelta = getDelta;
       // Where the reach ends: open, REACH_CLEAR (0.26, scene.ts) above the grip.
       const reach = scene.gripPose(d, true, 0.26, { tip: new THREE.Vector3(), axis: new THREE.Vector3(), back: new THREE.Vector3(), gap: 0, handGap: 0 });
@@ -2187,7 +2325,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         scene.setPlates([], 'p0');
         scene.setPlates(players([], 2, [], [[{ id: op, type: 'eel' }]], [[{ id: ok, type: 'fruit', variant: 5 }]]), 'p0');
         scene.setHand([{ id: `${id}-3`, type: 'eel' }, { id: `${id}-4`, type: 'tofu' }]);
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await nextFrame();
         const seat = scene.seats.get('p1');
         rematch[label] = { carried: scene.carried.size, kept: scene.ownKept.size, plate: scene.ownItems.size, opponentDish: seat?.items.get(op)?.key ?? null, opponentKept: seat?.kept.get(ok)?.key ?? null };
         await quiet();
@@ -2213,15 +2351,15 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       let dissolved = false, on = true;
       const watch = () => {
         if (scene.trayDishes.get('st1') === first && first.scaleTarget === 0) dissolved = true;
-        if (on) requestAnimationFrame(watch);
+        if (on) afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       scene.setSelected('st2');
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       scene.setHand([{ id: 'st3', type: 'eel' }, { id: 'st4', type: 'tofu' }]);
       scene.setPlates(players([], 2), 'p0');
       scene.setSelected(null);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       const canvas = scene.renderer.domElement;
       first.root.updateWorldMatrix(true, true);
       const p = first.root.getWorldPosition(new THREE.Vector3()).project(scene.camera);
@@ -2279,18 +2417,26 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       scene.setHand([]);
       await quiet();
       const dealt = [];
-      let frames = 0;
+      let frames = 0, sampled = scene.framesDrawn;
+      const dealAt = performance.now();
       await new Promise((resolve) => {
+        // Once per drawn frame: at the 30 fps cap most refreshes draw none.
         const sample = () => {
-          if (scene.trayDishes.size > 0) {
+          if (scene.trayDishes.size > 0 && scene.framesDrawn !== sampled) {
+            sampled = scene.framesDrawn;
             frames++;
             for (const t of throughShell()) dealt.push({ frame: frames, ...t });
           }
-          if (frames >= 3) resolve();
-          else requestAnimationFrame(sample);
+          // Three frames, or the check fails (frames !== 3) rather than waits on a scene that stopped drawing.
+          if (frames >= 3 || performance.now() - dealAt > 10000) resolve();
+          else {
+            // The deal may settle in fewer frames than sampled (at rest, unfocused): ask for the rest.
+            scene.requestFrame();
+            afterFrame(sample);
+          }
         };
         scene.setHand(tall.map((type, i) => ({ id: `dn${i}`, type })));
-        requestAnimationFrame(sample);
+        afterFrame(sample);
       });
       await quiet();
       scene.setCovered(false);
@@ -2312,9 +2458,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           flight.cloche = Math.min(flight.cloche, own.domeOpen);
           flight.target = Math.min(flight.target, own.domeTarget);
         }
-        requestAnimationFrame(watch);
+        afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       scene.setPlates(players([], 2), 'p0');
       scene.setHand([...rest, { id: 'ur', type: 'chopsticks' }]);
       scene.setCovered(true);
@@ -2345,9 +2491,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           const floor = own.content.getWorldPosition(new THREE.Vector3()).y;
           outgoing.landedGap = Math.min(outgoing.landedGap, lowestWorld(d.food) - floor);
         }
-        requestAnimationFrame(watchOut);
+        afterFrame(watchOut);
       };
-      requestAnimationFrame(watchOut);
+      afterFrame(watchOut);
       scene.setPlates(players([], 2), 'p0');
       scene.setHand([{ id: 'oz1', type: 'tofu' }, { id: 'oz2', type: 'eel' }]);
       await quiet();
@@ -2373,9 +2519,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           lifted++;
           lowest = Math.min(lowest, own.domeOpen);
         }
-        requestAnimationFrame(watch);
+        afterFrame(watch);
       };
-      requestAnimationFrame(watch);
+      afterFrame(watch);
       scene.setCovered(false);
       scene.setSelected('rv1');
       await quiet();
@@ -2427,9 +2573,9 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           own.root.updateWorldMatrix(true, true);
           if (bodyHits(scene.stickPose, { food: shell }).length) hits++;
         }
-        requestAnimationFrame(sample);
+        afterFrame(sample);
       };
-      requestAnimationFrame(sample);
+      afterFrame(sample);
       await quiet();
       on = false;
       shell.material.side = side;
@@ -2446,7 +2592,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       scene.setCovered(false);
       await wait(() => scene.fx.wisps.some((w) => w.anchor), 'cloche steam', 6000);
       setReduced(true);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       const left = scene.fx.wisps.filter((w) => w.anchor).length + scene.fx.ripples.filter((r) => r.mesh.parent).length;
       setReduced(false);
       await quiet();
@@ -2465,7 +2611,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       scene.setSeatLook('p1', { yaw: 1.1, pitch: 0.3 });
       scene.setSpeaking(['p2']);
       await quiet();
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       await wait(() => !scene.buddiesMoving, 'buddies turned');
       const buddy = (id) => scene.seats.get(id)?.buddy;
       const [mochi, kai, rin] = ['p1', 'p2', 'p3'].map(buddy);
@@ -2480,7 +2626,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       scene.setSpeaking([]);
       for (const id of ['p1', 'p3']) scene.setSeatLook(id, { yaw: 0, pitch: 0 });
       // The changes reach the buddies on the next frame.
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       await wait(() => !scene.buddiesMoving, 'buddies back');
       results.push({ name: 'a buddy stops talking and turns back with its seat', ok: !kai.speaker.visible && turned(mochi, 0) && turned(rin, 0), speaker: kai.speaker.visible, turns: [mochi, rin].map((b) => +b.turn.rotation.y.toFixed(3)) });
       // A seat looking at a player faces that player on this screen whatever its raw turn (every client lays the oval
@@ -2493,7 +2639,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       const off = (a) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
       scene.setSeatLook('p1', { yaw: 2, pitch: 0, at: 'p0' });
       scene.setSeatLook('p3', { yaw: -2, pitch: 0, at: 'p2' });
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       await wait(() => !scene.buddiesMoving, 'buddies facing players');
       const atMe = off(facing(mochi, scene.camera.position)), atKai = off(facing(rin, kai.head(new THREE.Vector3())));
       // My view centred on Kai's buddy tells the table I look at Kai; centred on my own tray, only that it is the tray.
@@ -2504,7 +2650,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       const toKai = kaiHead.clone().sub(scene.camera.position).normalize();
       const seatDir = new THREE.Vector3(0, 0, -1).applyMatrix4(new THREE.Matrix4().extractRotation(scene.seatCamera));
       scene.turn({ yaw: Math.atan2(-toKai.x, -toKai.z) - Math.atan2(-seatDir.x, -seatDir.z), pitch: Math.asin(toKai.y) - Math.asin(seatDir.y) });
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       const aimedReport = reports.at(-1);
       // Reframing moves the camera without a turn (a narrow window pulls it back): the table is told again who the
       // view centre rests on now.
@@ -2514,7 +2660,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       scene.resize();
       await quiet();
       await wait(() => !scene.cameraMoving, 'camera reframed');
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       const centre = new THREE.Ray(scene.camera.position.clone(), scene.camera.getWorldDirection(new THREE.Vector3()));
       const near = [...scene.seats.values()].map((seat) => ({ id: seat.playerId, angle: centre.direction.angleTo(seat.buddy.head(new THREE.Vector3()).sub(centre.origin)) })).sort((x, y) => x.angle - y.angle)[0];
       const reframed = reports.slice(aimed);
@@ -2524,7 +2670,7 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
       scene.resize();
       await quiet();
       scene.turn({ yaw: 0, pitch: 0 });
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await nextFrame();
       const trayReport = reports.at(-1);
       scene.options.onLook = onLook;
       results.push({ name: 'reframing the camera tells the table again who the view centre rests on', ok: resized.reports > 0 && resized.at === resized.expectedAt, ...resized });
@@ -2568,6 +2714,18 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         // Awaited before any state is read: from here to the result nothing awaits, so a resize cannot slip in between.
         const { MSAA_MAX_PIXELS, MSAA_SAMPLES } = await import(/* @vite-ignore */ new URL('post.ts', new URL(modulePath, import.meta.url)).href);
         const post = scene.post, r = scene.renderer, gl = r.getContext();
+        // The ratio rule at both sides of the cutoff, whatever this display's own ratio: the chain sized small (well under
+        // the size cap) at 1 multisamples, at 1.5 and 2 smooths with FXAA instead. Sized back after.
+        const listedSamples = (format) => [...(gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) ?? [])];
+        const gpuSamples = listedSamples(gl.RGBA16F).find((n) => n >= 2 && n <= MSAA_SAMPLES && listedSamples(gl.DEPTH_COMPONENT24).includes(n));
+        if (gpuSamples && !post.msaaDropped) {
+          const size = [...post.size];
+          const at = (ratio) => { post.setSize(320, 240, ratio); return { ratio, samples: post.target.samples, fxaa: post.smooth.enabled }; };
+          const ratios = [at(1), at(1.5), at(2)];
+          post.setSize(...size);
+          const ok = ratios[0].samples === gpuSamples && !ratios[0].fxaa && ratios.slice(1).every((x) => x.samples === 0 && x.fxaa);
+          results.push({ name: 'the scene is multisampled below pixel ratio 1.5 and smoothed with FXAA from it', ok, gpuSamples, ratios });
+        }
         const before = { samples: post.target.samples, smoothing: post.smooth.enabled, effects: post.ao.enabled && post.bloom.enabled };
         // Asked of the GPU here, not taken from the chain's own probe: a sample count from 2 up to the chain's cap that the
         // scene target's colour (RGBA16F) and depth formats both list.
@@ -2578,7 +2736,8 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
         // chain's own target when it is multisampled, else a probe like it. Never above the size cap, where the chain
         // rightly does without, and a probe would allocate hundreds of MB.
         let msaaExpected = false;
-        if (common && post.target.width * post.target.height <= MSAA_MAX_PIXELS) {
+        // The policy, spelled out rather than read from post.ts: hi-DPI (pixel ratio 1.5 and up) draws without MSAA.
+        if (common && post.target.width * post.target.height <= MSAA_MAX_PIXELS && r.getPixelRatio() < 1.5) {
           const probe = before.samples > 0 ? null : new THREE.WebGLRenderTarget(post.target.width, post.target.height, { type: THREE.HalfFloatType, samples: common, depthTexture: new THREE.DepthTexture(post.target.width, post.target.height) });
           r.setRenderTarget(probe ?? post.target);
           msaaExpected = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
@@ -2693,6 +2852,33 @@ export default async function verifyScene(modulePath = '/src/client/scene.ts', a
           name: 'without multisampling FXAA smooths the room but not the name tags or the menu card, and the canvas stays opaque',
           ok: canvasAntialias === false && startedRight && before.effects && post.ao.enabled && post.bloom.enabled && post.target.samples === 0 && smoothing && tags.length > 0 && tagLettering > 20 && menuLettering > 200 && strayMarks === 0 && letteringChanged === 0 && smoothedPixels > 1000 && notSmoothing <= smoothedPixels / 1000 && opaque,
           canvasAntialias, before, msaaExpected, expectedSamples: msaaExpected ? common : 0, samples: post.target.samples, smoothing, tags: tags.length, marked, strayMarks, tagLettering, menuLettering, letteringChanged, smoothedPixels, notSmoothing, opaque,
+        });
+
+        // Shedding AO, then bloom, as a slow GPU does (see degrade()): the output pass reads the chain's fallback for each,
+        // and the room still draws as before but for that effect (a broken fallback would turn it black or garbled).
+        const mean = (px) => {
+          let sum = 0;
+          for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+          return sum / (px.length / 4) / 3;
+        };
+        const full = mean(smoothing ? smoothed : sharp);
+        const uniforms = post.output.material.uniforms;
+        const shed = [];
+        while ((post.ao.enabled || post.bloom.enabled) && post.degrade()) {
+          for (let k = 0; k < 10 && gl.getError() !== gl.NO_ERROR; k++);
+          const px = canvas(post.smooth.enabled);
+          let opaqueAfter = true;
+          for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) { opaqueAfter = false; break; }
+          shed.push({
+            ao: post.ao.enabled, bloom: post.bloom.enabled, glError: gl.getError(), opaque: opaqueAfter, mean: +mean(px).toFixed(1),
+            // (A pre-change baseline chain has no such uniforms: the check then fails rather than throws.)
+            fallback: !!post.nothing && (post.ao.enabled || uniforms.tAO?.value === post.nothing) && (post.bloom.enabled || uniforms.tBloom?.value === post.nothing),
+          });
+        }
+        results.push({
+          name: 'with AO and then bloom shed, the room still draws through the output pass',
+          ok: shed.length === 2 && !shed[0].ao && shed[0].bloom && !shed[1].bloom && shed.every((x) => x.glError === gl.NO_ERROR && x.opaque && x.fallback && Math.abs(x.mean - full) < full * 0.2),
+          full: +full.toFixed(1), shed,
         });
       }
     }

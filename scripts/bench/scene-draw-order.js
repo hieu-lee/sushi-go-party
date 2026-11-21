@@ -4,6 +4,8 @@
 // the scene's own renderer.render() (shadow maps included; not the post chain's full-screen passes) and the program
 // switches (gl.useProgram calls) per frame, for the landing and for a seated table holding a selection.
 // In a task-owned /healthz page on the dev server, page in front: `(await import('/scripts/bench/scene-draw-order.js')).default()`.
+import { drawFrames, fakeFocus } from './drawn-frames.js';
+
 export default async function sceneDrawOrder({ seats = 6, rounds = 6, frames = 45 } = {}) {
   const { SushiScene } = await import('/src/client/scene.ts');
   // /healthz has no viewport tag: without one a phone lays the page out 980 px wide, not at its own width.
@@ -15,7 +17,6 @@ export default async function sceneDrawOrder({ seats = 6, rounds = 6, frames = 4
   scene.slowFrames = -1;
   const r = scene.renderer;
   const gl = r.getContext();
-  const raf = () => new Promise((res) => requestAnimationFrame(() => res()));
   const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
   let programs = 0;
   const useProgram = gl.useProgram;
@@ -32,17 +33,22 @@ export default async function sceneDrawOrder({ seats = 6, rounds = 6, frames = 4
     for (let i = 0; i < rounds * 2; i++) {
       const order = i % 2 ? 'three' : 'table';
       r.setOpaqueSort(order === 'three' ? null : scene.opaqueOrder);
-      for (let k = 0; k < 5; k++) { scene.requestFrame(); await raf(); }
+      // Five drawn frames in the new order before the timed ones (the first after a switch relinks state).
+      draws = 0;
+      await drawFrames(scene, () => draws, 5);
       ms = 0; draws = 0; programs = 0;
-      for (let k = 0; k < frames; k++) { scene.requestFrame(); await raf(); }
+      // `frames` drawn frames, or an error (see drawFrames).
+      await drawFrames(scene, () => draws, frames);
       runs[order].ms.push(ms / draws);
       runs[order].programs.push(programs / draws);
     }
     r.setOpaqueSort(scene.opaqueOrder);
     return { state, threeOrder: { renderMs: median(runs.three.ms), useProgram: median(runs.three.programs) }, tableOrder: { renderMs: median(runs.table.ms), useProgram: median(runs.table.programs) }, renderMsRanges: { three: [Math.min(...runs.three.ms), Math.max(...runs.three.ms)].map((x) => +x.toFixed(2)), table: [Math.min(...runs.table.ms), Math.max(...runs.table.ms)].map((x) => +x.toFixed(2)) } };
   };
+  let unfocus = () => {};
   // Whatever happens, the page gets back the renderer, scene and classes as they were.
   try {
+    unfocus = fakeFocus();
     const out = [];
     // No frame runs until the room's programs have linked (seconds on a cold shader cache): the landing starts after.
     while (scene.compiling) await sleep(100);
@@ -60,6 +66,7 @@ export default async function sceneDrawOrder({ seats = 6, rounds = 6, frames = 4
     out.push(await measure('seated, holding a selection'));
     return out;
   } finally {
+    unfocus();
     r.render = render;
     gl.useProgram = useProgram;
     scene.dispose();

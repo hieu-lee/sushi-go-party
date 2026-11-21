@@ -1,14 +1,15 @@
 /**
  * Post-processing for the restaurant on capable screens: the scene renders linear HDR into a multisampled half-float
  * target, then screen-space ambient occlusion (half resolution, normals rebuilt from depth), bloom on the lantern paper
- * and its brightest reflections, and a final pass that tone maps and encodes sRGB onto the canvas. Where the scene draw
- * cannot be multisampled (slow GPU, huge window, driver), FXAA smooths the edges of that final image instead. Small or
- * touch screens, and renderers that cannot draw half floats, skip all of it and render straight to a multisampled canvas.
+ * and its brightest reflections, and a final pass that applies both, tone maps and encodes sRGB onto the canvas. Where
+ * the scene draw is not multisampled (hi-DPI screen, slow GPU, huge window, driver), FXAA smooths the edges of that
+ * final image instead. Small or touch screens, and renderers that cannot draw half floats, skip all of it and render
+ * straight to a multisampled canvas.
  */
 import * as THREE from 'three';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
-import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { FullScreenQuad, type Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
@@ -52,6 +53,12 @@ export const MSAA_SAMPLES = 4;
  * hundreds of MB, and that many pixels leave little aliasing to smooth.
  */
 export const MSAA_MAX_PIXELS = 2560 * 1600;
+/**
+ * Pixel ratio from which the scene draw is not multisampled: on a hi-DPI screen an aliased step is a fraction of a CSS
+ * pixel, and FXAA's result cannot be told from 4x MSAA's at that density, while the multisampled draw costs a sixth of
+ * a seated frame more (2646x1575 on an M4 Max, sync-timed frames).
+ */
+export const MSAA_MAX_RATIO = 1.5;
 
 /**
  * The tone-mapping curve on both tiers: three's constant for the renderer (the low tier applies it when drawing to the
@@ -61,24 +68,40 @@ export const MSAA_MAX_PIXELS = 2560 * 1600;
 const TONE_CURVE = { constant: THREE.NeutralToneMapping, glsl: 'NeutralToneMapping' } as const;
 export const TONE_MAPPING = TONE_CURVE.constant;
 
+/** How far the AO darkens what it occludes (1: as computed). */
+const AO_INTENSITY = 0.85;
+
 /**
- * Tone mapping (TONE_CURVE at the renderer's exposure) and sRGB encoding, written out whatever the pass draws into, so an
- * effect that wants display-referred input (FXAA) can follow it in `passes`. The material is not
- * `toneMapped`, so the renderer adds nothing of its own when this pass draws to the canvas.
+ * The one full-size pass over the scene draw: the AO darkens it and the bloom adds to it (both computed at half
+ * resolution beforehand), then tone mapping (TONE_CURVE at the renderer's exposure) and sRGB encoding, written out
+ * whatever the pass draws into, so an effect that wants display-referred input (FXAA) can follow it. Each effect
+ * blending into a full-size copy of the image instead costs three more full-size passes, as much as the effects. The
+ * material is not `toneMapped`, so the renderer adds nothing of its own when this pass draws to the canvas.
  */
 const OutputShader = {
   name: 'RestaurantOutput',
-  uniforms: { tDiffuse: { value: null as THREE.Texture | null } },
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    tAO: { value: null as THREE.Texture | null },
+    aoIntensity: { value: 0 },
+    tBloom: { value: null as THREE.Texture | null },
+  },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
     #include <tonemapping_pars_fragment>
     uniform sampler2D tDiffuse;
+    uniform sampler2D tAO;
+    uniform float aoIntensity;
+    uniform sampler2D tBloom;
     varying vec2 vUv;
     void main() {
       vec4 color = texture2D(tDiffuse, vUv);
-      gl_FragColor = sRGBTransferOETF(vec4(${TONE_CURVE.glsl}(color.rgb), color.a));
+      // Added as three's additive blending adds it, weighted by its alpha: the glow falls off faster than its colour.
+      vec4 bloom = texture2D(tBloom, vUv);
+      vec3 lit = color.rgb * mix(vec3(1.0), texture2D(tAO, vUv).rgb, aoIntensity) + bloom.rgb * bloom.a;
+      gl_FragColor = sRGBTransferOETF(vec4(${TONE_CURVE.glsl}(lit), color.a));
     }`,
 };
 
@@ -130,31 +153,32 @@ function sharpAwareFxaa(): FXAAPass {
   return pass;
 }
 
-/** Every material a pass holds; a few only serve its debug outputs, but linking them too keeps any new pass covered. */
-function passMaterials(pass: Pass): THREE.Material[] {
-  return Object.values(pass)
-    .flatMap((value: unknown) => (Array.isArray(value) ? value : [value]))
-    .filter((value): value is THREE.Material => value instanceof THREE.Material);
-}
+const BLUR_X = new THREE.Vector2(1, 0);
+const BLUR_Y = new THREE.Vector2(0, 1);
 
 /**
- * The effects run as an ordered list of three.js passes over two buffers: the scene's multisampled target (with the
- * depth the AO reads) and one single-sampled spare. Only the scene draw is multisampled, so the chain costs one MSAA
- * buffer, not two. The last enabled pass draws to the canvas. Buffers alternate on every pass that writes a new image
- * (needsSwap): with the AO on, the second such pass (the output, when FXAA follows it) writes back into the scene
- * target. FXAA only runs while that target is single-sampled, so this costs no resolve; another effect after the
- * output that runs alongside multisampling should get a second spare instead.
+ * The scene draws into its multisampled target (with the depth the AO reads); the AO (three's GTAOPass) and the bloom
+ * (UnrealBloomPass's shaders) only fill their own half-size buffers from it, and the output pass composes all three
+ * onto the canvas, or, under FXAA, into a single-sampled spare that FXAA reads. Only the scene draw is multisampled, so
+ * the chain costs one MSAA buffer, not two.
  */
 export class PostChain {
   /** Render target the scene draws into: materials must be compiled against it (see `compile`). */
   readonly target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1, 1) });
+  /** The output under FXAA: allocated on first use, so not at all while the scene draw is multisampled. */
   private readonly spare = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   private readonly ao: GTAOPass;
   private readonly bloom: UnrealBloomPass;
+  private readonly quad = new FullScreenQuad();
   private readonly output = new ShaderPass(OutputShader);
   /** Edge smoothing on the display-referred image, only while the scene draw is not multisampled (see applySamples). */
   private readonly smooth = sharpAwareFxaa();
   private readonly passes: Pass[];
+  /**
+   * What the output pass reads for an effect that is off: black, i.e. no bloom, and AO at no intensity. The chain's own:
+   * three ties an uploaded texture to the renderer that uploaded it until the texture is disposed.
+   */
+  private readonly nothing = Object.assign(new THREE.DataTexture(new Uint8Array(4), 1, 1), { needsUpdate: true });
   /** Samples the GPU allows the scene draw (colour and depth alike), read from a live context. */
   private msaaSupported = 0;
   /** Multisampling was dropped for good: a slow renderer (degrade) or a framebuffer the driver refused. */
@@ -191,15 +215,15 @@ export class PostChain {
     this.ao.setGBuffer(this.target.depthTexture ?? undefined);
     this.ao.updateGtaoMaterial({ radius: 0.32, distanceExponent: 1.6, thickness: 1.2, scale: 1.15, samples: 8 });
     this.ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
-    this.ao.blendIntensity = 0.85;
+    // The output pass applies the denoised AO itself.
+    this.ao.output = GTAOPass.OUTPUT.Off;
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.18, 0.25, BLOOM_THRESHOLD);
+    // UnrealBloomPass sets the radius on each of its own renders, which renderBloom replaces.
+    this.bloom.compositeMaterial.uniforms.bloomRadius.value = this.bloom.radius;
     // Their full-screen passes never test depth, but three gives every render target a depth buffer by default.
     const flat = [this.ao.gtaoRenderTarget, this.ao.pdRenderTarget, this.bloom.renderTargetBright, ...this.bloom.renderTargetsHorizontal, ...this.bloom.renderTargetsVertical];
     for (const t of flat) t.depthBuffer = false;
-    // The bloom composite has alpha everywhere: added as three does, it would mark the whole image (see keepSharp).
-    addLight(this.bloom.blendMaterial);
     this.output.material.toneMapped = false;
-    // The AO reads the scene's depth, so it must stay first.
     this.passes = [this.ao, this.bloom, this.output, this.smooth];
   }
 
@@ -220,9 +244,7 @@ export class PostChain {
     const pass = [this.ao, this.bloom].find((p) => p.enabled);
     if (!pass) return false;
     pass.enabled = false;
-    // Free its buffers now; the spare is reallocated on the next draw only if a pass still writes into it.
     this.disposePass(pass);
-    this.spare.dispose();
     return true;
   }
 
@@ -237,11 +259,16 @@ export class PostChain {
     }
   }
 
-  /** Multisample the scene target as far as the GPU, `msaaDropped` and its size allow; a change reallocates it. */
+  /**
+   * Multisample the scene target as far as the GPU, `msaaDropped`, its size and its pixel ratio allow; a change
+   * reallocates it.
+   */
   private applySamples(): void {
     const allowed = this.msaaDropped ? 0 : this.msaaSupported;
-    const samples = this.target.width * this.target.height <= MSAA_MAX_PIXELS ? allowed : 0;
+    const samples = this.target.width * this.target.height <= MSAA_MAX_PIXELS && this.size[2] < MSAA_MAX_RATIO ? allowed : 0;
     this.smooth.enabled = samples === 0;
+    // Reallocated on the next draw only if FXAA comes back.
+    if (!this.smooth.enabled) this.spare.dispose();
     if (samples === this.target.samples) return;
     this.target.samples = samples;
     this.target.dispose();
@@ -294,15 +321,46 @@ export class PostChain {
       }
     }
     renderer.render(this.scene, this.camera);
-    let read = this.target;
-    let write = this.spare;
-    const enabled = this.passes.filter((p) => p.enabled);
-    enabled.forEach((pass, i) => {
-      pass.renderToScreen = i === enabled.length - 1;
-      pass.render(renderer, write, read, dt, false);
-      if (pass.needsSwap) [read, write] = [write, read];
-    });
+    const uniforms = this.output.material.uniforms;
+    // GTAOPass with its output off writes only its own buffers: the buffer arguments go unread.
+    if (this.ao.enabled) this.ao.render(renderer, this.spare, this.target, dt, false);
+    uniforms.tAO.value = this.ao.enabled ? this.ao.pdRenderTarget.texture : this.nothing;
+    uniforms.aoIntensity.value = this.ao.enabled ? AO_INTENSITY : 0;
+    if (this.bloom.enabled) this.renderBloom();
+    uniforms.tBloom.value = this.bloom.enabled ? this.bloom.renderTargetsHorizontal[0].texture : this.nothing;
+    this.output.renderToScreen = !this.smooth.enabled;
+    this.output.render(renderer, this.spare, this.target, dt, false);
+    if (this.smooth.enabled) {
+      this.smooth.renderToScreen = true;
+      this.smooth.render(renderer, this.target, this.spare, dt, false);
+    }
     renderer.setRenderTarget(null);
+  }
+
+  /**
+   * UnrealBloomPass's render without its last step, which adds the bloom onto a full-size copy of the image (the output
+   * pass adds it instead): the bright parts at half size, blurred at five sizes and composed into its first buffer.
+   */
+  private renderBloom(): void {
+    const { renderer, bloom, quad } = this;
+    const draw = (material: THREE.Material, target: THREE.WebGLRenderTarget): void => {
+      quad.material = material;
+      renderer.setRenderTarget(target);
+      quad.render(renderer);
+    };
+    bloom.materialHighPassFilter.uniforms.tDiffuse.value = this.target.texture;
+    let input = bloom.renderTargetBright;
+    draw(bloom.materialHighPassFilter, input);
+    bloom.separableBlurMaterials.forEach((blur, i) => {
+      blur.uniforms.colorTexture.value = input.texture;
+      blur.uniforms.direction.value = BLUR_X;
+      draw(blur, bloom.renderTargetsHorizontal[i]);
+      blur.uniforms.colorTexture.value = bloom.renderTargetsHorizontal[i].texture;
+      blur.uniforms.direction.value = BLUR_Y;
+      input = bloom.renderTargetsVertical[i];
+      draw(blur, input);
+    });
+    draw(bloom.compositeMaterial, bloom.renderTargetsHorizontal[0]);
   }
 
   /**
@@ -326,13 +384,16 @@ export class PostChain {
         if (program) programs.push(program);
       }
     };
-    // Every pass still in use but FXAA (always last when on) may draw offscreen (an effect degrade() dropped never comes
-    // back); the output and FXAA, which turns on and off with multisampling, may end the chain on the canvas, which
+    // The effects still in use draw offscreen (one degrade() dropped never comes back), and so does the output under
+    // FXAA; the output and FXAA, which turns on and off with multisampling, may end the chain on the canvas, which
     // selects other programs.
+    const offscreen: THREE.Material[] = [this.output.material];
+    if (this.ao.enabled) offscreen.push(this.ao.gtaoMaterial, this.ao.pdMaterial);
+    if (this.bloom.enabled) offscreen.push(this.bloom.materialHighPassFilter, ...this.bloom.separableBlurMaterials, this.bloom.compositeMaterial);
     this.renderer.setRenderTarget(this.target);
-    keep(this.renderer.compile(stage(this.passes.filter((p) => p.enabled && p !== this.smooth).flatMap(passMaterials)), this.camera));
+    keep(this.renderer.compile(stage(offscreen), this.camera));
     this.renderer.setRenderTarget(null);
-    keep(this.renderer.compile(stage([this.output, this.smooth].flatMap(passMaterials)), this.camera));
+    keep(this.renderer.compile(stage([this.output.material, this.smooth.material]), this.camera));
     quad.dispose();
     return () => programs.every((p) => p.isReady?.() !== false);
   }
@@ -340,6 +401,8 @@ export class PostChain {
   dispose(): void {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onRestored);
     for (const pass of this.passes) this.disposePass(pass);
+    this.nothing.dispose();
+    this.quad.dispose();
     this.target.dispose();
     this.spare.dispose();
   }

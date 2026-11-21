@@ -32,6 +32,7 @@ import {
   ChopstickRig, copyPose, ease, FoodFx, HAND_GAP, lerpPose, makePose, STICK_LEN, STICK_R1, stickRadius, TIP_R1, traitsOf,
   type DishTraits, type Landing, type StickPose,
 } from './scene-motion';
+import { FrameGate } from './frame-gate';
 
 export interface SceneCard {
   id: string;
@@ -193,14 +194,22 @@ const DOME_FX_OPEN = 0.5;
 const REDUCED_SPEED = 10;
 const MAX_LAG = 4;
 const MAX_DT = 0.25;
-/** Ambient-only frames (lantern sway) continue only while recent animated frames took less than this (seconds). */
-const AMBIENT_BUDGET = 1 / 30;
 /**
- * Frame interval (seconds) above which the high tier sheds post effects, one per POST_PATIENCE slow frames. Under 24 fps:
- * a display or power saver that caps frames at 30 Hz must not count as a slow renderer.
+ * Frame budgets judge the renderer by the browser's refreshes (see timeRefresh), as render cost itself cannot be read
+ * (the GPU works asynchronously). Ambient-only frames (lantern sway) stop once AMBIENT_PATIENCE refreshes in a row came
+ * slower than this (seconds): a renderer that falls that far behind the 30 fps cap is short of time for the UI, while a
+ * single stall (a collection, a dragged window) stops nothing.
+ */
+const AMBIENT_BUDGET = 1 / 24;
+const AMBIENT_PATIENCE = 15;
+/**
+ * Refresh interval (seconds) above which the high tier sheds post effects, one per POST_PATIENCE slow refreshes. Under 24 fps:
+ * well below the cap, which (as a display or power saver at 30 Hz) must not count as a slow renderer.
  */
 const POST_BUDGET = 1 / 24;
 const POST_PATIENCE = 40;
+/** Ambient motion rests this long (ms) after anything last asked for a frame or the player last moved (see ambientRuns). */
+const AMBIENT_REST = 60_000;
 /** Height of the bottom dock (seat bar and action) that the own plate must stay above, in CSS pixels. */
 const DOCK_PX = 128;
 /** Pixels a press travels before it turns the view instead of picking. */
@@ -426,10 +435,11 @@ export class SushiScene {
    * the (then multisampled) canvas.
    */
   private readonly post: PostChain | null;
-  /** Consecutive frames over POST_BUDGET (see frame()); -1 once the post chain has nothing left to drop. */
+  /** Consecutive refreshes over POST_BUDGET (see timeRefresh); -1 once the post chain has nothing left to drop. */
   private slowFrames = 0;
 
   private raf = 0;
+  private readonly gate = new FrameGate();
   private running = false;
   private disposed = false;
   private time = 0;
@@ -767,6 +777,10 @@ export class SushiScene {
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h, false);
       this.post?.setSize(w, h, ratio);
+      // Resizing the buffers cleared the canvas: even at the same view (only the pixel ratio changed) it needs a frame, and
+      // on the next refresh rather than the next 30 Hz slot, or a window being dragged would show blank in between.
+      this.cleared = true;
+      this.requestFrame();
     }
     // The same size again (the window's handler and the stage's observer both report one change, or only the pixel
     // ratio changed: the view is the same): nothing jumped, so nothing is reframed (a glide begun since goes on); only
@@ -857,8 +871,20 @@ export class SushiScene {
     this.running = true;
     this.clock.getDelta();
     this.loopStarted = true;
-    const tick = (): void => {
+    const tick = (now: number): void => {
       if (!this.running) return;
+      this.timeRefresh(now);
+      // Refreshes between 30 Hz slots do nothing else (but redraw a canvas a resize cleared); a request waits at most for
+      // the next slot.
+      if (!this.gate.pass(now)) {
+        if (!this.cleared) {
+          this.raf = requestAnimationFrame(tick);
+          return;
+        }
+        // Drawn now all the same, and counted as the slot's frame: no regular one follows it within the slot.
+        this.gate.took(now);
+      }
+      this.cleared = false;
       this.frame();
       if (this.needsContinuous()) this.raf = requestAnimationFrame(tick);
       else this.running = false;
@@ -868,8 +894,15 @@ export class SushiScene {
 
   private requestFrame(): void {
     this.wake = true;
+    this.activeAt = performance.now();
     if (!this.running) this.start();
   }
+
+  /** A resize cleared the canvas since the last frame: the next refresh draws, slot or not (see resize). */
+  private cleared = false;
+
+  /** When something last asked for a frame or the player last moved (see AMBIENT_REST). */
+  private activeAt = performance.now();
 
   /** Something asked for a frame (state change, pointer, resize) since the last one. */
   private wake = true;
@@ -877,36 +910,67 @@ export class SushiScene {
   private moving = false;
   /** The camera is still easing (parallax, framing): frames continue, but shadows stay as they are. */
   private cameraMoving = false;
-  /** Rolling frame interval (seconds) of recent frames, for the ambient-motion budget. */
+  /** Rolling interval (seconds) between recent refreshes, for the post budget (see timeRefresh). */
   private frameAvg = 1 / 60;
-  /** The loop has just started: its first interval runs from start() to the first frame, not frame to frame. */
+  /** Refreshes in a row slower than AMBIENT_BUDGET (see timeRefresh). */
+  private slowRefreshes = 0;
+  /** The loop has just started: its first interval runs from start() to the first refresh, not refresh to refresh. */
   private loopStarted = false;
+  private lastRefresh = 0;
 
   /**
-   * Render while anything moves: queued beats, converging dishes, domes, sticks, effects, camera, the idle hero belt.
-   * Once everything has come to rest the loop stops, except for gentle ambient sway (lanterns, noren), which only keeps
-   * running when motion is allowed and the renderer keeps up (on a slow GPU it would only steal frames from the UI).
+   * The renderer's pace, from every refresh the loop sees, drawn or skipped by the frame gate: while the renderer keeps up
+   * with the cap, the skipped refreshes come at the display's rate; once it falls behind, every refresh draws, and they
+   * come as slowly as it renders. Drawn frames alone would also count the gate's own skips. Not the first refresh after a
+   * start (the pause before it), nor while the context is lost (nothing is drawn then).
+   */
+  private timeRefresh(now: number): void {
+    const gap = (now - this.lastRefresh) / 1000;
+    this.lastRefresh = now;
+    if (this.loopStarted || this.renderer.getContext().isContextLost()) {
+      this.loopStarted = false;
+      return;
+    }
+    this.frameAvg += (Math.min(gap, 0.5) - this.frameAvg) * 0.1;
+    this.slowRefreshes = gap > AMBIENT_BUDGET ? this.slowRefreshes + 1 : 0;
+    if (this.post && this.slowFrames >= 0) this.slowFrames = this.frameAvg > POST_BUDGET ? this.slowFrames + 1 : 0;
+  }
+
+  /**
+   * Render while anything moves: queued beats, converging dishes, domes, sticks, effects, camera. Once everything has
+   * come to rest the loop stops, except for ambient motion (see ambientRuns).
    */
   private needsContinuous(): boolean {
     if (this.steps.length > 0 || this.pendingHand || this.pendingPlates || this.wake || this.moving || this.cameraMoving || this.buddiesMoving || this.fx.active) return true;
-    if (this.reducedMotion.matches) return false;
-    return this.idle() || this.frameAvg < AMBIENT_BUDGET;
+    return this.ambientRuns();
+  }
+
+  /**
+   * Ambient motion (lantern and noren sway, pointer parallax, the idle hero belt) is the table's steady state, so it only
+   * runs while someone is likely watching: motion allowed, the window focused, and something asked for a frame or the
+   * player moved within AMBIENT_REST. Resting freezes it where it is; the next request or movement resumes it, and moves
+   * from the server render either way. Seated, it also needs a renderer that keeps up (on a slow GPU it would only steal
+   * frames from the UI): one judged slow is judged again by the frames anything else asks for, or on refocus. The
+   * landing's hero belt runs regardless.
+   */
+  private ambientRuns(): boolean {
+    if (this.reducedMotion.matches || !document.hasFocus() || performance.now() - this.activeAt > AMBIENT_REST) return false;
+    return this.idle() || this.slowRefreshes < AMBIENT_PATIENCE;
   }
 
   private frame(): void {
     const raw = this.clock.getDelta();
-    // Real time, so motion keeps its pace on a slow renderer; a long stall (tab switch) is clamped instead of skipped.
+    // Real time since the last drawn frame (refreshes the frame gate skips run no frame), so motion keeps its pace under
+    // the cap and on a slow renderer; a long stall (tab switch) is clamped instead of skipped.
     const dt = Math.min(raw, MAX_DT);
-    // Every frame counts, ambient ones too, so ambient sway stops if the renderer slows down after the table settled.
-    // Not while the context is lost: nothing is drawn then, so those intervals say nothing about the renderer.
-    const timed = !this.loopStarted && !this.renderer.getContext().isContextLost();
-    if (timed) this.frameAvg += (Math.min(raw, 0.5) - this.frameAvg) * 0.1;
-    this.loopStarted = false;
     const motion = this.reducedMotion.matches ? 0 : 1;
     this.wake = false;
     this.moving = false;
     this.cameraMoving = false;
-    this.time += dt * motion;
+    // Ambient motion keeps its own clock (lanterns, noren, buddies' breathing, the landing's sway and belt drift): where it
+    // rests (see ambientRuns), frames drawn for anything else (a move from the server) leave it where it stopped.
+    const ambient = this.ambientRuns() ? motion : 0;
+    this.time += dt * ambient;
     if (this.pendingPlates || this.pendingHand) this.reconcile();
     this.runSteps(dt);
     const own = this.ownTray();
@@ -917,13 +981,13 @@ export class SushiScene {
     // Reduced motion: everything that eases towards a target converges ten times faster, so the loop can stop soon.
     const settle = this.reducedMotion.matches ? dt * REDUCED_SPEED : dt;
     // The camera first: the sticks reach for a hand placed relative to it.
-    this.updateCamera(dt, motion);
+    this.updateCamera(dt, motion, ambient);
     // Also when the framing moved the camera (resize, seat changes): the view centre may rest on someone else now.
     if (this.lookDirty || this.cameraMoving) {
       this.lookDirty = false;
       this.reportLook();
     }
-    this.updateBelt(settle, motion);
+    this.updateBelt(settle, ambient);
     this.updateDishes(settle);
     this.updateChopsticks(settle);
     this.fx.update(dt);
@@ -938,9 +1002,8 @@ export class SushiScene {
     this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale;
     this.shadowsStale = false;
     if (this.post) {
-      // A renderer that cannot hold POST_BUDGET for a while sheds effects for good, costliest first (see degrade()). Only
-      // frames that updated the average count: the first after a pause would judge by a stale one.
-      if (timed && this.slowFrames >= 0) this.slowFrames = this.frameAvg > POST_BUDGET ? this.slowFrames + 1 : 0;
+      // A renderer that cannot hold POST_BUDGET for POST_PATIENCE refreshes sheds effects for good, costliest first (see
+      // degrade() and timeRefresh).
       if (this.slowFrames >= POST_PATIENCE) this.slowFrames = this.post.degrade() ? 0 : -1;
       this.post.render(dt);
     } else {
@@ -2825,9 +2888,9 @@ export class SushiScene {
   private readonly tmpS = new THREE.Vector3(1, 1, 1);
   private readonly yAxis = new THREE.Vector3(0, 1, 0);
 
-  private updateBelt(dt: number, motion: number): void {
+  private updateBelt(dt: number, ambient: number): void {
     const idle = this.idle();
-    if (idle) this.beltOffset -= dt * 0.32 * motion;
+    if (idle) this.beltOffset -= dt * 0.32 * ambient;
     if (this.beltOffset !== this.slatOffset) {
       this.slatOffset = this.beltOffset;
       for (let i = 0; i < this.slatCount; i++) {
@@ -3761,7 +3824,7 @@ export class SushiScene {
   /** A resize since the last frame: the next frame takes the camera's new framing at once (see resize). */
   private reframe = false;
 
-  private updateCamera(dt: number, motion: number): void {
+  private updateCamera(dt: number, motion: number, ambient: number): void {
     const idleNow = this.idle();
     if (idleNow !== this.wasIdle) {
       this.wasIdle = idleNow;
@@ -3777,14 +3840,18 @@ export class SushiScene {
       // the hero is still fading.
       this.shadowsStale = true;
     }
-    // Seated, the player looks around themselves (see look.ts): the pointer no longer sways the camera.
-    const targetPx = this.parallaxTarget.clone().multiplyScalar(idleNow ? motion : 0);
-    this.parallax.lerp(targetPx, 1 - Math.exp(-3 * dt));
+    // Seated, the player looks around themselves (see look.ts): the pointer no longer sways the camera. On the landing
+    // the sway is ambient motion: where that rests (see ambientRuns) the view holds still rather than easing after it,
+    // except under reduced motion, which takes it back to the centre.
+    if (!idleNow || ambient || !motion) {
+      const targetPx = this.parallaxTarget.clone().multiplyScalar(idleNow ? motion : 0);
+      this.parallax.lerp(targetPx, 1 - Math.exp(-3 * dt));
+    }
     if (idleNow) {
       this.drag = null;
       this.releasePointer();
     }
-    const sway = idleNow ? Math.sin(this.time * 0.25) * 0.08 * motion : 0;
+    const sway = idleNow ? Math.sin(this.time * 0.25) * 0.08 * ambient : 0;
     this.parallax.x += sway * dt;
     if (this.reframe && this.restingAtResize) this.restSticks();
     this.applyCamera(this.reframe ? 1 : 1 - Math.exp(-(motion ? 2.6 : 30) * dt));
@@ -4067,14 +4134,31 @@ export class SushiScene {
     const onLockError = (): void => this.legacyLockAsks.shift()?.();
     document.addEventListener('pointerlockerror', onLockError);
     this.disposers.push(() => document.removeEventListener('pointerlockerror', onLockError));
-    // Pointer parallax over the DOM UI is ambient motion: it never wakes the loop. The loop is only stopped under reduced
-    // motion (no parallax) or when the renderer is too slow for ambient motion (see needsContinuous), where the camera
-    // takes the latest target on the next frame something else asks for.
+    // The player is about (anywhere on the page, the focus back): resting ambient motion resumes. It is no request for a
+    // frame otherwise, so where ambient motion may not run (see ambientRuns) the loop stays stopped.
+    const onPresence = (): void => {
+      this.activeAt = performance.now();
+      if (!this.running && this.ambientRuns()) this.start();
+    };
+    // Pointer parallax over the DOM UI is ambient motion: where the loop is stopped, the camera takes the latest target on
+    // the next frame something else asks for.
     const onWindowMove = (e: PointerEvent): void => {
       this.parallaxTarget.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+      onPresence();
     };
     window.addEventListener('pointermove', onWindowMove, { passive: true });
     this.disposers.push(() => window.removeEventListener('pointermove', onWindowMove));
+    for (const type of ['pointerdown', 'keydown', 'wheel'] as const) {
+      window.addEventListener(type, onPresence, { capture: true, passive: true });
+      this.disposers.push(() => window.removeEventListener(type, onPresence, { capture: true }));
+    }
+    // Back in the window: a renderer judged too slow for ambient motion is given another look (see ambientRuns).
+    const onFocus = (): void => {
+      this.slowRefreshes = 0;
+      onPresence();
+    };
+    window.addEventListener('focus', onFocus);
+    this.disposers.push(() => window.removeEventListener('focus', onFocus));
     const onVisibility = (): void => {
       if (document.hidden) {
         this.running = false;

@@ -10,6 +10,7 @@
 // for one. `root` points at another copy
 // of src/client to measure a baseline the same way.
 import * as THREE from 'three';
+import { drawFrames, fakeFocus } from './drawn-frames.js';
 
 export default async function sceneFrameCost({ seats = 6, root = '/src/client', frames = 240, idleMs = 3000, landingMs = 6000 } = {}) {
   const { SushiScene } = await import(/* @vite-ignore */ `${root}/scene.ts`);
@@ -93,7 +94,8 @@ export default async function sceneFrameCost({ seats = 6, root = '/src/client', 
     shadowDraws = 0;
     drawCalls = 0;
     const heap0 = performance.memory?.usedJSHeapSize ?? 0;
-    for (let i = 0; i < frames; i++) { scene.requestFrame(); await raf(); }
+    // `frames` drawn frames, or an error (see drawFrames).
+    await drawFrames(scene, () => times.length, frames);
     const n = times.length;
     const sorted = [...times].sort((a, b) => a - b);
     const per = (x) => +(x / n).toFixed(3);
@@ -112,8 +114,10 @@ export default async function sceneFrameCost({ seats = 6, root = '/src/client', 
     return out;
   };
 
+  let unfocus = () => {};
   // Whatever happens, the page gets back the renderer, scene and classes as they were.
   try {
+    unfocus = fakeFocus();
     const out = [];
     // No frame runs until the room's programs have linked (seconds on a cold shader cache): the landing starts after.
     while (scene.compiling) await sleep(100);
@@ -140,6 +144,7 @@ export default async function sceneFrameCost({ seats = 6, root = '/src/client', 
     out.push(await measure('seated, holding a selection'));
     return out;
   } finally {
+    unfocus();
     scene.frame = frame;
     r.shadowMap.render = shadowRender;
     for (const u of unwrap) u();
