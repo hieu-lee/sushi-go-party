@@ -269,6 +269,26 @@ describe('rooms over real sockets', () => {
     assert.equal(server.registry.size, 1);
   });
 
+  it('seats the table in a random order for every game, without changing the lobby roster', () => {
+    const room = new Room('ABCDE', 0);
+    const seats = ['A', 'B', 'C', 'D'].map((name) => {
+      const outcome = room.join(name, undefined);
+      assert.ok(outcome.ok);
+      room.attach(outcome.value.seat, `socket-${name}`);
+      return outcome.value.seat;
+    });
+    const orders = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      assert.deepEqual(room.start(seats[0]!), { ok: true, value: null });
+      const order = room.game!.players.map((p) => p.id);
+      assert.deepEqual([...order].sort(), seats.map((s) => s.id).sort(), 'everyone is seated once');
+      assert.deepEqual(room.seats, seats, 'lobby order untouched');
+      orders.add(order.join());
+      room.game = null;
+    }
+    assert.ok(orders.size > 1, 'seating varies between games');
+  });
+
   it('ends a finished game like Back to the lobby: no early-end notice', () => {
     const room = new Room('ABCDE', 0);
     const joined = ['Host', 'Guest'].map((name) => {

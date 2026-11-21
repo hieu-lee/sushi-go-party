@@ -31,6 +31,7 @@ async function startGame(names: string[], menu?: Menu): Promise<Game> {
   const { server, url } = await startServer();
   const clients = await table(url, names);
   const host = clients[0]!;
+  server.registry.get(host.code)!.seating = (seats) => [...seats]; // tests name seats by join order
   if (menu) assert.equal((await host.ask('room:menu', { menu })).ok, true);
   assert.equal((await host.ask('game:start', {})).ok, true);
   await until(() => clients.every((c) => c.view.game !== null), 'game views');

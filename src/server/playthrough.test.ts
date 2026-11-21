@@ -120,6 +120,15 @@ async function playThrough(names: string[], menu: Menu, seed: number): Promise<v
   const [host] = clients as [Client];
   const room = server.registry.get(host.code)!;
   const rand = mulberry32(seed);
+  // The server seats the table at random; seat it from the seed instead so a failing seed replays exactly.
+  room.seating = (seats) => {
+    const out = [...seats];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [out[i], out[j]] = [out[j]!, out[i]!];
+    }
+    return out;
+  };
   const synced = (): boolean => clients.every((c) => c.views.length > 0 && c.view.revision === room.revision);
   // One snapshot per revision of the server's own state. Requests go out one at a time, so each revision is exactly one state.
   const snapshots = new Map<number, Snapshot>();

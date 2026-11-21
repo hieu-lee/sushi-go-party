@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_MENU, validateMenu, type Menu } from '../game/catalog';
 import { GameRuleError, act, createGame, nextRound, projectViews } from '../game/engine';
 import type { GameState } from '../game/types';
@@ -13,6 +13,15 @@ const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 
 const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
 const newToken = (): string => randomBytes(32).toString('base64url');
+/** Fisher-Yates copy: every game seats the table in a fresh random order (it is also the pass direction). */
+function shuffled<T>(items: readonly T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
+}
 const newPlayerId = (): string => `p${randomBytes(5).toString('hex')}`;
 
 export interface Seat {
@@ -49,6 +58,8 @@ export class Room {
   /** Revision of the last change that invalidates every seat's pending decision (new turn, round, phase or chooser). */
   boundary = 0;
   lastActivity: number;
+  /** Orders the table for a new game; random by default. Tests pin it. */
+  seating: (seats: readonly Seat[]) => Seat[] = shuffled;
 
   constructor(
     readonly code: string,
@@ -160,7 +171,7 @@ export class Room {
     if (offline) return fail('conflict', `${offline.name} is offline. Wait for them to come back.`);
     const problem = validateMenu(this.menu, this.seats.length);
     if (problem) return fail('invalid', problem);
-    this.game = createGame(this.seats.map((s) => ({ id: s.id, name: s.name })), this.menu);
+    this.game = createGame(this.seating(this.seats).map((s) => ({ id: s.id, name: s.name })), this.menu);
     this.endedBy = null;
     this.revision += 1;
     this.boundary = this.revision;
