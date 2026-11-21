@@ -37,7 +37,7 @@ export const CEILING_Y = 7.45;
 const ISLAND_TOP = COUNTER_Y + 0.02;
 export const PALETTE = { emerald: '#1f5e4f', ivory: '#f5eedd', coral: '#d9603f', wood: '#d9b48a', cream: '#efe4cc' } as const;
 
-/** Lantern positions (x, y, z, glaze). Those in SHADOW_LANTERNS and FILL_LANTERNS carry real lights. */
+/** Lantern positions (x, y, z, glaze) over the table. Those in SHADOW_LANTERNS and FILL_LANTERNS carry real lights. */
 type PaperColor = typeof PALETTE.ivory | typeof PALETTE.coral;
 const LANTERNS: readonly (readonly [number, number, number, PaperColor])[] = [
   [-4.6, 3.3, -0.8, PALETTE.coral], [0, 3.55, -2.2, PALETTE.ivory], [4.6, 3.3, -0.8, PALETTE.coral],
@@ -45,11 +45,13 @@ const LANTERNS: readonly (readonly [number, number, number, PaperColor])[] = [
   [-7.4, 3.6, 3.2, PALETTE.coral], [7.4, 3.6, 3.2, PALETTE.coral],
 ];
 
-/** Unlit lanterns behind the guests, over the front of house: the same glowing, swaying paper as LANTERNS, no lights. */
+/** Lanterns behind the guests, over the front of house: the same glowing, swaying paper and fill light as LANTERNS. */
 const FRONT_LANTERNS: readonly (readonly [number, number, number, PaperColor])[] = [
   [-9.4, 3.9, FRONT_Z - 3.6, PALETTE.ivory], [10.4, 3.9, FRONT_Z - 2.85, PALETTE.ivory],
   [4.85, 4.5, FRONT_Z - 2.6, PALETTE.coral], [-4.85, 4.5, FRONT_Z - 2.6, PALETTE.coral],
 ];
+/** Every lantern; SHADOW_LANTERNS and FILL_LANTERNS index into it (the front four follow the table's nine). */
+const ALL_LANTERNS = [...LANTERNS, ...FRONT_LANTERNS];
 
 /* ------------------------------------------------------------------------------------------------
  * Small helpers
@@ -1231,7 +1233,7 @@ function paintGeometry(g: THREE.BufferGeometry, fn: (x: number, y: number, z: nu
  * ---------------------------------------------------------------------------------------------- */
 
 /**
- * Lanterns that cast the room's shadows at night: [index into LANTERNS, luminous intensity (candela), where the pool
+ * Lanterns that cast the room's shadows at night: [index into ALL_LANTERNS, luminous intensity (candela), where the pool
  * falls, cone half-angle]. Each shines down as a soft-edged shadowed spot: the one over the belt onto the guest's tray,
  * the two over the curved counter ends across the guests' places (side light that models the food). Touch and small
  * screens keep the first and light the others as shadowless fill.
@@ -1242,9 +1244,9 @@ const SHADOW_LANTERNS: readonly (readonly [number, number, readonly [number, num
 /**
  * Shadowless fill lanterns [index, candela, range (0: unlimited)]: the island's outer pair and the back pair over the
  * chef's bar light the room; the back corners' pair, hanging over the far guests, warms only their corner (walls, seats,
- * the guests' backs). Fragments beyond a light's range skip it (LIT_ONLY), so the corners cost little elsewhere.
+ * the guests' backs), and so do the front four over the front of house (the room behind the guests). Fragments beyond a light's range skip it (LIT_ONLY), so the corners cost little elsewhere.
  */
-const FILL_LANTERNS: readonly (readonly [number, number, number])[] = [[0, 12, 0], [2, 12, 0], [5, 10, 0], [6, 10, 0], [3, 24, 9], [4, 24, 9]];
+const FILL_LANTERNS: readonly (readonly [number, number, number])[] = [[0, 12, 0], [2, 12, 0], [5, 10, 0], [6, 10, 0], [3, 24, 9], [4, 24, 9], [9, 8, 9], [10, 8, 9], [11, 8, 9], [12, 8, 9]];
 /** Candela of a shadow lantern beyond the first on the low tier, where it is a shadowless point light. */
 const LOW_TIER_SHADOW_FILL = 40;
 /** Warm lamplight behind washi: warm, but white enough to keep the food's and the glazes' colours. */
@@ -1321,7 +1323,7 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
   // The low tier keeps the island's pair and the back corners' (range-limited, cheap elsewhere), not the chef's bar pair.
   const fill = high ? FILL_LANTERNS : [...SHADOW_LANTERNS.slice(1).map(([i]) => [i, LOW_TIER_SHADOW_FILL, 0] as const), ...FILL_LANTERNS.slice(0, 2), ...FILL_LANTERNS.slice(4)];
   shadowed.forEach(([index, candela, at, angle], i) => {
-    const [x, y, z] = LANTERNS[index] ?? [0, 0, 0];
+    const [x, y, z] = ALL_LANTERNS[index] ?? [0, 0, 0];
     const spot = new THREE.SpotLight(LANTERN_LIGHT, candela, 0, angle, 1, 2);
     spot.position.set(x, y - 0.2, z);
     spot.target.position.set(...at);
@@ -1335,7 +1337,7 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
     scene.add(spot, spot.target);
   });
   for (const [index, candela, range] of fill) {
-    const [x, y, z] = LANTERNS[index] ?? [0, 0, 0];
+    const [x, y, z] = ALL_LANTERNS[index] ?? [0, 0, 0];
     const light = new THREE.PointLight(LANTERN_LIGHT, candela, range, 2);
     light.position.set(x, y - 0.1, z);
     scene.add(light);
@@ -2758,7 +2760,7 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit, ribs: THREE.Textu
   const haloPlane = kit.own(new THREE.PlaneGeometry(2.4, 2.4));
   const capMat = kit.mat('lacquerBlack');
   const out: THREE.Object3D[] = [];
-  [...LANTERNS, ...FRONT_LANTERNS].forEach(([x, y, z, color], i) => {
+  ALL_LANTERNS.forEach(([x, y, z, color], i) => {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     let fitting = fittings.get(y);
