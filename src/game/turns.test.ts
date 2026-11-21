@@ -367,7 +367,7 @@ describe('special order', () => {
     assert.equal(roundTotal(g, 1, 'p1'), 5);
   });
 
-  it('nigiri copy may use an empty wasabi only when its target is bare (rulebook p14)', () => {
+  it('nigiri copy may use an empty wasabi only when its target is bare', () => {
     const menu: Menu = { ...LAB, specials: ['special-order', 'wasabi'] };
     for (const paired of [false, true]) {
       for (const useWasabi of [undefined, true, false]) {

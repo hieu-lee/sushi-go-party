@@ -9,9 +9,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Builder, FoodDetail, Recipe, canvasTexture, glaze, noShadow, noise3, std } from '../food-core';
-
-type Point2 = readonly [number, number];
+import { Builder, canvasTexture, capsule, FoodDetail, glaze, noise3, noShadow, paintBy, Point2, Recipe, smoothstep, std } from '../food-core';
 
 /* ------------------------------------------------------------------------------------------------
  * Dimensions
@@ -81,11 +79,6 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
  * Small helpers
  * ---------------------------------------------------------------------------------------------- */
 
-const smoothstep = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-
 const sgnPow = (v: number, e: number): number => Math.sign(v) * Math.pow(Math.abs(v), e);
 
 const seeded = (seed: number): (() => number) => {
@@ -102,21 +95,6 @@ const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
   if (!merged) throw new Error('eel: pieces with mismatched attributes cannot merge');
   return merged;
 };
-
-/** Vertex colour from a position and normal function, so pieces share one vertex-coloured material. */
-function paintBy(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3, n: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
-  const pos = geometry.getAttribute('position');
-  const nor = geometry.getAttribute('normal');
-  const colors = new Float32Array(pos.count * 3);
-  const p = new THREE.Vector3(), n = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    p.fromBufferAttribute(pos, i);
-    n.fromBufferAttribute(nor, i);
-    color(p, n).toArray(colors, i * 3);
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geometry;
-}
 
 /** Index a (rows + 1) x (cols + 1) vertex grid; rows advance so that (row step x column step) faces outward. */
 function gridIndex(rows: number, cols: number): number[] {
@@ -662,15 +640,6 @@ function decal(spec: DecalSpec, { decalEdge, decalCurve }: DetailSpec): THREE.Bu
   fine.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   fine.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   return fine;
-}
-
-function capsule(a: Point2, b: Point2, width: number): THREE.Shape {
-  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-  const shape = new THREE.Shape();
-  shape.absarc(b[0], b[1], width / 2, ang - Math.PI / 2, ang + Math.PI / 2, false);
-  shape.absarc(a[0], a[1], width / 2, ang + Math.PI / 2, ang + Math.PI * 1.5, false);
-  shape.closePath();
-  return shape;
 }
 
 /** Brush stroke along a polyline, full width in the middle and tapering toward both ends. */

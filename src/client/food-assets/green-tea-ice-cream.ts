@@ -7,10 +7,8 @@
  * beside the spoon. The card has no variants, so every variant value builds this model.
  */
 import * as THREE from 'three';
-import { cached, noShadow, noise3 } from '../food-core';
-import type { Builder, FoodDetail, Recipe, V3 } from '../food-core';
-
-type Point2 = readonly [number, number];
+import { cached, noise3, noShadow, smoothstep } from '../food-core';
+import type { Builder, FoodDetail, Point2, Recipe, V3 } from '../food-core';
 
 interface DetailSpec {
   /** Columns around the bowl, and samples per curve of its profile. */
@@ -36,11 +34,6 @@ interface DetailSpec {
 const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   high: { bowlColumns: 80, bowlDivisions: 8, scoopRings: 40, scoopColumns: 80, strokeSamples: 18, strokeAcross: 4, patchRings: 3, patchSegments: 18, petalRings: 4, petalOutline: 24, lift: 0.0012, stamens: true },
   low: { bowlColumns: 36, bowlDivisions: 4, scoopRings: 14, scoopColumns: 28, strokeSamples: 10, strokeAcross: 2, patchRings: 1, patchSegments: 10, petalRings: 2, petalOutline: 14, lift: 0.0026, stamens: false },
-};
-
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
 };
 
 const hex = (value: string): THREE.Color => new THREE.Color(value);
@@ -144,7 +137,7 @@ function pinchSpout(p: THREE.Vector3): void {
   const a = Math.atan2(p.z, p.x) - SPOUT.angle;
   const delta = Math.atan2(Math.sin(a), Math.cos(a));
   const w = Math.exp(-((delta / (delta < 0 ? SPOUT.left : SPOUT.right)) ** 2));
-  const s = smooth(RIM_Y - SPOUT.depth, RIM_Y, p.y);
+  const s = smoothstep(RIM_Y - SPOUT.depth, RIM_Y, p.y);
   const k = (r + SPOUT.out * w * w * s * s) / r;
   p.x *= k;
   p.z *= k;
@@ -163,9 +156,9 @@ function bowlGeometry(profile: Profile, columns: number): THREE.BufferGeometry {
     pinchSpout(p);
     positions.push(p.x, p.y, p.z);
     const pr = points[j] ?? new THREE.Vector2();
-    if (j >= innerStart) color.copy(BOWL_DEEP).lerp(BOWL_INNER, smooth(FLOOR_Y, RIM_Y - 0.06, pr.y));
+    if (j >= innerStart) color.copy(BOWL_DEEP).lerp(BOWL_INNER, smoothstep(FLOOR_Y, RIM_Y - 0.06, pr.y));
     else if (pr.y < 0.017 && pr.x <= FOOT_R) color.copy(BOWL_FOOT);
-    else color.copy(BOWL_OUTER).multiplyScalar(0.94 + 0.06 * smooth(0.02, 0.2, pr.y));
+    else color.copy(BOWL_OUTER).multiplyScalar(0.94 + 0.06 * smoothstep(0.02, 0.2, pr.y));
     colors.push(color.r, color.g, color.b);
   };
   const last = points.length - 1;
@@ -243,7 +236,7 @@ class Scoop {
   point(dir: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
     const { radius, top, bottom, slump, seed } = this.spec;
     const vertical = dir.y > 0 ? top : bottom;
-    const horizontal = radius * (1 + slump * smooth(0.2, -0.6, dir.y));
+    const horizontal = radius * (1 + slump * smoothstep(0.2, -0.6, dir.y));
     const lumps = 1 + 0.022 * (noise3(dir.x * 2.4 + seed, dir.y * 2.4, dir.z * 2.4) - 0.5) + 0.008 * (noise3(dir.x * 7 + seed, dir.y * 7, dir.z * 7) - 0.5);
     let t = lumps / Math.hypot(dir.x / horizontal, dir.y / vertical, dir.z / horizontal);
     if (!this.inCavity(out.copy(this.center).addScaledVector(dir, t))) {
@@ -331,11 +324,11 @@ function scoopGeometry(scoop: Scoop, other: Scoop, wall: (y: number) => number, 
     scoop.point(dir, p);
     positions.push(p.x, p.y, p.z);
     const h = (p.y - center.y) / (p.y > center.y ? top : bottom);
-    color.copy(MATCHA_BASE).lerp(MATCHA_MID, smooth(-0.7, 0.1, h)).lerp(MATCHA_TOP, smooth(0.1, 0.9, h));
+    color.copy(MATCHA_BASE).lerp(MATCHA_MID, smoothstep(-0.7, 0.1, h)).lerp(MATCHA_TOP, smoothstep(0.1, 0.9, h));
     const toOther = other.center.distanceTo(p) - other.spec.radius;
     const toWall = p.y < RIM_Y ? wall(p.y) - Math.hypot(p.x, p.z) : 1;
     const mottle = noise3(p.x * 40, p.y * 40, p.z * 40) - 0.5;
-    color.multiplyScalar((1 + 0.05 * mottle) * (1 - 0.2 * (1 - smooth(-0.02, 0.05, toOther))) * (1 - 0.22 * (1 - smooth(WALL_GAP, 0.04, toWall))));
+    color.multiplyScalar((1 + 0.05 * mottle) * (1 - 0.2 * (1 - smoothstep(-0.02, 0.05, toOther))) * (1 - 0.22 * (1 - smoothstep(WALL_GAP, 0.04, toWall))));
     colors.push(color.r, color.g, color.b);
   };
   dir.set(0, 1, 0);
@@ -371,8 +364,7 @@ function scoopGeometry(scoop: Scoop, other: Scoop, wall: (y: number) => number, 
  * ------------------------------------------------------------------------------------------- */
 
 /**
- * Card registration on evidence/polish/green-tea-ice-cream/official-card-dish.png (700 by 580 pixels, cut from the 900 dpi
- * render of the card): the rim's centre (0, RIM_Y, 0) sits at pixel (344, 248), the rim radius 0.4 spans 295 pixels, the
+ * Card registration in the card render's pixels: the rim's centre (0, RIM_Y, 0) sits at pixel (344, 248), the rim radius 0.4 spans 295 pixels, the
  * card views the bowl from 32 degrees above the table and draws it rolled 5.8 degrees clockwise.
  */
 const CARD = { x: 344, y: 248, pxPerUnit: 737.5, roll: THREE.MathUtils.degToRad(5.8), elevation: THREE.MathUtils.degToRad(32) } as const;
@@ -649,7 +641,7 @@ function lensGeometry(outline: readonly THREE.Vector2[], centre: THREE.Vector2, 
 
 const petalColor = (local: THREE.Vector2): THREE.Color => {
   const t = local.y / PETAL.length;
-  return PETAL_BASE.clone().lerp(PETAL_MID, smooth(0.02, 0.4, t)).lerp(PETAL_TIP, smooth(0.45, 1, t));
+  return PETAL_BASE.clone().lerp(PETAL_MID, smoothstep(0.02, 0.4, t)).lerp(PETAL_TIP, smoothstep(0.45, 1, t));
 };
 
 /** Frame on a surface: origin, and in-plane axes x and y with normal z. */

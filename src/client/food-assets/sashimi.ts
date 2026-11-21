@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { canvasTexture, deform, glaze, hashString, noShadow, paint, std } from '../food-core';
+import { canvasTexture, deform, glaze, hashString, noShadow, paint, std, rng, smoothstep } from '../food-core';
 import type { Builder, FoodDetail, Recipe, V3 } from '../food-core';
 
 /*
@@ -12,7 +12,7 @@ import type { Builder, FoodDetail, Recipe, V3 } from '../food-core';
  * Base at y = 0, facing +z.
  */
 
-/** The geta: a top of three planks on two leg blocks. Its footprint stays inside the previous board's. */
+/** The geta: a top of three planks on two leg blocks. */
 const GETA = { width: 0.86, depth: 0.5, thick: 0.085, gap: 0.004, legWidth: 0.1, legDepth: 0.44, legInset: 0.06, height: 0.125 } as const;
 
 /** Standing height for slices and leaves, a little below the plank tops so nothing rests on a rounded plank edge. */
@@ -80,19 +80,7 @@ const QUALITY: Readonly<Record<FoodDetail, Quality>> = {
   low: { sliceStep: 0.026, leafGrid: [22, 5], plankSegments: 2, fineFace: false },
 };
 
-/* ------------------------------------------------------------------------------------------------
- * Textures and materials. Every key carries the dish name.
- * ---------------------------------------------------------------------------------------------- */
-
-function seeded(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), s | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+// Textures and materials. Every key carries the dish name.
 
 interface FishLook {
   /** Base gradient, from the top of the slice (canvas top) to its base. */
@@ -115,7 +103,7 @@ const FISH_LOOK: Readonly<Record<Fish, FishLook>> = {
 const fishTexture = (fish: Fish): THREE.Texture =>
   canvasTexture(`tex:sashimi-${fish}`, 256, 256, (ctx, w, h) => {
     const look = FISH_LOOK[fish];
-    const random = seeded(hashString(`sashimi-${fish}`));
+    const random = rng(hashString(`sashimi-${fish}`));
     const g = ctx.createLinearGradient(0, 0, 0, h);
     g.addColorStop(0, look.top);
     g.addColorStop(1, look.base);
@@ -148,7 +136,7 @@ const getaTexture = (): THREE.Texture =>
   canvasTexture('tex:sashimi-geta', 512, 256, (ctx, w, h) => {
     ctx.fillStyle = '#9c4016';
     ctx.fillRect(0, 0, w, h);
-    const random = seeded(hashString('sashimi-geta'));
+    const random = rng(hashString('sashimi-geta'));
     for (let i = 0; i < 70; i++) {
       ctx.strokeStyle = random() > 0.45 ? '#7f3110' : '#c9682e';
       ctx.globalAlpha = 0.25 + random() * 0.4;
@@ -217,9 +205,7 @@ const INK = {
   cheek: { tuna: '#ffd3e3', salmon: '#f2583c', whitefish: '#f88fae' } satisfies Record<Fish, string>,
 } as const;
 
-/* ------------------------------------------------------------------------------------------------
- * Geometry helpers.
- * ---------------------------------------------------------------------------------------------- */
+// Geometry helpers.
 
 /** Box-projected UVs (one texture tile per half unit) so wood grain keeps its scale on every board. */
 function boxUv(geometry: THREE.BufferGeometry, offset: V3): THREE.BufferGeometry {
@@ -237,20 +223,15 @@ function boxUv(geometry: THREE.BufferGeometry, offset: V3): THREE.BufferGeometry
   return geometry;
 }
 
-const smooth = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-
 /**
  * Front-face relief of a slice in normalised coordinates (u across, t up, both -1..1): a pillowy bulge, a raised
  * lower lip and a shallow inset panel above it, which together give the card's soft "tub" look.
  */
 function frontRelief(u: number, t: number): number {
   const pillow = SLAB.bulge * (1 - u * u) * (1 - t * t);
-  const lip = SLAB.lip * smooth(-0.3, -0.62, t);
+  const lip = SLAB.lip * smoothstep(-0.3, -0.62, t);
   // The panel edges stay outside the face area, where the coarse low-detail grid would cut under the face parts.
-  const panel = SLAB.inset * smooth(0.94, 0.8, Math.abs(u)) * smooth(0.96, 0.8, t) * smooth(-0.56, -0.36, t);
+  const panel = SLAB.inset * smoothstep(0.94, 0.8, Math.abs(u)) * smoothstep(0.96, 0.8, t) * smoothstep(-0.56, -0.36, t);
   return pillow + lip - panel;
 }
 
@@ -304,7 +285,7 @@ function sliceGeometry(size: Size, step: number): THREE.BufferGeometry {
  */
 function shisoGeometry(length: number, width: number, grid: readonly [number, number], seed: number): THREE.BufferGeometry {
   const [along, across] = grid;
-  const random = seeded(seed);
+  const random = rng(seed);
   const teeth = 9;
   const jitter = Array.from({ length: teeth + 1 }, () => 0.85 + random() * 0.3);
   const positions: number[] = [];
@@ -316,7 +297,7 @@ function shisoGeometry(length: number, width: number, grid: readonly [number, nu
     const k = Math.min(teeth - 1, Math.floor(s * teeth));
     const phase = s * teeth - k;
     // Saw teeth that lean towards the tip, fading out near the stem and the point.
-    const tooth = 1 + 0.085 * (1 - phase) * (jitter[k] ?? 1) * smooth(0.06, 0.2, s) * smooth(0.98, 0.85, s);
+    const tooth = 1 + 0.085 * (1 - phase) * (jitter[k] ?? 1) * smoothstep(0.06, 0.2, s) * smoothstep(0.98, 0.85, s);
     const half = (width / 2) * blade * tooth;
     for (let j = 0; j <= across; j++) {
       const t = (j / across) * 2 - 1;
@@ -342,9 +323,7 @@ function shisoGeometry(length: number, width: number, grid: readonly [number, nu
   return geometry;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Faces: small raised ink strokes, flat mouth parts and blush, all painted into the shared face material.
- * ---------------------------------------------------------------------------------------------- */
+// Faces: small raised ink strokes, flat mouth parts and blush, all painted into the shared face material.
 
 type Ink = keyof Omit<typeof INK, 'cheek'>;
 
@@ -495,9 +474,7 @@ function drawFace(b: Builder, slice: Slice, parent: THREE.Object3D, fine: boolea
   }
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Recipe.
- * ---------------------------------------------------------------------------------------------- */
+// Recipe.
 
 function buildGeta(b: Builder, q: Quality): void {
   const plankDepth = (GETA.depth - 2 * GETA.gap) / 3;

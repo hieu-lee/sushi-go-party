@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import sirv from 'sirv';
@@ -72,7 +72,6 @@ export interface ServerOptions {
 }
 
 export interface SushiServer {
-  readonly httpServer: HttpServer;
   readonly registry: RoomRegistry;
   listen(port: number, host: string): Promise<{ port: number; host: string; url: string }>;
   close(): Promise<void>;
@@ -112,7 +111,6 @@ type UntrustedListeners = Record<ClientEventName, (raw: unknown, ack?: unknown) 
 interface SocketData {
   code?: string;
   playerId?: string;
-  ip: string;
   events: TokenBucket;
   voice: TokenBucket;
   look: TokenBucket;
@@ -294,8 +292,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
     iceServers: iceServersFor(ice, Date.now(), seat.id),
   });
 
-  type Reply<T extends object> = Result<T>;
-  const ok = <T extends object>(value: T): Reply<T> => ({ ok: true, value });
+  const ok = <T extends object>(value: T): Result<T> => ({ ok: true, value });
   const done = ok({});
 
   /**
@@ -306,7 +303,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
     socket: GameSocket,
     event: ClientEventName,
     schema: S,
-    run: (req: z.output<S>, now: number) => Reply<T>,
+    run: (req: z.output<S>, now: number) => Result<T>,
   ): void {
     socket.on(event, (raw, ack) => {
       const reply = (res: Ack<T>): void => {
@@ -325,7 +322,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
         reply(failure('invalid', parsed.error.issues[0]?.message ?? 'Invalid request.'));
         return;
       }
-      let result: Reply<T>;
+      let result: Result<T>;
       try {
         result = run(parsed.data, now);
       } catch (error) {
@@ -351,7 +348,6 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
     const ip = clientIp(socket.handshake.address, socket.request.headers);
     const count = (connectionsPerIp.get(ip) ?? 0) + 1;
     connectionsPerIp.set(ip, count);
-    socket.data.ip = ip;
     socket.data.events = new TokenBucket(rate.events, now);
     socket.data.voice = new TokenBucket(rate.voice, now);
     socket.data.look = new TokenBucket(rate.look, now);
@@ -460,7 +456,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
       return done;
     });
 
-    handle(socket, 'room:leave', roomLeaveSchema, (req, at): Reply<Left> => {
+    handle(socket, 'room:leave', roomLeaveSchema, (req, at): Result<Left> => {
       const owned = seatOf(socket);
       if (!owned) return ok({ seatKept: false });
       const left = owned.room.leave(owned.seat, socket.id, at, req.keep);
@@ -523,7 +519,6 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
   }
 
   return {
-    httpServer,
     registry,
     async listen(port, host) {
       if (mode === 'dev') {

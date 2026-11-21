@@ -5,10 +5,8 @@
  * cream shine dot beside each cheek. The card has no variants, so every variant value builds this model.
  */
 import * as THREE from 'three';
-import { cached, canvasTexture, noShadow, noise3 } from '../food-core';
+import { cached, canvasTexture, noShadow, noise3, Point2, smoothstep } from '../food-core';
 import type { Builder, FoodDetail, Recipe } from '../food-core';
-
-type Point2 = readonly [number, number];
 
 interface DetailSpec {
   /** Columns around the paste and rows along its profile. */
@@ -24,11 +22,6 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   low: { columns: 36, rows: 18, plateSegments: 40, plateSamples: 14 },
 };
 
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-};
-
 /** Spline through (radius, height) points, resampled evenly along its length and kept on or above y = 0. */
 function smoothProfile(points: readonly Point2[], samples: number): THREE.Vector2[] {
   return new THREE.SplineCurve(points.map(([r, y]) => new THREE.Vector2(r, y)))
@@ -36,9 +29,7 @@ function smoothProfile(points: readonly Point2[], samples: number): THREE.Vector
     .map((p) => new THREE.Vector2(Math.max(0, p.x), Math.max(0, p.y)));
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Plate: a glossy hot-pink disc with a foot ring, a rounded raised rim and a flat inner well.
- * ------------------------------------------------------------------------------------------- */
+// Plate: a glossy hot-pink disc with a foot ring, a rounded raised rim and a flat inner well.
 
 /** Height of the plate's flat well floor, where the paste sits. */
 const PLATE_FLOOR = 0.031;
@@ -60,11 +51,9 @@ const plateProfile = (samples: number): THREE.Vector2[] => [
   new THREE.Vector2(0, PLATE_FLOOR),
 ];
 
-/* ---------------------------------------------------------------------------------------------
- * Paste: rings of a (radius, height) profile with superellipse cross-sections, leaning a little to
- * the left near the top and bulging a little on the lower right, as on the card. Vertex colours
- * shade it from a light chartreuse top to a deeper olive base.
- * ------------------------------------------------------------------------------------------- */
+// Paste: rings of a (radius, height) profile with superellipse cross-sections, leaning a little to
+// the left near the top and bulging a little on the lower right, as on the card. Vertex colours
+// shade it from a light chartreuse top to a deeper olive base.
 
 /** Height of the paste above the plate floor, the leftward lean of its top and the bulge of its lower right side. */
 const PASTE = { height: 0.475, lean: -0.012, bulge: 0.025 } as const;
@@ -87,20 +76,20 @@ function pastePoint(r: number, y: number, angle: number): THREE.Vector3 {
   // face, as on the card, so the eyes and cheeks near its edges are not wrapped round a narrow curve; the back rounds
   // into an oval and flattens above the middle, so the paste stays inside the rice of a nigiri the scene stacks on it
   // (the stacked nigiri sits 0.038 further forward).
-  const n = s > 0 ? 2.6 + 0.3 * smooth(0.3, 0.75, t) : 2 + 0.6 * (1 - smooth(0.15, 0.6, t));
-  const depth = s > 0 ? 0.84 + 0.06 * smooth(0.2, 0.8, t) : 0.84 - 0.18 * smooth(0.3, 0.55, t);
+  const n = s > 0 ? 2.6 + 0.3 * smoothstep(0.3, 0.75, t) : 2 + 0.6 * (1 - smoothstep(0.15, 0.6, t));
+  const depth = s > 0 ? 0.84 + 0.06 * smoothstep(0.2, 0.8, t) : 0.84 - 0.18 * smoothstep(0.3, 0.55, t);
   const shape = (Math.abs(c) ** n + Math.abs(s / depth) ** n) ** (-1 / n);
   const bulge = 1 + PASTE.bulge * Math.max(0, c) * Math.sin(Math.PI * Math.min(1, t * 1.4));
   const lump = 1 + 0.012 * (noise3(c * 2.2 + 3, y * 7, s * 2.2) - 0.5);
   const k = r * shape * bulge * lump;
-  return new THREE.Vector3(k * c + PASTE.lean * smooth(0.35, 0.85, t), y, k * s);
+  return new THREE.Vector3(k * c + PASTE.lean * smoothstep(0.35, 0.85, t), y, k * s);
 }
 
 function pasteColor(p: THREE.Vector3, out: THREE.Color): THREE.Color {
   const t = p.y / PASTE.height;
-  out.copy(PASTE_BASE).lerp(PASTE_MID, smooth(0, 0.45, t)).lerp(PASTE_TOP, smooth(0.45, 1, t));
+  out.copy(PASTE_BASE).lerp(PASTE_MID, smoothstep(0, 0.45, t)).lerp(PASTE_TOP, smoothstep(0.45, 1, t));
   const mottle = noise3(p.x * 14, p.y * 14, p.z * 14) - 0.5;
-  out.multiplyScalar(1 + 0.08 * mottle - 0.18 * (1 - smooth(0, 0.035, p.y)));
+  out.multiplyScalar(1 + 0.08 * mottle - 0.18 * (1 - smoothstep(0, 0.035, p.y)));
   return out;
 }
 
@@ -146,16 +135,10 @@ function pasteGeometry(spec: DetailSpec): Paste {
   return { geometry, index };
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Face: a decal cut from the paste's own front triangles. Its texture coordinates are a parallel
- * projection seen from 20 degrees above the front (about the in-game plate and hand-tray views):
- * u is x, and v is the height on that view's screen. Feature positions come from the card: each
- * card pixel was unprojected onto the paste through the harness's card camera (registered on the
- * card's plate, about 31 degrees up) and re-expressed in this projection. The eyes are then drawn
- * as level smiles in this projection, so they read as the card's contented closed eyes from the
- * game's lower views as well as from the card's angle; the card's slight head tilt (right side up)
- * is kept.
- * ------------------------------------------------------------------------------------------- */
+// Face: a decal cut from the paste's own front triangles. Its texture coordinates are a parallel projection seen from
+// 20 degrees above the front (about the in-game plate and hand-tray views): u is x, v is the height on that screen.
+// Card features were unprojected onto the paste and re-expressed in this projection; the eyes are drawn as level
+// smiles in it, so they stay contented closed eyes from the game's lower views.
 
 const FACE_VIEW = THREE.MathUtils.degToRad(20);
 
@@ -322,9 +305,7 @@ function faceDecal({ geometry: paste, index }: Paste): THREE.BufferGeometry {
   return geometry;
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Materials (cache keys carry the dish name).
- * ------------------------------------------------------------------------------------------- */
+// Materials (cache keys carry the dish name).
 
 const PASTE_SURFACE = {
   roughness: 0.62, sheen: 0.3, sheenColor: new THREE.Color('#c8dc30'), sheenRoughness: 0.45, specularIntensity: 0.15, envMapIntensity: 0.3,

@@ -7,7 +7,7 @@
  * the same bottle.
  */
 import * as THREE from 'three';
-import { Builder, FoodDetail, Recipe, cached, canvasTexture, noShadow } from '../food-core';
+import { Builder, FoodDetail, Recipe, cached, canvasTexture, noShadow, smoothstep, clamp01 } from '../food-core';
 
 type Point2 = readonly [radius: number, height: number];
 
@@ -64,13 +64,6 @@ interface DetailSpec {
 const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   high: { segments: 64, samples: 32, capSegments: 48 },
   low: { segments: 24, samples: 14, capSegments: 20 },
-};
-
-const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-
-const smoothstep = (a: number, b: number, x: number): number => {
-  const t = clamp01((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
 };
 
 const v2 = ([r, h]: Point2): THREE.Vector2 => new THREE.Vector2(r * R, h * R);

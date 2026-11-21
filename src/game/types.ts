@@ -164,12 +164,12 @@ export type ChoiceView =
   | { kind: 'takeout'; options: PlayedCard[] }
   | { kind: 'give'; ask: CardAsk; to: string; options: Card[] };
 
-/** A bonus action called out in this turn's reveal (p6): who, which, and the printed number that sets its place. */
+/** A bonus action called out in this turn's reveal: who, which, and the printed number that sets its place. */
 export interface BonusCall {
   kind: BonusAction['kind'];
   playerId: string;
   order: number;
-  /** Spoon only, once the user has announced the card (p13). */
+  /** Spoon only, once the user has announced the card. */
   ask?: CardAsk;
 }
 

@@ -8,17 +8,8 @@
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { glaze, noShadow, noise3, std } from '../food-core';
+import { glaze, noShadow, noise3, std, Point2, smoothstep } from '../food-core';
 import type { Builder, Recipe, V3 } from '../food-core';
-
-type Point2 = readonly [number, number];
-
-const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = clamp01((x - e0) / (e1 - e0));
-  return t * t * (3 - 2 * t);
-};
 
 const DEG = Math.PI / 180;
 
@@ -29,11 +20,9 @@ const BOWL_BASE = 0.025;
 /** Broth surface height above the bowl base. */
 const BROTH_Y = 0.408;
 
-/* ---------------------------------------------------------------------------------------------
- * Bowl profile. Bowl-local heights start at the bowl base. The outer wall is a spline from the
- * groove above the foot, round the belly and up the gently tapered side to the rounded lip. The
- * wall table maps a height to the wall radius, so the face can be laid exactly on the wall.
- * ------------------------------------------------------------------------------------------- */
+// Bowl profile. Bowl-local heights start at the bowl base. The outer wall is a spline from the
+// groove above the foot, round the belly and up the gently tapered side to the rounded lip. The
+// wall table maps a height to the wall radius, so the face can be laid exactly on the wall.
 
 /** Outer wall control points (radius, height), from the groove above the foot to the start of the lip. */
 const WALL: readonly Point2[] = [
@@ -121,10 +110,8 @@ function wallPoint(theta: number, y: number, out: THREE.Vector3): THREE.Vector3 
   return out.set(r * Math.sin(theta), y, r * Math.cos(theta));
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Surfaces of revolution with per-run normals. Runs meet at hard edges; inside a run the normals
- * follow the profile. Angle 0 faces +z, matching the face layout.
- * ------------------------------------------------------------------------------------------- */
+// Surfaces of revolution with per-run normals. Runs meet at hard edges; inside a run the normals
+// follow the profile. Angle 0 faces +z, matching the face layout.
 
 interface Row {
   readonly r: number;
@@ -176,10 +163,8 @@ function revolve(rows: readonly Row[], segments: number, shade?: Shade): THREE.B
   return geometry;
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Bowl: red outside, black inside. Vertex colours follow the card: bright red under the rim, a
- * pink-red highlight on the lip, a deeper red belly, a near-black red foot and darker cheeks.
- * ------------------------------------------------------------------------------------------- */
+// Bowl: red outside, black inside. Vertex colours follow the card: bright red under the rim, a
+// pink-red highlight on the lip, a deeper red belly, a near-black red foot and darker cheeks.
 
 const BOWL_COLORS = {
   rim: new THREE.Color('#c00007'),
@@ -197,9 +182,9 @@ const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
 const bowlShade: Shade = (row, theta, out) => {
   if (row.y < 0.031 || row.ny < -0.7) return out.copy(BOWL_COLORS.foot);
-  out.copy(BOWL_COLORS.belly).lerp(BOWL_COLORS.body, smooth(0.04, 0.19, row.y));
-  out.lerp(BOWL_COLORS.rim, smooth(0.32, 0.45, row.y));
-  out.lerp(BOWL_COLORS.lip, 0.75 * smooth(LIP.y, LIP.y + LIP.radius, row.y));
+  out.copy(BOWL_COLORS.belly).lerp(BOWL_COLORS.body, smoothstep(0.04, 0.19, row.y));
+  out.lerp(BOWL_COLORS.rim, smoothstep(0.32, 0.45, row.y));
+  out.lerp(BOWL_COLORS.lip, 0.75 * smoothstep(LIP.y, LIP.y + LIP.radius, row.y));
   for (const side of [-1, 1]) {
     const du = wrapAngle(theta - side * CHEEK.angle) * row.r, dy = row.y - CHEEK.y;
     out.lerp(BOWL_COLORS.cheek, 0.5 * Math.exp(-(du * du + dy * dy) / CHEEK.radius ** 2));
@@ -217,10 +202,8 @@ function bowlOuterRows(high: boolean): Row[] {
   return [...runRows(BOWL_UNDERSIDE), ...runRows(BOWL_FOOT), ...runRows(wallPoints)];
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Broth: a disc of rings with a slight meniscus where it meets the wall. The colour is a warm miso
- * brown, darker toward the wall, with soft lighter clouds.
- * ------------------------------------------------------------------------------------------- */
+// Broth: a disc of rings with a slight meniscus where it meets the wall. The colour is a warm miso
+// brown, darker toward the wall, with soft lighter clouds.
 
 const BROTH_COLORS = {
   centre: new THREE.Color('#7c3200'),
@@ -235,14 +218,14 @@ function brothGeometry(high: boolean): THREE.BufferGeometry {
   const index: number[] = [];
   const color = new THREE.Color();
   const tint = (x: number, z: number, t: number): void => {
-    color.copy(BROTH_COLORS.centre).lerp(BROTH_COLORS.cloud, 0.45 * smooth(0.5, 0.85, noise3(x * 22 + 4, 1.5, z * 22)));
-    color.lerp(BROTH_COLORS.edge, smooth(0.55, 1, t));
+    color.copy(BROTH_COLORS.centre).lerp(BROTH_COLORS.cloud, 0.45 * smoothstep(0.5, 0.85, noise3(x * 22 + 4, 1.5, z * 22)));
+    color.lerp(BROTH_COLORS.edge, smoothstep(0.55, 1, t));
     color.toArray(colors, colors.length);
   };
   tint(0, 0, 0);
   for (let i = 1; i <= rings; i++) {
     const t = 1 - (1 - i / rings) ** 1.6;
-    const lift = 0.0035 * smooth(0.9, 1, t) ** 2;
+    const lift = 0.0035 * smoothstep(0.9, 1, t) ** 2;
     for (let j = 0; j < segments; j++) {
       const a = (j / segments) * Math.PI * 2;
       const x = BROTH_R * t * Math.sin(a), z = BROTH_R * t * Math.cos(a);
@@ -263,10 +246,8 @@ function brothGeometry(high: boolean): THREE.BufferGeometry {
   return geometry;
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Toppings, placed as on the card: three large tofu cubes, one at the back and one each side, and
- * seven scallion chips between and in front of them. Every piece floats partly sunk in the broth.
- * ------------------------------------------------------------------------------------------- */
+// Toppings, placed as on the card: three large tofu cubes, one at the back and one each side, and
+// seven scallion chips between and in front of them. Every piece floats partly sunk in the broth.
 
 interface Cube {
   readonly x: number;
@@ -301,8 +282,8 @@ function tofuCube(high: boolean): THREE.BufferGeometry {
   const colors = new Float32Array(pos.count * 3);
   const color = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
-    color.copy(TOFU_COLORS.side).lerp(TOFU_COLORS.top, smooth(0.35, 0.9, nor.getY(i)));
-    color.lerp(TOFU_COLORS.soaked, 0.5 * smooth(0.05, -0.4, pos.getY(i)));
+    color.copy(TOFU_COLORS.side).lerp(TOFU_COLORS.top, smoothstep(0.35, 0.9, nor.getY(i)));
+    color.lerp(TOFU_COLORS.soaked, 0.5 * smoothstep(0.05, -0.4, pos.getY(i)));
     color.toArray(colors, i * 3);
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -340,7 +321,7 @@ function scallionChips(high: boolean): THREE.BufferGeometry[] {
     const pos = geometry.getAttribute('position');
     const colors = new Float32Array(pos.count * 3);
     const a = new THREE.Color(top), c = new THREE.Color(bottom);
-    for (let i = 0; i < pos.count; i++) tint.copy(c).lerp(a, smooth(-0.3, 0.5, pos.getY(i))).toArray(colors, i * 3);
+    for (let i = 0; i < pos.count; i++) tint.copy(c).lerp(a, smoothstep(-0.3, 0.5, pos.getY(i))).toArray(colors, i * 3);
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     return geometry;
   });
@@ -360,12 +341,10 @@ function toppings(b: Builder, high: boolean): void {
   }
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Face: raised strands laid on the outer wall. A strand follows a path of (angle, height, offset)
- * points; its cross-section is an ellipse whose lower half sinks into the wall. Where the path
- * leaves the wall (the eyebrow tips and the hanging mustache) the strand becomes a free ribbon.
- * Measured from the card's front view, mirrored for the right side.
- * ------------------------------------------------------------------------------------------- */
+// Face: raised strands laid on the outer wall. A strand follows a path of (angle, height, offset)
+// points; its cross-section is an ellipse whose lower half sinks into the wall. Where the path
+// leaves the wall (the eyebrow tips and the hanging mustache) the strand becomes a free ribbon.
+// Measured from the card's front view, mirrored for the right side.
 
 /**
  * A path point: angle round the bowl in degrees (0 at the front, positive toward +x), height, and offset out from
@@ -482,7 +461,7 @@ function strandsGeometry(strands: readonly Strand[], high: boolean): THREE.Buffe
     const first = positions.length / 3;
     params.forEach((p, i) => {
       const theta = p.x / ARC_RADIUS;
-      const hug = 1 - smooth(0.0015, 0.01, strandBase(p.y) + p.z - wallRadius(p.y));
+      const hug = 1 - smoothstep(0.0015, 0.01, strandBase(p.y) + p.z - wallRadius(p.y));
       const s = profile(strand.ends, i / samples, length, strand.width);
       const halfWidth = (strand.width / 2) * s, halfHeight = strand.height * s;
       const centre = -sink * hug;
@@ -530,9 +509,7 @@ function face(b: Builder, high: boolean): void {
   b.add(strandsGeometry(DOTS, high), dotMaterial(), at);
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Materials. Every key carries the dish name.
- * ------------------------------------------------------------------------------------------- */
+// Materials. Every key carries the dish name.
 
 const bowlMaterial = (): THREE.MeshPhysicalMaterial =>
   glaze('miso-soup-bowl', '#ffffff', { vertexColors: true, roughness: 0.28, specularIntensity: 0.6, clearcoat: 0.7, clearcoatRoughness: 0.12 });

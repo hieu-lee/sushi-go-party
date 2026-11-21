@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FoodDetail, Recipe, glaze, noShadow, std } from '../food-core';
+import { FoodDetail, Recipe, glaze, noShadow, std, Point2, smoothstep, capsule, ellipse } from '../food-core';
 
 /**
  * Edamame card: one glossy lime pod lying across a round red plate with a thin pink rim. The pod's upper shell swells
@@ -11,11 +11,7 @@ import { FoodDetail, Recipe, glaze, noShadow, std } from '../food-core';
  * lower, so the shell hides its eyes and only its smile and cheeks show. The card has no variants.
  */
 
-type Point2 = readonly [number, number];
-
-/* ------------------------------------------------------------------------------------------------
- * Layout
- * ---------------------------------------------------------------------------------------------- */
+// Layout
 
 /** Plate: a round red dish with a low rim; its top surface (the floor) is flat out to the inner wall. */
 const FLOOR = 0.028;
@@ -118,14 +114,7 @@ const mat = {
   plate: () => glaze('edamame-plate', '#ffffff', { vertexColors: true, roughness: 0.26, clearcoat: 1, clearcoatRoughness: 0.1 }),
 } as const;
 
-/* ------------------------------------------------------------------------------------------------
- * Helpers
- * ---------------------------------------------------------------------------------------------- */
-
-const smoothstep = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
+// Helpers
 
 /** Polynomial smooth maximum. The blend narrows as both values approach zero, so the pod's tips stay pointed. */
 function smax(a: number, b: number, k: number): number {
@@ -142,9 +131,7 @@ const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
   return merged;
 };
 
-/* ------------------------------------------------------------------------------------------------
- * Pod shell
- * ---------------------------------------------------------------------------------------------- */
+// Pod shell
 
 /** One hump's half-profile: an ellipse arc, longer toward the neighbouring beans so the valleys stay shallow. */
 function hump(bean: Bean, x: number): number {
@@ -271,9 +258,7 @@ function shellGeometry({ along, around }: DetailSpec): THREE.BufferGeometry {
   return geometry;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Bean lobes
- * ---------------------------------------------------------------------------------------------- */
+// Bean lobes
 
 const LOBE = new THREE.Color('#86e800');
 const LOBE_RIM = new THREE.Color('#3c8c00');
@@ -318,9 +303,7 @@ function lobeGeometry(lobe: Lobe, { beanW, beanH }: DetailSpec): THREE.BufferGeo
   return geometry;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Face decals: drawn in each bean's face plane and projected onto its lobe along the card view
- * ---------------------------------------------------------------------------------------------- */
+// Face decals: drawn in each bean's face plane and projected onto its lobe along the card view
 
 interface DecalSpec {
   readonly shape: THREE.Shape;
@@ -370,21 +353,6 @@ function decal(spec: DecalSpec, lobe: Lobe, { decalEdge, decalCurve }: DetailSpe
   fine.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   fine.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   return fine;
-}
-
-function ellipse(rx: number, ry: number): THREE.Shape {
-  const shape = new THREE.Shape();
-  shape.absellipse(0, 0, rx, ry, 0, Math.PI * 2, false, 0);
-  return shape;
-}
-
-function capsule(a: Point2, b: Point2, width: number): THREE.Shape {
-  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-  const shape = new THREE.Shape();
-  shape.absarc(b[0], b[1], width / 2, ang - Math.PI / 2, ang + Math.PI / 2, false);
-  shape.absarc(a[0], a[1], width / 2, ang + Math.PI / 2, ang + Math.PI * 1.5, false);
-  shape.closePath();
-  return shape;
 }
 
 /** The pink smile: an even-width arc with round ends, its ends turned up. */
@@ -442,9 +410,7 @@ function faceGeometry(lobe: Lobe, detail: DetailSpec): THREE.BufferGeometry {
   return merge(specs.map((spec) => decal(spec, lobe, detail)));
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Plate
- * ---------------------------------------------------------------------------------------------- */
+// Plate
 
 type PlateTone = 'foot' | 'wall' | 'rim' | 'inner' | 'floor';
 
@@ -477,9 +443,7 @@ function plateGeometry({ plateSegments }: DetailSpec): THREE.BufferGeometry {
   return geometry;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Recipe
- * ---------------------------------------------------------------------------------------------- */
+// Recipe
 
 export const edamame: Recipe = (b) => {
   const detail = DETAIL[b.detail];

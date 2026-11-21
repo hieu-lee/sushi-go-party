@@ -3,11 +3,12 @@ import {
   ACTION_ORDER_NUMBERS,
   DISHES,
   TOTAL_ROUNDS,
+  URAMAKI_PLACES,
   dessertsForRound,
   handSizeFor,
-  isDessertKey,
   menuDishKeys,
   validateMenu,
+  type DessertKey,
   type DishKey,
   type Menu,
 } from './catalog';
@@ -234,7 +235,7 @@ function enqueue(state: GameState, action: BonusAction) {
 function copyCard(state: GameState, p: PlayerState, so: Card, targetId: string, useWasabi: boolean, via: PlayVia) {
   const target = p.played.find((c) => c.id === targetId);
   if (!target || !specialOrderTargets(p).includes(targetId)) fail('Special order cannot copy that card.');
-  place(state, p, so, { ...target!.as }, via, { flipped: target!.flipped, copying: targetId, wasabi: useWasabi && !target!.onWasabi });
+  place(state, p, so, { ...target.as }, via, { flipped: target.flipped, copying: targetId, wasabi: useWasabi && !target.onWasabi });
   emit(state, { kind: 'special-order', playerId: p.id, copied: targetId });
 }
 
@@ -275,7 +276,6 @@ function checkMiso(state: GameState) {
   emit(state, { kind: 'miso-discard', cardIds: misos.map((m) => m.c.id), playerIds: [...new Set(misos.map((m) => m.p.id))] });
 }
 
-const URAMAKI_PLACES = [8, 5, 2] as const;
 const uramakiCards = (p: PlayerState) => p.played.filter((c) => !c.flipped && c.as.type === 'uramaki');
 const uramakiIcons = (p: PlayerState) => sum(uramakiCards(p).map((c) => c.as.variant ?? 0));
 
@@ -386,12 +386,11 @@ function answerPending(state: GameState, p: PlayerState, action: Action) {
   } else if (pending.kind === 'menu' && action.type === 'menu') {
     const chosen = pending.drawn.find((c) => c.id === action.cardId);
     if (!chosen || chosen.type === 'menu') fail('Choose one of the drawn cards (not a menu).');
-    const picked = chosen!;
-    state.deck.push(...pending.drawn.filter((c) => c !== picked));
+    state.deck.push(...pending.drawn.filter((c) => c !== chosen));
     shuffle(state, state.deck);
-    emit(state, { kind: 'menu', playerId: p.id, cardId: picked.id });
+    emit(state, { kind: 'menu', playerId: p.id, cardId: chosen.id });
     state.pending = null;
-    next = playCard(state, p, picked, 'menu');
+    next = playCard(state, p, chosen, 'menu');
   } else if (pending.kind === 'copy' && action.type === 'copy') {
     if (!pending.targets.includes(action.cardId)) fail('Special order cannot copy that card.');
     state.pending = null;
@@ -520,9 +519,7 @@ function endRound(state: GameState) {
     state.phase = 'round-end';
     return;
   }
-  const dessert = state.menu.dessert;
-  if (!isDessertKey(dessert)) return fail('Menu dessert is invalid.');
-  const dessertItems = scoreDesserts(state.players, dessert);
+  const dessertItems = scoreDesserts(state.players, state.menu.dessert as DessertKey);
   state.dessertScores = state.players.map((p): PlayerScore => {
     const items: ScoreItem[] = dessertItems.get(p.id)!;
     const total = sum(items.map((i) => i.points));
@@ -610,17 +607,13 @@ function choiceView(state: GameState, p: PlayerState): ChoiceView | null {
 }
 
 /** Everything `playerId` may see: own hand and private choice, public play areas, no deck or other hands. */
-export const getView = (game: GameState, playerId: string): GameView => structuredClone(projectView(game, playerId));
+export const getView = (game: GameState, playerId: string): GameView => structuredClone(projectViews(game, [playerId])[0]!);
 
 /**
- * `getView` without the copy: the result shares arrays and objects with `game`, which is never mutated once
- * returned by the engine. Serialize it (as socket.io does synchronously on emit) or clone it before mutating.
- */
-export const projectView = (game: GameState, playerId: string): GameView => projectViews(game, [playerId])[0]!;
-
-/**
- * `projectView` for several players at once. What does not depend on the viewer is built once, so those values are
- * the same objects in every view; the server serialises them once for the whole table (see stringifyShared).
+ * `getView` for several players at once, without the copy: the views share arrays and objects with `game` (never
+ * mutated once returned by the engine), so serialize them (as socket.io does synchronously on emit) or clone before
+ * mutating. What does not depend on the viewer is built once, so those values are the same objects in every view;
+ * the server serialises them once for the whole table (see stringifyShared).
  */
 export function projectViews(game: GameState, playerIds: readonly string[]): GameView[] {
   const waitingFor = game.pending?.playerId ?? null;

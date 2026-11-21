@@ -8,10 +8,8 @@
  * the catalog lists no spoon variants, so every variant value builds this one model.
  */
 import * as THREE from 'three';
-import { cached, canvasTexture, glaze, lathe, noShadow } from '../food-core';
+import { cached, canvasTexture, glaze, lathe, noShadow, Point2, clamp01, lerp, smoothstep } from '../food-core';
 import type { Builder, FoodDetail, Recipe } from '../food-core';
-
-type Point2 = readonly [number, number];
 
 interface DetailSpec {
   /** Sections across the axis between the caps, and half sections in the bowl-front and handle-end fans. */
@@ -32,12 +30,7 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   low: { stations: 30, frontRays: 18, endRays: 10, round: 2, fillet: 2, cavity: 6, underHalf: 6, plate: 36 },
 };
 
-const clamp01 = (t: number): number => Math.min(1, Math.max(0, t));
-const smooth = (t: number): number => {
-  const u = clamp01(t);
-  return u * u * (3 - 2 * u);
-};
-const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+const smooth = (t: number): number => smoothstep(0, 1, t);
 
 /**
  * Spoon dimensions in its own frame: `a` runs along the axis from the bowl tip (0) to the handle end (`length`),
@@ -315,14 +308,11 @@ function spoonGeometries(spec: DetailSpec): { readonly spoon: THREE.BufferGeomet
   return { spoon: geometry, face: faceGeometry(geometry, index, shell.cavity) };
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Face: a decal on the bowl floor, lifted a little along the surface normal.
- * ------------------------------------------------------------------------------------------- */
+// Face: a decal on the bowl floor, lifted a little along the surface normal.
 
 /**
  * Face frame on the bowl floor: centre (a, b), eye spacing, and the angle of the eye line from the spoon axis.
- * The card's eyes, shines, cheeks and mouth were unprojected from card pixels onto the floor through the card view
- * (see evidence/polish/spoon), then expressed in this frame in eye spacings.
+ * The card's features were unprojected onto the floor through the card view and are expressed in eye spacings.
  */
 const FACE = { a: 0.235, b: -0.03, eyes: 0.2, angle: -0.095, lift: 0.0012 } as const;
 
@@ -442,9 +432,7 @@ const clampedFaceTexture = (): THREE.Texture => {
   return texture;
 };
 
-/* ---------------------------------------------------------------------------------------------
- * Plate and placement.
- * ------------------------------------------------------------------------------------------- */
+// Plate and placement.
 
 /** Round black plate: (radius, height) from the underside centre out over the foot and rim and back over the floor. */
 const PLATE_PROFILE: readonly [number, number][] = [

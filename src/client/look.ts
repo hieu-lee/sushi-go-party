@@ -4,9 +4,9 @@ import { LOOK_DOWN, LOOK_UP, type Look } from '../shared/avatars';
 export { LOOK_DOWN, LOOK_UP, type Look };
 
 /** Radians per pixel of locked mouse movement. */
-export const MOUSE_TURN = 0.0024;
+const MOUSE_TURN = 0.0024;
 /** Radians per pixel of a swipe at 1000 px of screen width; narrower screens turn more per pixel. */
-export const SWIPE_TURN = 0.0028;
+const SWIPE_TURN = 0.0028;
 
 /** `look` turned by `yaw` and `pitch` radians: all the way round sideways, tilting only as far as the limits. */
 export function turned(look: Look, yaw: number, pitch: number): Look {
@@ -29,7 +29,7 @@ export function swipeTurn(look: Look, dx: number, dy: number, width: number): Lo
 }
 
 /** Radians a shared look is rounded to: enough to see where someone looks, no finer. */
-export const SHARED_STEP = 0.05;
+const SHARED_STEP = 0.05;
 
 /**
  * What the table is told of `look`. With the view centre on the own tray (`onTray`) it only learns "looking at their

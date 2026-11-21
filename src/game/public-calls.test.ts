@@ -40,7 +40,7 @@ const declare = (g: GameState) => {
   return s;
 };
 
-describe('public bonus calls (p6 utensils are called out at the reveal, p13 the spoon ask is announced)', () => {
+describe('public bonus calls (utensils are called out at the reveal, the spoon ask is announced)', () => {
   it('shows no call, and no difference between seats, while any pick is still uncommitted', () => {
     const base = utensilTurn();
     const declared = declare(base);

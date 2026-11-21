@@ -20,7 +20,6 @@ import type {
   Phase,
   PlayedCard,
   PublicPlayer,
-  Reveal,
   RevealEvent,
 } from "../game/types";
 import {
@@ -32,7 +31,7 @@ import {
 } from "../shared/limits";
 import type { RoomView } from "../shared/protocol";
 import { DEFAULT_AVATAR, isAvatar, type Avatar, type Look, type SeatLook } from "../shared/avatars";
-import { RequestError, RoomConnection } from "./connection";
+import { RequestError, RoomConnection, normalizeCode } from "./connection";
 import type { ConnectionState } from "./connection";
 import { SushiScene } from "./scene";
 import { sharedLook } from "./look";
@@ -67,7 +66,6 @@ import type { VoiceState } from "./voice";
  * Small typed helpers
  * ---------------------------------------------------------------------------------------------- */
 
-const TOTAL_ROUNDS_FALLBACK = 3;
 /** After a reconnect or reload the table replays missed motion; its sounds are held back this long. */
 const RECOVERY_HUSH_MS = 5000;
 const NAME_KEY = "sushi:name";
@@ -87,10 +85,6 @@ function menuDishes(menu: Menu): MenuDish[] {
     description: DISHES[type].scoring,
     color: DISHES[type].color,
   }));
-}
-
-function normalizeCode(raw: string): string {
-  return raw.toUpperCase().replace(/[\s-]/g, "");
 }
 
 function validCode(code: string): boolean {
@@ -189,7 +183,6 @@ interface UiState {
   inspectedPlayer: string | null;
   customOpen: boolean;
   customDraft: Menu;
-  customError: string | null;
   voiceAsk: boolean;
   leaveAsk: boolean;
   /** Counts Leave confirmations opened, so the answer to one never closes a later one. */
@@ -237,7 +230,6 @@ const ui: UiState = {
   inspectedPlayer: null,
   customOpen: false,
   customDraft: structuredClone(DEFAULT_MENU),
-  customError: null,
   voiceAsk: false,
   leaveAsk: false,
   leaveAskId: 0,
@@ -407,7 +399,6 @@ let announcedGame = false;
 /** The announcement whose text the live region holds (see announce). */
 let announcer: object | null = null;
 
-/** `aboutGame`: game feedback (a reveal, a selection), dropped if the game ends first; others always arrive. */
 /** Game announcements on their way are dropped, and one already in the region is cleared; others (microphone, sound)
  * stay. */
 function dropGameAnnouncements(): void {
@@ -417,7 +408,9 @@ function dropGameAnnouncements(): void {
   announcedGame = false;
 }
 
-/** Returns a withdrawal: the message is dropped if still on its way, and cleared if it is the one in the region. */
+/**
+ * `aboutGame`: game feedback (a reveal, a selection), dropped if the game ends first; others always arrive.
+ * Returns a withdrawal: the message is dropped if still on its way, and cleared if it is the one in the region. */
 function announce(message: string, aboutGame = false): () => void {
   announcerEl.textContent = "";
   const mine = {};
@@ -561,6 +554,8 @@ function choiceKeyOf(game: GameView): string {
   const ids = (() => {
     switch (choice.kind) {
       case "chopsticks":
+      case "takeout":
+      case "give":
         return choice.options.map((c) => c.id);
       case "spoon":
         return [];
@@ -568,10 +563,6 @@ function choiceKeyOf(game: GameView): string {
         return choice.drawn.map((c) => c.id);
       case "copy":
         return [choice.cardId, ...choice.targets.map((c) => c.id)];
-      case "takeout":
-        return choice.options.map((c) => c.id);
-      case "give":
-        return choice.options.map((c) => c.id);
       default: {
         const exhaustive: never = choice;
         return exhaustive;
@@ -661,7 +652,7 @@ function reconcileGameState(
   if (newRound)
     afterRender.push(() => {
       sfx.play("gong");
-      fx.roundBanner(game.round, game.totalRounds || TOTAL_ROUNDS_FALLBACK);
+      fx.roundBanner(game.round, game.totalRounds);
     });
   ui.seen = fresh
     ? { kind: "game", round: game.round, phase: game.phase }
@@ -808,7 +799,7 @@ function soundToggle(cls: string, label = false): string {
     action: "toggle-sound",
     label: "Sound effects",
     cls,
-    body: `${icon(off ? "speaker-off" : "speaker")}${label ? `<span>${off ? "Sound on" : "Sound off"}</span>` : ""}`,
+    body: `${icon(off ? "speaker-off" : "sound")}${label ? `<span>${off ? "Sound on" : "Sound off"}</span>` : ""}`,
     pressed: !off,
   });
 }
@@ -957,7 +948,7 @@ function seatbar(room: RoomView, game: GameView): Region {
 }
 
 function statusPill(game: GameView): string {
-  const total = game.totalRounds || TOTAL_ROUNDS_FALLBACK;
+  const total = game.totalRounds;
   const dots = Array.from(
     { length: total },
     (_, i) =>
@@ -2539,7 +2530,6 @@ function chooseCard(cardId: string): Promise<boolean> {
   }
 }
 
-/** Chimes once the table accepted the action. */
 /** `name` once a game request is accepted, unless its game ended meanwhile (the lobby already went quiet). */
 async function cueIfStillPlaying(done: Promise<boolean>, name: SfxName): Promise<boolean> {
   const endsBefore = gamesEnded;
@@ -2558,10 +2548,9 @@ function toggleIn<T>(list: readonly T[], value: T): T[] {
     : [...list, value];
 }
 
-function toggleDish(
-  group: "roll" | "appetizer" | "special" | "dessert",
-  key: string,
-): void {
+type DishGroup = "roll" | "appetizer" | "special" | "dessert";
+
+function toggleDish(group: DishGroup, key: string): void {
   const draft = ui.customDraft;
   const info = DISH_KEYS.find((k) => k === key);
   if (!info) return;
@@ -2577,6 +2566,11 @@ function toggleDish(
     else draft.specials = next;
   }
 }
+
+const dishHandler = (group: DishGroup): Handler => (el) => {
+  toggleDish(group, el.dataset.key ?? "");
+  render();
+};
 
 function copyLink(code: string): void {
   const link = `${location.origin}/?room=${code}`;
@@ -2638,22 +2632,10 @@ const handlers = {
     ui.customDraft = structuredClone(preset.menu);
     render();
   },
-  "dish-roll": (el) => {
-    toggleDish("roll", el.dataset.key ?? "");
-    render();
-  },
-  "dish-appetizer": (el) => {
-    toggleDish("appetizer", el.dataset.key ?? "");
-    render();
-  },
-  "dish-special": (el) => {
-    toggleDish("special", el.dataset.key ?? "");
-    render();
-  },
-  "dish-dessert": (el) => {
-    toggleDish("dessert", el.dataset.key ?? "");
-    render();
-  },
+  "dish-roll": dishHandler("roll"),
+  "dish-appetizer": dishHandler("appetizer"),
+  "dish-special": dishHandler("special"),
+  "dish-dessert": dishHandler("dessert"),
   "apply-custom": async () => {
     const menu = structuredClone(ui.customDraft);
     const ok = await run(() => connection.setMenu(menu));
@@ -3018,22 +3000,18 @@ uiEl.addEventListener("input", (event) => {
 
 uiEl.addEventListener("change", (event) => {
   const target = event.target;
-  if (!(target instanceof HTMLInputElement) || target.name !== "avatar" || !isAvatar(target.value)) return;
-  ui.avatar = target.value;
-  storeAvatar(ui.avatar);
-  sfx.play("click");
-  // Updated in place: a render would rebuild the form and drop a table code typed but not yet sent.
-  const named = uiEl.querySelector(".buddy-picker legend b");
-  if (named) named.textContent = AVATAR_LOOKS[ui.avatar].label;
-});
-
-uiEl.addEventListener("change", (event) => {
-  const target = event.target;
-  if (!(target instanceof HTMLSelectElement)) return;
-  const kind = target.dataset.change;
-  if (kind === "copy-target") {
-    ui.copyId = target.value;
-    render();
+  if (target instanceof HTMLSelectElement) {
+    if (target.dataset.change === "copy-target") {
+      ui.copyId = target.value;
+      render();
+    }
+  } else if (target instanceof HTMLInputElement && target.name === "avatar" && isAvatar(target.value)) {
+    ui.avatar = target.value;
+    storeAvatar(ui.avatar);
+    sfx.play("click");
+    // Updated in place: a render would rebuild the form and drop a table code typed but not yet sent.
+    const named = uiEl.querySelector(".buddy-picker legend b");
+    if (named) named.textContent = AVATAR_LOOKS[ui.avatar].label;
   }
 });
 

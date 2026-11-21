@@ -14,10 +14,8 @@
 import * as THREE from 'three';
 import { FRUIT_CARD_ICONS } from '../../game/catalog';
 import type { FruitType } from '../../game/catalog';
-import { cached, canvasTexture } from '../food-core';
-import type { Builder, FoodDetail, Recipe } from '../food-core';
-
-type Point2 = readonly [number, number];
+import { cached, canvasTexture, smoothstep } from '../food-core';
+import type { Builder, FoodDetail, Point2, Recipe } from '../food-core';
 
 type Rgb = readonly [number, number, number];
 
@@ -47,11 +45,6 @@ interface DetailSpec {
 const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   high: { arc: 64, rows: 32, cap: 18, columns: 100, bodyRows: 64, relief: 0.0055, leafRows: 12, leafColumns: 8, plateSegments: 64, plateSamples: 22 },
   low: { arc: 22, rows: 12, cap: 6, columns: 30, bodyRows: 18, relief: 0, leafRows: 5, leafColumns: 4, plateSegments: 36, plateSamples: 10 },
-};
-
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
 };
 
 const signedPow = (v: number, e: number): number => Math.sign(v) * Math.abs(v) ** e;
@@ -569,19 +562,11 @@ const PINEAPPLE_PROFILE: readonly Point2[] = [
 /** Texture of the body: u runs once around (0.5 at the front), v up the body; isotropic at the face's radius. */
 const PINEAPPLE_TEX = { width: 1024, height: Math.round((1024 * PINEAPPLE.height) / (2 * Math.PI * PINEAPPLE.faceRadius)) } as const;
 
-interface Scale {
-  /** Puffiness of the scale: 1 in its middle, 0 on the lattice lines. */
-  readonly height: number;
-  /** Position inside the diamond: across (ds) and up (dt), each from -0.5 to 0.5. */
-  readonly ds: number;
-  readonly dt: number;
-}
-
-function scaleAt(u: number, v: number): Scale {
+/** Puffiness of the pineapple's scale at texture position (u, v): 1 in the middle of a lattice diamond, 0 on the lattice lines. */
+function scaleHeight(u: number, v: number): number {
   const s = u * PINEAPPLE.lattice.around, t = v * PINEAPPLE.lattice.rows;
   const a = s + t - Math.floor(s + t) - 0.5, b = s - t - Math.floor(s - t) - 0.5;
-  const height = Math.max(0, 1 - Math.abs(2 * a) ** 3) ** 0.55 * Math.max(0, 1 - Math.abs(2 * b) ** 3) ** 0.55;
-  return { height, ds: (a + b) / 2, dt: (a - b) / 2 };
+  return Math.max(0, 1 - Math.abs(2 * a) ** 3) ** 0.55 * Math.max(0, 1 - Math.abs(2 * b) ** 3) ** 0.55;
 }
 
 const PINE = {
@@ -714,10 +699,10 @@ function pineappleBody(detail: DetailSpec): THREE.BufferGeometry {
     const n = outward[i] ?? new THREE.Vector2(1, 0);
     const pole = i === 0 || i === rows - 1;
     const v = pole ? (i === 0 ? 0 : 1) : p.y / H;
-    const fade = smooth(0.035, 0.1, p.y) * (1 - smooth(H - 0.07, H - 0.02, p.y));
+    const fade = smoothstep(0.035, 0.1, p.y) * (1 - smoothstep(H - 0.07, H - 0.02, p.y));
     for (let j = 0; j <= N; j++) {
       const u = pole ? (j + 0.5) / N : j / N;
-      const lift = detail.relief * fade * (scaleAt(j / N, p.y / H).height - 0.5);
+      const lift = detail.relief * fade * (scaleHeight(j / N, p.y / H) - 0.5);
       const r = pole ? 0 : p.x + lift * n.x;
       const y = pole ? p.y : p.y + lift * n.y;
       const theta = -Math.PI + (2 * Math.PI * j) / N;
@@ -790,8 +775,8 @@ function leafGeometry(spec: LeafSpec, detail: DetailSpec): THREE.BufferGeometry 
   const curl = (t: number): number => spec.curl * t * t;
   const push = (x: number, y: number, z: number, t: number, s: number): number => {
     positions.push(x, y, z);
-    const c = mix(mix(LEAF_BASE, LEAF_MID, smooth(0, 0.45, t)), LEAF_TIP, smooth(0.45, 1, t));
-    const edged = mix(c, LEAF_EDGE, 0.55 * smooth(0.6, 1, Math.abs(s)) * smooth(0.1, 0.4, t));
+    const c = mix(mix(LEAF_BASE, LEAF_MID, smoothstep(0, 0.45, t)), LEAF_TIP, smoothstep(0.45, 1, t));
+    const edged = mix(c, LEAF_EDGE, 0.55 * smoothstep(0.6, 1, Math.abs(s)) * smoothstep(0.1, 0.4, t));
     colors.push(...linear(edged));
     return positions.length / 3 - 1;
   };

@@ -29,7 +29,7 @@ export function rig(game: GameState, hands: Record<string, string[]>, deck?: str
   return g;
 }
 
-export interface PlayedSpec {
+interface PlayedSpec {
   spec: string;
   id?: string;
   turn?: number;
@@ -64,7 +64,7 @@ const matches = (c: Card, spec: string) => {
   return c.type === target.type && (target.variant === undefined || c.variant === target.variant);
 };
 
-export const handCard = (game: GameState, playerId: string, spec: string): Card => {
+const handCard = (game: GameState, playerId: string, spec: string): Card => {
   const found = getView(game, playerId).hand.find((c) => matches(c, spec));
   if (!found) throw new Error(`${playerId} has no ${spec} in hand`);
   return found;

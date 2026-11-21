@@ -1,8 +1,0 @@
-{
- "script": "evidence/polish/takeout-box/verify-scene-takeout-box.js",
- "page": "task-owned page on the Vite dev server, 640 by 400; two runs after the two stock runs in verify-scene.json, in the same page",
- "runs": [
-  {"ok": true, "results": [{"name": "takeout box and a face-down card on plate, takeout box in hand", "ok": true}, {"name": "reduced-motion dome opens after idle", "ok": true, "open": 0.992930743731428}, {"name": "seat resources stay bounded across matches", "ok": true, "geometries": [237, 237, 237]}, {"name": "leave 2-seat transfer then reuse card id", "ok": true}, {"name": "leave 6-seat transfer then reuse card id", "ok": true}]},
-  {"ok": true, "results": [{"name": "takeout box and a face-down card on plate, takeout box in hand", "ok": true}, {"name": "reduced-motion dome opens after idle", "ok": true, "open": 0.9978322813954524}, {"name": "seat resources stay bounded across matches", "ok": true, "geometries": [235, 235, 235]}, {"name": "leave 2-seat transfer then reuse card id", "ok": true}, {"name": "leave 6-seat transfer then reuse card id", "ok": true}]}
- ]
-}

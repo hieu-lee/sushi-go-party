@@ -45,8 +45,8 @@ pnpm test:client
 pnpm build
 ```
 
-The rules checks cover scoring, simultaneous reveals, special actions, deck composition and complete games. Transport checks use actual Socket.IO clients to exercise rooms, privacy and reconnects. Browser and online-hosting validation performed during development is recorded in `docs/VALIDATION.md`.
+The rules checks cover scoring, simultaneous reveals, special actions, deck composition and complete games. Transport checks use actual Socket.IO clients to exercise rooms, privacy and reconnects.
 
 ## Credits
 
-Background music: "Hot Spring Town" by Kistol, made for [Town Music Jam 3](https://itch.io/jam/town-music-jam-3). Sushi Go Party! is designed by Phil Walker-Harding, illustrated by Nan Rangsima, and published by Gamewright. This is an unofficial fan project for private play. See [the official rules](https://gamewright.com/pdfs/Rules/SushiGoPartyTM-RULES.pdf) and [reference provenance](docs/REFERENCES.md). Original reference media is kept under `references/`; those files are not bundled into the playable app.
+Background music: "Hot Spring Town" by Kistol, made for [Town Music Jam 3](https://itch.io/jam/town-music-jam-3). Sushi Go Party! is designed by Phil Walker-Harding, illustrated by Nan Rangsima, and published by Gamewright. This is an unofficial fan project for private play. See [the official rules](https://gamewright.com/pdfs/Rules/SushiGoPartyTM-RULES.pdf) Rules text is kept under `references/`; those files are not bundled into the playable app.

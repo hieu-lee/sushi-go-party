@@ -22,7 +22,6 @@ export function icon(name: string): string {
     arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
     plus: '<path d="M12 4v16M4 12h16"/>',
     link: '<path d="m10 13 4-4m-6 6-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m4 2 2-2a4 4 0 0 0-6-6L6 5" transform="translate(4 3) scale(.85)"/>',
-    copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
     check: '<path d="m5 12 4 4L19 6"/>',
     plate:
@@ -35,7 +34,6 @@ export function icon(name: string): string {
     leaf: '<path d="M20 3C8 1 2 7 5 15c8 5 17-1 15-12ZM3 21 16 8m-5 5v-5m0 5h5"/>',
     star: '<path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z"/>',
     sound: '<path d="m11 4-6 5H2v6h3l6 5zm4 4q4 4 0 8m3-11q7 7 0 14"/>',
-    speaker: '<path d="m11 4-6 5H2v6h3l6 5zm4 4q4 4 0 8m3-11q7 7 0 14"/>',
     music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     'music-off': '<path d="M9 18V5l11-2v8M3 3l18 18"/><circle cx="6" cy="18" r="3"/>',
     'speaker-off': '<path d="m11 4-6 5H2v6h3l6 5zm5 5 6 6m0-6-6 6"/>',
@@ -101,7 +99,7 @@ export function avatar(name: string, index: number, extra = "", buddy?: Avatar):
 }
 
 /** Seat buddy picker on the landing form: a radio group of the eight buddies (each with an id, so a render keeps its focus). */
-export function avatarPicker(selected: Avatar): string {
+function avatarPicker(selected: Avatar): string {
   const options = AVATARS.map((id) => {
     const look = AVATAR_LOOKS[id];
     const checked = id === selected;

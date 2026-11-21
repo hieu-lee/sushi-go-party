@@ -1,7 +1,7 @@
 /** Cached procedural food models, backed by independently editable dish recipes. */
 import * as THREE from 'three';
 import { Builder, compact, hashString, disposeCoreResources } from './food-core';
-import type { FoodDetail, FoodOptions, Recipe } from './food-core';
+import type { FoodOptions, Recipe } from './food-core';
 export type { FoodOptions, FoodDetail } from './food-core';
 import { nigiri } from './food-assets/nigiri';
 import { makiRoll } from './food-assets/maki-roll';

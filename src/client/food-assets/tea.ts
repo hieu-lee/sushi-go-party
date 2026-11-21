@@ -7,20 +7,11 @@
  * tongue poking out. The card has no variants, so every variant value builds this model.
  */
 import * as THREE from 'three';
-import { canvasTexture, glaze, noShadow } from '../food-core';
-import type { FoodDetail, Recipe } from '../food-core';
+import { canvasTexture, glaze, noShadow, rng, smoothstep } from '../food-core';
+import type { FoodDetail, Point2, Recipe } from '../food-core';
 
 /** A profile point (radius, height), or a face point (angle round the cup in degrees, height). */
-type Point2 = readonly [number, number];
-
 const DEG = Math.PI / 180;
-
-const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = clamp01((x - e0) / (e1 - e0));
-  return t * t * (3 - 2 * t);
-};
 
 /* ---------------------------------------------------------------------------------------------
  * Cup profile. The cup stands on a foot ring; a rounded heel turns out into a gently barrelled
@@ -369,18 +360,6 @@ const GLAZE: readonly (readonly [number, string])[] = [
   [0.324, '#93d38b'], [0.4, '#98da8f'], [0.47, '#a9e299'], [WALL_TOP, '#b7e8a4'],
 ];
 
-/** Seeded generator for the painted streaks and speckles, so the texture is the same on every run. */
-function seeded(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const texX = (theta: number): number => ((((theta / (Math.PI * 2) + 0.5) % 1) + 1) % 1) * TEX_W;
 const texY = (v: number): number => (1 - v) * TEX_H;
 const wallY = (y: number): number => texY(wallV(y));
@@ -430,7 +409,7 @@ function softEllipse(ctx: CanvasRenderingContext2D, { angle, y, rx, ry, color, a
 }
 
 function paintCup(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const random = seeded(0x7ea);
+  const random = rng(0x7ea);
   const band = (v0: number, v1: number, stops: readonly string[]): void => {
     const g = ctx.createLinearGradient(0, texY(v0), 0, texY(v1));
     stops.forEach((c, i) => g.addColorStop(i / (stops.length - 1), c));
@@ -497,7 +476,7 @@ function paintCup(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const dotColor = new THREE.Color();
   const dotLow = new THREE.Color('#58c08f'), dotHigh = new THREE.Color('#c0e9bd');
   for (const dot of DOTS) {
-    dotColor.copy(dotLow).lerp(dotHigh, smooth(0.27, 0.33, dot.at[1]));
+    dotColor.copy(dotLow).lerp(dotHigh, smoothstep(0.27, 0.33, dot.at[1]));
     const [angle, y] = dot.at;
     softEllipse(ctx, { angle, y, rx: dot.rx * 1.15, ry: dot.ry * 1.15, color: `#${dotColor.getHexString()}`, alpha: 0.9, hold: 0.75 });
   }
@@ -563,13 +542,13 @@ function teaGeometry({ rings, segments }: DetailSpec['tea']): THREE.BufferGeomet
   const index: number[] = [];
   const color = new THREE.Color();
   const tint = (t: number): void => {
-    color.copy(TEA_COLORS.centre).lerp(TEA_COLORS.mid, smooth(0.25, 0.75, t)).lerp(TEA_COLORS.edge, smooth(0.75, 0.95, t));
-    color.lerp(TEA_COLORS.meniscus, smooth(0.95, 1, t)).toArray(colors, colors.length);
+    color.copy(TEA_COLORS.centre).lerp(TEA_COLORS.mid, smoothstep(0.25, 0.75, t)).lerp(TEA_COLORS.edge, smoothstep(0.75, 0.95, t));
+    color.lerp(TEA_COLORS.meniscus, smoothstep(0.95, 1, t)).toArray(colors, colors.length);
   };
   tint(0);
   for (let i = 1; i <= rings; i++) {
     const t = 1 - (1 - i / rings) ** 1.6;
-    const lift = 0.003 * smooth(0.9, 1, t) ** 2;
+    const lift = 0.003 * smoothstep(0.9, 1, t) ** 2;
     for (let j = 0; j < segments; j++) {
       const a = (j / segments) * Math.PI * 2;
       positions.push(edge * t * Math.sin(a), TEA_Y + lift, edge * t * Math.cos(a));

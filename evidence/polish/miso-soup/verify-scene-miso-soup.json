@@ -1,8 +1,0 @@
-{
-  "script": "evidence/polish/miso-soup/verify-scene-miso-soup.js",
-  "page": "task-owned page on the Vite dev server, 640 by 400",
-  "runs": [
-    {"ok":false,"results":[{"name":"miso soup on plate and in hand","ok":true},{"name":"reduced-motion dome opens after idle","ok":true,"open":0.9941638269805165},{"name":"seat resources stay bounded across matches","ok":false,"geometries":[233,233,234]},{"name":"leave 2-seat transfer then reuse card id","ok":true},{"name":"leave 6-seat transfer then reuse card id","ok":true}]},
-    {"ok":true,"results":[{"name":"miso soup on plate and in hand","ok":true},{"name":"reduced-motion dome opens after idle","ok":true,"open":0.9920954757864314},{"name":"seat resources stay bounded across matches","ok":true,"geometries":[234,234,234]},{"name":"leave 2-seat transfer then reuse card id","ok":true},{"name":"leave 6-seat transfer then reuse card id","ok":true}]}
-  ]
-}

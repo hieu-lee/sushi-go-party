@@ -8,7 +8,7 @@
  * The card has no variants, so every variant value builds this model.
  */
 import * as THREE from 'three';
-import { canvasTexture, glaze, std } from '../food-core';
+import { canvasTexture, glaze, rng, std } from '../food-core';
 import type { Builder, Recipe } from '../food-core';
 import { keepSharp } from '../post';
 
@@ -78,16 +78,6 @@ const PLAQUES: Readonly<Record<Page, PageRect>> = {
 };
 
 const TAU = Math.PI * 2;
-
-function seeded(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), s | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const oval = (ctx: Ctx, x: number, y: number, rx: number, ry: number, fill: string | CanvasGradient, rot = 0): void => {
   ctx.beginPath();
@@ -221,7 +211,7 @@ function paper(ctx: Ctx, seed: number): void {
   g.addColorStop(1, '#f4edb6');
   ctx.fillStyle = g;
   ctx.fillRect(-t, -t, 100 + 2 * t, PAGE_UNITS_H + 2 * t);
-  const r = seeded(seed);
+  const r = rng(seed);
   // Faint white blossom sketches, as printed behind the card's dishes.
   ctx.lineCap = 'round';
   for (let i = 0; i < 9; i++) {
@@ -347,7 +337,7 @@ function uramaki(ctx: Ctx): void {
   ctx.fillStyle = horizontal(ctx, -rx, rx, [[0, '#cfcac0'], [0.3, '#fbfaf5'], [0.62, '#f1eee7'], [1, '#beb8ad']]);
   ctx.fill();
   stroke(ctx, '#9f998e', 1.8);
-  const r = seeded(31);
+  const r = rng(31);
   for (let i = 0; i < 70; i++) oval(ctx, -36 + r() * 72, top + 4 + r() * 34, 2.6, 1.3, r() > 0.5 ? 'rgba(255,255,255,0.9)' : 'rgba(196,190,178,0.55)', r() * 3);
   oval(ctx, 0, top, rx, ry, '#f8f6f0');
   ctx.beginPath();
@@ -377,7 +367,7 @@ function maki(ctx: Ctx): void {
   ctx.roundRect(-38, -22, 76, 58, 11);
   ctx.fillStyle = horizontal(ctx, -38, 38, [[0, '#0f1112'], [0.25, '#2f3a33'], [0.45, '#1b201d'], [1, '#0c0d0e']]);
   ctx.fill();
-  const r = seeded(17);
+  const r = rng(17);
   ctx.lineCap = 'round';
   for (let i = 0; i < 14; i++) {
     const y = -16 + r() * 48;
@@ -433,7 +423,7 @@ function tofu(ctx: Ctx): void {
   ctx.fillStyle = vertical(ctx, -13, 24, [[0, '#fff0ee'], [1, '#f0c3c6']]);
   ctx.fill();
   stroke(ctx, '#dca6aa', 1);
-  const r = seeded(5);
+  const r = rng(5);
   for (let i = 0; i < 11; i++) {
     oval(ctx, -14 + r() * 28, -26 + r() * 7, 4 + r() * 3, 1.6 + r(), r() > 0.5 ? '#c26e3c' : '#e0955c', r() * 3);
   }
@@ -453,7 +443,7 @@ function temaki(ctx: Ctx): void {
   ctx.closePath();
   ctx.fillStyle = horizontal(ctx, -31, 31, [[0, '#0e1011'], [0.3, '#2e3832'], [0.5, '#1a1f1c'], [1, '#0b0c0d']]);
   ctx.fill();
-  const r = seeded(23);
+  const r = rng(23);
   for (let i = 0; i < 10; i++) {
     const y = -16 + r() * 50;
     const half = 28 * (1 - (y + 22) / 72);
@@ -545,7 +535,7 @@ function onigiri(ctx: Ctx): void {
   ctx.strokeStyle = vertical(ctx, -45, 33, [[0, '#15161b'], [0.5, '#25262c'], [0.72, 'rgba(37, 38, 44, 0)'], [1, 'rgba(37, 38, 44, 0)']]);
   ctx.lineWidth = 5.5;
   ctx.stroke();
-  const r = seeded(41);
+  const r = rng(41);
   for (let i = 0; i < 40; i++) {
     const x = -26 + r() * 52, y = -18 + r() * 44;
     if (Math.abs(x) > (y + 42) * 0.5) continue;
@@ -595,7 +585,7 @@ function miso(ctx: Ctx): void {
   ctx.fill();
   oval(ctx, 0, -14, 37, 10, '#df2534');
   oval(ctx, 0, -13, 32, 7.4, '#9c4b23');
-  const r = seeded(13);
+  const r = rng(13);
   for (const [x, y] of [[-12, -14], [6, -16], [15, -11]] as const) {
     ctx.save();
     ctx.translate(x, y);
@@ -648,7 +638,7 @@ function fruit(ctx: Ctx): void {
   ctx.arc(33, 5, 17, 0, TAU);
   ctx.fillStyle = radial(ctx, 33, 5, 17, '#ffbe55', '#ef7a12');
   ctx.fill();
-  const r = seeded(29);
+  const r = rng(29);
   for (let i = 0; i < 26; i++) {
     const a = r() * TAU, d = Math.sqrt(r()) * 14;
     oval(ctx, 33 + Math.cos(a) * d, 5 + Math.sin(a) * d, 0.7, 0.7, 'rgba(200, 90, 10, 0.5)');
@@ -734,7 +724,7 @@ function dessertArt(ctx: Ctx, p: PageRect): void {
   ctx.ellipse(0, -2, 14, 8.5, 0, Math.PI, 0);
   ctx.fillStyle = radial(ctx, 0, -4, 14, '#c4dc6a', '#86a83a');
   ctx.fill();
-  const r = seeded(37);
+  const r = rng(37);
   for (let i = 0; i < 14; i++) oval(ctx, -11 + r() * 22, -8 + r() * 6, 0.9, 0.6, '#6b4e2a', r() * 3);
   ctx.beginPath();
   ctx.moveTo(-17, -2);

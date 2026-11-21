@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Builder, FoodDetail, Recipe, canvasTexture, clipBelow, glaze, noShadow, noise3, std } from '../food-core';
+import { Builder, FoodDetail, Recipe, canvasTexture, clipBelow, glaze, noShadow, noise3, std, Point2, smoothstep, paintBy, capsule, ellipse } from '../food-core';
 
 /**
  * Uramaki card: tall inside-out rolls with a lumpy cream rice coat. The cut top shows a two-ring nori spiral around
@@ -23,8 +23,6 @@ interface UramakiLayout {
   readonly scale: number;
   readonly spots: readonly RollSpot[];
 }
-
-type Point2 = readonly [number, number];
 
 /** Unit roll, before the layout scale. Height is 1.5 times the radius, as on the card. */
 const ROLL_R = 0.2;
@@ -112,11 +110,6 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
     riceSegments: 32, footSteps: 2, sideRings: 4, roundSteps: 2, topRings: 2, noriSamples: 40, curveSegments: 4,
     decalEdge: 0.035, decalCurve: 5, logSegments: 12, fine: false,
   },
-};
-
-const smoothstep = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
 };
 
 const seeded = (seed: number): (() => number) => {
@@ -211,21 +204,6 @@ const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
   return merged;
 };
 
-/** Vertex colour from a position function, so pieces can share one vertex-coloured material and draw. */
-function paintBy(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3, n: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
-  const pos = geometry.getAttribute('position');
-  const nor = geometry.getAttribute('normal');
-  const colors = new Float32Array(pos.count * 3);
-  const p = new THREE.Vector3(), n = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    p.fromBufferAttribute(pos, i);
-    if (nor) n.fromBufferAttribute(nor, i);
-    color(p, n).toArray(colors, i * 3);
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geometry;
-}
-
 const tint = (geometry: THREE.BufferGeometry, hex: THREE.ColorRepresentation): THREE.BufferGeometry => {
   const color = new THREE.Color(hex);
   return paintBy(geometry, () => color);
@@ -235,9 +213,7 @@ const tint = (geometry: THREE.BufferGeometry, hex: THREE.ColorRepresentation): T
 const backSeamLathe = (profile: readonly Point2[], segments: number): THREE.LatheGeometry =>
   new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments, Math.PI, Math.PI * 2);
 
-/* ------------------------------------------------------------------------------------------------
- * Rice coat
- * ---------------------------------------------------------------------------------------------- */
+// Rice coat
 
 const sideRadius = (y: number): number => ROLL_R + BARREL * Math.sin((Math.PI * y) / ROLL_H);
 
@@ -318,9 +294,7 @@ function riceBody(detail: DetailSpec, seed: number): THREE.BufferGeometry {
   return geometry;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Cut top: nori spiral and filling
- * ---------------------------------------------------------------------------------------------- */
+// Cut top: nori spiral and filling
 
 /** Quad strip between two matching polylines, wound a[k], b[k], a[k + 1], so the caller's argument order picks the front side. */
 function strip(a: readonly THREE.Vector3[], b: readonly THREE.Vector3[]): THREE.BufferGeometry {
@@ -434,9 +408,7 @@ function filling(detail: DetailSpec): THREE.BufferGeometry {
   return merge(parts);
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Face decals, drawn flat in (arc length, height) and bent onto the rice coat
- * ---------------------------------------------------------------------------------------------- */
+// Face decals, drawn flat in (arc length, height) and bent onto the rice coat
 
 interface DecalSpec {
   readonly shape: THREE.Shape;
@@ -469,15 +441,6 @@ function decal(spec: DecalSpec, { decalEdge, decalCurve }: DetailSpec): THREE.Bu
   return fine;
 }
 
-function capsule(a: Point2, b: Point2, width: number): THREE.Shape {
-  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-  const shape = new THREE.Shape();
-  shape.absarc(b[0], b[1], width / 2, ang - Math.PI / 2, ang + Math.PI / 2, false);
-  shape.absarc(a[0], a[1], width / 2, ang + Math.PI / 2, ang + Math.PI * 1.5, false);
-  shape.closePath();
-  return shape;
-}
-
 /** Brush stroke along a polyline, full width in the middle and tapering to points. */
 function taperedStroke(points: readonly Point2[], width: number): THREE.Shape {
   const left: THREE.Vector2[] = [], right: THREE.Vector2[] = [];
@@ -490,12 +453,6 @@ function taperedStroke(points: readonly Point2[], width: number): THREE.Shape {
     right.push(new THREE.Vector2(x + t.y * half, y - t.x * half));
   });
   return new THREE.Shape([...left, ...right.reverse()]);
-}
-
-function ellipse(rx: number, ry: number): THREE.Shape {
-  const shape = new THREE.Shape();
-  shape.absellipse(0, 0, rx, ry, 0, Math.PI * 2, false, 0);
-  return shape;
 }
 
 /** Open grin: straight top edge, gently tapering sides, round bottom. Origin at the top centre. */
@@ -569,9 +526,7 @@ function faceGeometry(detail: DetailSpec): THREE.BufferGeometry {
   return merge(specs.map((spec) => decal(spec, detail)));
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Geta board
- * ---------------------------------------------------------------------------------------------- */
+// Geta board
 
 /** Round log along +y with softened end edges; lighter end grain; UVs swapped so the grain runs along the log. */
 function log(radius: number, length: number, segments: number, side: string, end: string): THREE.BufferGeometry {

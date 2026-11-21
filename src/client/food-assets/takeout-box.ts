@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { cached, canvasTexture, glaze, noise3, noShadow, paint, std } from '../food-core';
+import { cached, canvasTexture, clamp01, glaze, lerp, noise3, noShadow, paint, rng, std } from '../food-core';
 import type { Builder, FoodDetail, Recipe, V3 } from '../food-core';
 
 // --- Detail ------------------------------------------------------------------------------------------------------
@@ -269,7 +269,6 @@ export interface LidShape {
   readonly upper: readonly LidRow[];
   /** Offset of the flat top face from LID_PLAN. */
   readonly topOffset: number;
-  readonly top: number;
 }
 
 /** Lid cross-section: a short skirt, a bead, a shoulder, a sloped wall and a rounded crown. */
@@ -289,7 +288,7 @@ function lidShape(top: number, round: number): LidShape {
   );
   // The shoulder meets the wall at a crease, so both pieces keep their own copy of that ring.
   const upper = chain(tag('wall', run(LID_INSET, LID_SHOULDER, crownStart.o, crownStart.y, 3)), tag('crown', crown));
-  return { profile: [...lower, ...upper], upper, topOffset: oc, top };
+  return { profile: [...lower, ...upper], upper, topOffset: oc };
 }
 
 /** Sweep a lid onto the rim with a flat top. With `tint`, each vertex carries RGBA (the clear lid fades by alpha). */
@@ -328,22 +327,11 @@ function clearLidTint(p: LidRow, corner: number): Rgba {
 
 // --- Materials and textures ----------------------------------------------------------------------------------------
 
-function seeded(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /** Tileable cooked rice: overlapping grains, drawn again on each wrapped edge. */
 function paintRice(ctx: CanvasRenderingContext2D, w: number, h: number, bump: boolean): void {
   ctx.fillStyle = bump ? '#5a5a5a' : '#ebe3cf';
   ctx.fillRect(0, 0, w, h);
-  const rand = seeded(23);
+  const rand = rng(23);
   for (let i = 0; i < 320; i++) {
     const x = rand() * w, y = rand() * h, len = 10 + rand() * 5, wid = 4.2 + rand() * 1.8, rot = rand() * Math.PI, tone = rand();
     for (const [dx, dy] of [[0, 0], [w, 0], [-w, 0], [0, h], [0, -h]] as const) {
@@ -381,7 +369,7 @@ const lemonMap = (): THREE.Texture =>
     ctx.beginPath();
     ctx.arc(cx, cy, R * 0.9, 0, Math.PI * 2);
     ctx.fill();
-    const rand = seeded(5);
+    const rand = rng(5);
     for (let i = 0; i < 8; i++) {
       const a0 = (i / 8) * Math.PI * 2 + 0.05, a1 = ((i + 1) / 8) * Math.PI * 2 - 0.05;
       const g = ctx.createRadialGradient(cx, cy, R * 0.08, cx, cy, R * 0.82);
@@ -430,7 +418,7 @@ const tamagoMap = (): THREE.Texture =>
       }
       ctx.stroke();
     }
-    const rand = seeded(41);
+    const rand = rng(41);
     for (let i = 0; i < 140; i++) {
       ctx.fillStyle = rand() > 0.5 ? 'rgba(226, 158, 70, 0.35)' : 'rgba(255, 238, 190, 0.5)';
       ctx.beginPath();
@@ -505,9 +493,6 @@ function solid(geometry: THREE.BufferGeometry, color: THREE.ColorRepresentation)
   return paint(geometry, () => c);
 }
 
-const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
-const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-
 /** Group for a body turned by `rot` and set down at (x, base, z) on its lowest point after the turn. */
 function standing(b: Builder, body: THREE.BufferGeometry, x: number, z: number, rot: V3, base = FLOOR): THREE.Group {
   const turn = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...rot));
@@ -517,6 +502,10 @@ function standing(b: Builder, body: THREE.BufferGeometry, x: number, z: number, 
   for (let i = 0; i < pos.count; i++) low = Math.min(low, p.fromBufferAttribute(pos, i).applyMatrix4(turn).y);
   return b.group([x, base - low, z], rot);
 }
+
+/** Adds meshes at the origin of `group`. */
+const putIn = (b: Builder, group: THREE.Group) => (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh =>
+  b.add(geometry, material, undefined, undefined, undefined, group);
 
 interface SurfaceHit {
   readonly point: THREE.Vector3;
@@ -745,28 +734,29 @@ const SHINE = '#fffaf2';
 function onigiri(b: Builder, d: DetailSpec): void {
   const body = onigiriBody(d);
   const group = standing(b, body, 0.195, 0.05, [-0.1, 0, 0]);
+  const put = putIn(b, group);
   const view = new FrontView(body);
-  b.add(body, MAT.rice(), [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
+  put(body, MAT.rice());
   const food = MAT.food(), gloss = MAT.gloss();
   // Two nori stripes follow the upper edges over the apex, as drawn on the card. Both detail levels sample them
   // finely: the low-detail body has large facets near its rounded edge, and coarse stripes would cut under them.
   for (const [inner, outer] of [[0.026, 0.012], [0.052, 0.038]] as const) {
     const edge = (t: number, u: number): readonly [number, number] => onigiriEdge(lerp(0.18, Math.PI - 0.18, t), lerp(outer, inner, u));
-    b.add(strip(view, edge, 72, 3, 0.0024, NORI), food, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
+    put(strip(view, edge, 72, 3, 0.0024, NORI), food);
   }
   for (const side of [-1, 1]) {
-    b.add(decal(view, { x: side * 0.064, y: 0.154, rx: 0.0125, ry: 0.0155, lift: 0.0018, dome: 0.006 }, d, EYE), gloss, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
-    if (d.extras) b.add(decal(view, { x: side * 0.064 - 0.004, y: 0.16, rx: 0.004, ry: 0.0045, lift: 0.0085 }, d, SHINE), gloss, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
-    b.add(decal(view, { x: side * 0.1, y: 0.126, rx: 0.024, ry: 0.012, lift: 0.0018 }, d, '#f6a2b6'), food, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
+    put(decal(view, { x: side * 0.064, y: 0.154, rx: 0.0125, ry: 0.0155, lift: 0.0018, dome: 0.006 }, d, EYE), gloss);
+    if (d.extras) put(decal(view, { x: side * 0.064 - 0.004, y: 0.16, rx: 0.004, ry: 0.0045, lift: 0.0085 }, d, SHINE), gloss);
+    put(decal(view, { x: side * 0.1, y: 0.126, rx: 0.024, ry: 0.012, lift: 0.0018 }, d, '#f6a2b6'), food);
     if (d.extras) {
       for (const dx of [-0.008, 0.004]) {
-        b.add(decal(view, { x: side * 0.1 + dx, y: 0.128, rx: 0.0022, ry: 0.006, lift: 0.0026 }, d, '#fff4f4'), food, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
+        put(decal(view, { x: side * 0.1 + dx, y: 0.128, rx: 0.0022, ry: 0.006, lift: 0.0026 }, d, '#fff4f4'), food);
       }
     }
   }
   // Open mouth: a round pink rim with a deep red lower half.
-  b.add(decal(view, { x: 0, y: 0.118, rx: 0.042, ry: 0.04, lift: 0.002 }, d, '#e8689c'), food, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
-  b.add(decal(view, { x: 0, y: 0.114, rx: 0.032, ry: 0.028, lift: 0.0028, arc: [Math.PI, Math.PI * 2] }, d, '#dc1d3f'), gloss, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
+  put(decal(view, { x: 0, y: 0.118, rx: 0.042, ry: 0.04, lift: 0.002 }, d, '#e8689c'), food);
+  put(decal(view, { x: 0, y: 0.114, rx: 0.032, ry: 0.028, lift: 0.0028, arc: [Math.PI, Math.PI * 2] }, d, '#dc1d3f'), gloss);
 }
 
 // --- Shrimp tempura ------------------------------------------------------------------------------------------------
@@ -812,9 +802,10 @@ function tailLobe(d: DetailSpec): THREE.BufferGeometry {
 function shrimp(b: Builder, d: DetailSpec): void {
   const body = shrimpBody(d);
   const group = standing(b, body, -0.022, 0.02, [-0.13, 0, 0.06]);
+  const put = putIn(b, group);
   const view = new FrontView(body);
   const food = MAT.food(), gloss = MAT.gloss();
-  b.add(body, food, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
+  put(body, food);
   const lobe = tailLobe(d);
   const top = SHRIMP_LENGTH - 0.012;
   b.add(lobe, food, [-0.017, top, -0.004], [-0.18, 0, 0.42], [1, 1, 1], group);
@@ -822,10 +813,10 @@ function shrimp(b: Builder, d: DetailSpec): void {
   // A small happy face on the batter: dark eyes, a white grin and pink cheeks.
   const mid = -0.005;
   for (const side of [-1, 1]) {
-    b.add(decal(view, { x: mid + side * 0.015, y: 0.18, rx: 0.006, ry: 0.0072, lift: 0.0035, dome: 0.003 }, d, '#3b1a12'), gloss, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
-    b.add(decal(view, { x: mid + side * 0.024, y: 0.16, rx: 0.0065, ry: 0.0045, lift: 0.003 }, d, '#f08a6a'), food, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
+    put(decal(view, { x: mid + side * 0.015, y: 0.18, rx: 0.006, ry: 0.0072, lift: 0.0035, dome: 0.003 }, d, '#3b1a12'), gloss);
+    put(decal(view, { x: mid + side * 0.024, y: 0.16, rx: 0.0065, ry: 0.0045, lift: 0.003 }, d, '#f08a6a'), food);
   }
-  b.add(decal(view, { x: mid, y: 0.161, rx: 0.013, ry: 0.011, lift: 0.0035, arc: [Math.PI, Math.PI * 2] }, d, '#fffaf0'), gloss, [0, 0, 0], [0, 0, 0], [1, 1, 1], group);
+  put(decal(view, { x: mid, y: 0.161, rx: 0.013, ry: 0.011, lift: 0.0035, arc: [Math.PI, Math.PI * 2] }, d, '#fffaf0'), gloss);
 }
 
 // --- Garnish and sides ---------------------------------------------------------------------------------------------

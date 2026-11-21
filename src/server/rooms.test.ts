@@ -25,6 +25,18 @@ after(async () => {
   await Promise.all(proxies.map((p) => new Promise((resolve) => p.close(resolve))));
 });
 
+/** A lobby of two online seats, 'Host' and 'Guest', bound to sockets `socket-Host` and `socket-Guest`. */
+function seatedRoom(): { room: Room; host: Seat; guest: Seat } {
+  const room = new Room('ABCDE', 0);
+  const [host, guest] = ['Host', 'Guest'].map((name) => {
+    const outcome = room.join(name, undefined);
+    assert.ok(outcome.ok);
+    room.attach(outcome.value.seat, `socket-${name}`);
+    return outcome.value.seat;
+  }) as [Seat, Seat];
+  return { room, host, guest };
+}
+
 describe('rooms over real sockets', () => {
   it('creates a table: code, host seat, token kept out of every view', async () => {
     const { url } = await startServer();
@@ -98,8 +110,7 @@ describe('rooms over real sockets', () => {
     await until(() => guest!.views.at(-1)?.menu.roll === 'uramaki', 'menu broadcast');
     assert.deepEqual(guest!.view.menu, menu);
     const lonely = await connect(url);
-    const solo = await lonely.create('Solo');
-    void solo;
+    await lonely.create('Solo');
     assert.deepEqual(await lonely.ask('game:start', {}), { ok: false, error: 'Need at least 2 players to start.', code: 'conflict' });
   });
 
@@ -252,7 +263,7 @@ describe('rooms over real sockets', () => {
   it('migrates the host in the lobby and drops offline lobby seats after the grace period', async () => {
     // The sweeper timer is parked: the test advances the registry's clock itself, so no delivery delay can race the grace period.
     const { url, server } = await startServer({ registry: { lobbyGraceMs: 30_000 }, sweepMs: 3_600_000 });
-    const [host, guest, third] = await table(url, ['Host', 'Guest', 'Third']);
+    const [host, guest] = await table(url, ['Host', 'Guest', 'Third']);
     host!.socket.disconnect();
     await until(() => guest!.view.hostId === guest!.selfId, 'host migrated');
     assert.equal((await guest!.ask('game:start', {})).ok === false, true, 'host offline seat blocks start until it is dropped');
@@ -262,7 +273,6 @@ describe('rooms over real sockets', () => {
     await until(() => guest!.view.players.length === 2, 'offline seat dropped');
     assert.deepEqual(guest!.view.players.map((p) => p.name), ['Guest', 'Third']);
     assert.equal((await guest!.ask('game:start', {})).ok, true);
-    void third;
     const stale = await connect(url);
     const res = await stale.join(host!.code, 'Host', host!.token);
     assert.equal(res.ok, false);
@@ -290,14 +300,7 @@ describe('rooms over real sockets', () => {
   });
 
   it('ends a finished game like Back to the lobby: no early-end notice', () => {
-    const room = new Room('ABCDE', 0);
-    const joined = ['Host', 'Guest'].map((name) => {
-      const outcome = room.join(name, undefined);
-      assert.ok(outcome.ok);
-      room.attach(outcome.value.seat, `socket-${name}`);
-      return outcome.value.seat;
-    });
-    const [host] = joined as [NonNullable<(typeof joined)[0]>];
+    const { room, host } = seatedRoom();
     assert.deepEqual(room.start(host), { ok: true, value: null });
     room.game = { ...room.game!, phase: 'finished' };
     assert.deepEqual(room.end(host, room.revision, 0), { ok: true, value: null });
@@ -306,13 +309,7 @@ describe('rooms over real sockets', () => {
   });
 
   it('refuses a leave confirmed for a reserved seat once the game it was promised in has ended', () => {
-    const room = new Room('ABCDE', 0);
-    const [host, guest] = ['Host', 'Guest'].map((name) => {
-      const outcome = room.join(name, undefined);
-      assert.ok(outcome.ok);
-      room.attach(outcome.value.seat, `socket-${name}`);
-      return outcome.value.seat;
-    }) as [NonNullable<Seat>, NonNullable<Seat>];
+    const { room, host, guest } = seatedRoom();
     assert.deepEqual(room.start(host), { ok: true, value: null });
     // The host's end is handled before the guest's leave, sent from a view of the game.
     assert.deepEqual(room.end(host, room.revision, 0), { ok: true, value: null });
@@ -322,13 +319,7 @@ describe('rooms over real sockets', () => {
   });
 
   it('refuses a leave confirmed in the lobby once a game has started, so the seat is not reserved unasked', () => {
-    const room = new Room('ABCDE', 0);
-    const [host, guest] = ['Host', 'Guest'].map((name) => {
-      const outcome = room.join(name, undefined);
-      assert.ok(outcome.ok);
-      room.attach(outcome.value.seat, `socket-${name}`);
-      return outcome.value.seat;
-    }) as [NonNullable<Seat>, NonNullable<Seat>];
+    const { room, host, guest } = seatedRoom();
     // The host's start is handled before the guest's leave, confirmed in the lobby.
     assert.deepEqual(room.start(host), { ok: true, value: null });
     assert.deepEqual(room.leave(guest, 'socket-Guest', 0, false), { ok: false, error: 'A game just started. Confirm Leave again to leave it.', code: 'stale' });
@@ -561,6 +552,15 @@ describe('rooms over real sockets', () => {
   });
 });
 
+interface Wire {
+  onack(packet: unknown): void;
+  sendBuffer: unknown[];
+  acks: object;
+  io: { engine: { id: string; close(): void; _pingTimeoutTime: number } };
+}
+/** The client's Socket.IO socket, for tests that break the transport underneath it. */
+const wireOf = (connection: RoomConnection): Wire => (connection as unknown as { socket: Wire }).socket;
+
 /**
  * An HTTP forwarder that holds every request until `open()` (and again after `hold()`); WebSocket upgrades are
  * refused so polling carries the session. `holdSession(sid)` parks only the requests of one Engine.IO session until
@@ -656,7 +656,7 @@ describe('RoomConnection client', () => {
     assert.equal((await guest.join(view.code, 'Guest')).ok, true);
     await until(() => host.state.view?.players.length === 2, 'guest seated');
     // Hold the server's acknowledgements as a stalled transport would, while the view keeps turning.
-    const wire = (host as unknown as { socket: { onack(packet: unknown): void } }).socket;
+    const wire = wireOf(host);
     const acceptAck = wire.onack.bind(wire);
     const held: unknown[] = [];
     wire.onack = (packet) => void held.push(packet);
@@ -678,7 +678,7 @@ describe('RoomConnection client', () => {
     const storage = memoryStorage();
     const host = new RoomConnection({ url, storage, requestTimeoutMs: 200 });
     connections.push(host);
-    const wire = (host as unknown as { socket: { onack(packet: unknown): void } }).socket;
+    const wire = wireOf(host);
     const acceptAck = wire.onack;
     wire.onack = () => {};
     await assert.rejects(host.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'timeout');
@@ -722,17 +722,6 @@ describe('RoomConnection client', () => {
     c.dispose();
     await pending;
     await assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
-    proxy.open();
-  });
-
-  it('settles a pending create when a concurrent leave abandons the connection attempt', { timeout: 5000 }, async () => {
-    const { url } = await startServer();
-    const proxy = await slowStartProxy(url);
-    const c = new RoomConnection({ url: proxy.url, storage: memoryStorage(), requestTimeoutMs: 200 });
-    connections.push(c);
-    const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
-    await c.leave();
-    await pending;
     proxy.open();
   });
 
@@ -785,16 +774,6 @@ describe('RoomConnection client', () => {
     assert.deepEqual(storage.dump(), {});
   });
 
-  it('does not send a request disposed between a connected socket and its emit', { timeout: 5000 }, async () => {
-    const { url } = await startServer();
-    const c = new RoomConnection({ url, storage: memoryStorage(), requestTimeoutMs: 60_000 });
-    connections.push(c);
-    await assert.rejects(c.join('ZZZZZ', 'Ghost'), (error: unknown) => error instanceof RequestError && error.code === 'not-found');
-    const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
-    queueMicrotask(() => c.dispose());
-    await pending;
-  });
-
   const refusals = {
     'never answers': () => {},
     'drops every transport': (socket: { conn: { close(): void } }) => socket.conn.close(),
@@ -826,7 +805,7 @@ describe('RoomConnection client', () => {
     await until(() => guest.state.view?.game !== null && guest.state.view?.game !== undefined, 'game');
     const hand = guest.state.view!.game!.hand.map((c) => c.id);
 
-    const engine = (guest as unknown as { socket: { io: { engine: { close(): void } } } }).socket.io.engine;
+    const engine = wireOf(guest).io.engine;
     engine.close();
     await until(() => host.state.view?.players.find((p) => p.id === seat)?.connected === false, 'guest shown offline');
     await until(() => host.state.view?.players.find((p) => p.id === seat)?.connected === true, 'guest reclaimed seat');
@@ -967,7 +946,7 @@ describe('RoomConnection client', () => {
       const seat = (await guest.join(code, 'Guest')).selfId;
       await host.start();
       await until(() => guest.state.view?.game != null, 'game');
-      breakTransport((guest as unknown as { socket: { io: { engine: { close(): void; _pingTimeoutTime: number } } } }).socket.io.engine);
+      breakTransport(wireOf(guest).io.engine);
       assert.deepEqual(await guest.leave(), { tokenKept: true }, 'an unknown outcome keeps the token');
       assert.notEqual(storage.getItem(`sushi:session:${code}`), null, 'the leave must not discard the seat token');
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -1016,7 +995,7 @@ describe('RoomConnection client', () => {
     await guest.join(code, 'Guest');
     await host.start();
     await guest.leave();
-    const wire = (guest as unknown as { socket: { sendBuffer: unknown[]; io: { engine: { _pingTimeoutTime: number } } } }).socket;
+    const wire = wireOf(guest);
     wire.io.engine._pingTimeoutTime = Date.now() - 1;
     const cancelled = guest.resume(code).then(
       () => 'resumed',
@@ -1042,7 +1021,7 @@ describe('RoomConnection client', () => {
     await guest.join(code, 'Guest');
     await host.start();
     await guest.leave();
-    const wire = (guest as unknown as { socket: { sendBuffer: unknown[]; io: { engine: { _pingTimeoutTime: number } } } }).socket;
+    const wire = wireOf(guest);
     wire.io.engine._pingTimeoutTime = Date.now() - 1;
     void guest.resume(code).catch(() => undefined);
     await until(() => wire.sendBuffer.length > 0, 'resume buffered by Socket.IO');
@@ -1066,7 +1045,7 @@ describe('RoomConnection client', () => {
     const seat = (await guest.join(code, 'Guest')).selfId;
     await host.start();
     await guest.leave();
-    const wire = (guest as unknown as { socket: { io: { engine: { id: string } } } }).socket;
+    const wire = wireOf(guest);
     proxy.holdSession(wire.io.engine.id);
     const cancelled = guest.resume(code).then(
       () => 'resumed',
@@ -1096,7 +1075,7 @@ describe('RoomConnection client', () => {
     await guest.join(code, 'Guest');
     await host.start();
     await guest.leave();
-    const wire = (guest as unknown as { socket: { io: { engine: { id: string } } } }).socket;
+    const wire = wireOf(guest);
     proxy.holdSession(wire.io.engine.id);
     void guest.resume(code).catch(() => undefined);
     await until(() => proxy.parked() > 0, 'the resume request is in flight');
@@ -1113,32 +1092,34 @@ describe('RoomConnection client', () => {
     proxy.releaseSession();
   });
 
-  it('lets a create start after an abandoned automatic reclaim while its timer is still running', async () => {
-    const { url } = await startServer({ rate: { joinFailure: { capacity: 1, perSecond: 0.001 } } });
-    const proxy = await slowStartProxy(url);
-    proxy.open();
-    const storage = memoryStorage();
-    const host = connection(url);
-    const code = (await host.create('Host')).code;
-    const guest = new RoomConnection({ url: proxy.url, storage, reconnectDelayMs: 20, requestTimeoutMs: 300 });
-    connections.push(guest);
-    await guest.join(code, 'Guest');
-    await host.start();
-    assert.equal((await (await connect(url)).join('ZZZZZ', 'Nobody')).ok, false, 'uses up the address\'s failed-join allowance');
-    const wire = (guest as unknown as { socket: { acks: object; sendBuffer: unknown[]; io: { engine: { close(): void } } } }).socket;
-    wire.io.engine.close();
-    await until(() => guest.state.link === 'online' && guest.state.resuming, 'first reclaim started');
-    await until(() => Object.keys(wire.acks).length === 0, 'the server\'s rate-limited answer arrived; the retry now waits out its backoff');
-    proxy.hold();
-    wire.io.engine.close();
-    await until(() => wire.sendBuffer.length > 0, 'the reclaim retry is buffered', 2500);
-    await guest.leave();
-    const created = guest.create('NewHost');
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    proxy.open();
-    assert.notEqual((await created).code, code, 'the abandoned reclaim\'s late timeout must not tear down the new create');
-    assert.notEqual(storage.getItem(`sushi:session:${code}`), null);
-  });
+  for (const viaLeave of [true, false]) {
+    it(`lets a create start over a buffered automatic reclaim retry${viaLeave ? ' abandoned by leave()' : ''} while its timer is still running`, async () => {
+      const { url } = await startServer({ rate: { joinFailure: { capacity: 1, perSecond: 0.001 } } });
+      const proxy = await slowStartProxy(url);
+      proxy.open();
+      const storage = memoryStorage();
+      const host = connection(url);
+      const code = (await host.create('Host')).code;
+      const guest = new RoomConnection({ url: proxy.url, storage, reconnectDelayMs: 20, requestTimeoutMs: 300 });
+      connections.push(guest);
+      await guest.join(code, 'Guest');
+      await host.start();
+      assert.equal((await (await connect(url)).join('ZZZZZ', 'Nobody')).ok, false, 'uses up the address\'s failed-join allowance');
+      const wire = wireOf(guest);
+      wire.io.engine.close();
+      await until(() => guest.state.link === 'online' && guest.state.resuming, 'first reclaim started');
+      await until(() => Object.keys(wire.acks).length === 0, 'the server\'s rate-limited answer arrived; the retry now waits out its backoff');
+      proxy.hold();
+      wire.io.engine.close();
+      await until(() => wire.sendBuffer.length > 0, 'the reclaim retry is buffered', 2500);
+      if (viaLeave) await guest.leave();
+      const created = guest.create('NewHost');
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      proxy.open();
+      assert.notEqual((await created).code, code, 'the abandoned reclaim\'s late timeout must not tear down the new create');
+      if (viaLeave) assert.notEqual(storage.getItem(`sushi:session:${code}`), null);
+    });
+  }
 
   it('does not let a resume that timed out land on top of its successful retry', async () => {
     const { url, server } = await startServer();
@@ -1152,7 +1133,7 @@ describe('RoomConnection client', () => {
     const seat = (await guest.join(code, 'Guest')).selfId;
     await host.start();
     await guest.leave();
-    const wire = (guest as unknown as { socket: { io: { engine: { id: string } } } }).socket;
+    const wire = wireOf(guest);
     proxy.holdSession(wire.io.engine.id);
     await assert.rejects(guest.resume(code), { code: 'timeout' });
     const retry = guest.resume(code);
@@ -1163,31 +1144,6 @@ describe('RoomConnection client', () => {
     assert.equal(guest.state.ended, null, 'the timed-out request must not replace the live connection');
     assert.notEqual(storage.getItem(`sushi:session:${code}`), null);
     assert.equal(server.registry.get(code)!.seat(seat)!.socketId !== null, true);
-  });
-
-  it('lets a create start while an automatic reclaim retry is buffered, without leave() first', async () => {
-    const { url } = await startServer({ rate: { joinFailure: { capacity: 1, perSecond: 0.001 } } });
-    const proxy = await slowStartProxy(url);
-    proxy.open();
-    const storage = memoryStorage();
-    const host = connection(url);
-    const code = (await host.create('Host')).code;
-    const guest = new RoomConnection({ url: proxy.url, storage, reconnectDelayMs: 20, requestTimeoutMs: 300 });
-    connections.push(guest);
-    await guest.join(code, 'Guest');
-    await host.start();
-    assert.equal((await (await connect(url)).join('ZZZZZ', 'Nobody')).ok, false, 'uses up the address\'s failed-join allowance');
-    const wire = (guest as unknown as { socket: { acks: object; sendBuffer: unknown[]; io: { engine: { close(): void } } } }).socket;
-    wire.io.engine.close();
-    await until(() => guest.state.link === 'online' && guest.state.resuming, 'first reclaim started');
-    await until(() => Object.keys(wire.acks).length === 0, 'the server\'s rate-limited answer arrived; the retry now waits out its backoff');
-    proxy.hold();
-    wire.io.engine.close();
-    await until(() => wire.sendBuffer.length > 0, 'the reclaim retry is buffered', 2500);
-    const created = guest.create('NewHost');
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    proxy.open();
-    assert.notEqual((await created).code, code, 'switching tables cancels the old reclaim and its timeout');
   });
 
   it('keeps the fresh token when two automatic reclaims overlap and the first one re-creates the seat', async () => {
@@ -1223,7 +1179,7 @@ describe('RoomConnection client', () => {
     await guest.join(code, 'Guest');
     await host.start();
     await until(() => guest.state.view?.game != null, 'game');
-    const wire = (guest as unknown as { socket: { sendBuffer: unknown[]; io: { engine: { _pingTimeoutTime: number } } } }).socket;
+    const wire = wireOf(guest);
     proxy.hold();
     wire.io.engine._pingTimeoutTime = Date.now() - 1;
     const late = guest.signal(host.state.view!.selfId, { bye: true }).then(
@@ -1239,6 +1195,27 @@ describe('RoomConnection client', () => {
     assert.notEqual(await late, 'ok');
   });
 
+  it('settles a pending create when a concurrent leave abandons the connection attempt', { timeout: 5000 }, async () => {
+    const { url } = await startServer();
+    const proxy = await slowStartProxy(url);
+    const c = new RoomConnection({ url: proxy.url, storage: memoryStorage(), requestTimeoutMs: 200 });
+    connections.push(c);
+    const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+    await c.leave();
+    await pending;
+    proxy.open();
+  });
+
+  it('does not send a request disposed between a connected socket and its emit', { timeout: 5000 }, async () => {
+    const { url } = await startServer();
+    const c = new RoomConnection({ url, storage: memoryStorage(), requestTimeoutMs: 60_000 });
+    connections.push(c);
+    await assert.rejects(c.join('ZZZZZ', 'Ghost'), (error: unknown) => error instanceof RequestError && error.code === 'not-found');
+    const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
+    queueMicrotask(() => c.dispose());
+    await pending;
+  });
+
   it('keeps reconnecting after a graceful server shutdown and reports the seat lost once the server is back without the table', async () => {
     const first = await startServer();
     const host = connection(first.url);
@@ -1252,23 +1229,6 @@ describe('RoomConnection client', () => {
     await startServer({}, first.port);
     await until(() => guest.state.ended === 'lost', 'the restarted server does not know the table: the seat is reported lost', 8000);
     assert.equal(guest.state.view, null);
-  });
-
-  it('resets the connection when a seat-establishing request times out, even if the connection changed under it', async () => {
-    const { url } = await startServer();
-    const guest = connection(url);
-    await guest.create('Solo');
-    await guest.leave();
-    const internals = guest as unknown as { epoch: number; send(emit: () => Promise<unknown>, cancelled?: AbortSignal): Promise<unknown> };
-    await until(() => guest.state.link === 'online', 'a live connection to reset');
-    const unanswered = (): Promise<never> => {
-      internals.epoch += 1; // the socket was dropped and reconnected while the request was buffered
-      return Promise.reject(new Error('no answer'));
-    };
-    await assert.rejects(internals.send(unanswered), { code: 'timeout' });
-    assert.equal(guest.state.link, 'online', 'an ordinary request from an earlier connection leaves the current one alone');
-    await assert.rejects(internals.send(unanswered, new AbortController().signal), { code: 'timeout' });
-    await until(() => guest.state.link === 'offline', 'a stranded establishment request resets the connection');
   });
 
   it('drops the connection when a reclaim learns that the socket was seated by a request it gave up on', async () => {
@@ -1289,6 +1249,90 @@ describe('RoomConnection client', () => {
     await internals.reclaim(internals.session);
     assert.equal(guest.state.ended, 'lost');
     await until(() => stranded.socketId === null, 'the connection that holds the unknown seat is dropped');
+  });
+
+  it('does not restore a seat that it was told it lost while its resume was still being answered', async () => {
+    const { url } = await startServer();
+    const proxy = await slowStartProxy(url);
+    proxy.open();
+    const storage = memoryStorage();
+    const host = connection(url);
+    const code = (await host.create('Host')).code;
+    const guest = new RoomConnection({ url: proxy.url, storage, reconnectDelayMs: 20, requestTimeoutMs: 5000 });
+    connections.push(guest);
+    await guest.join(code, 'Guest');
+    await host.start();
+    await guest.leave();
+    const internals = guest as unknown as { endSession(reason: 'replaced'): void; socket: { io: { engine: { id: string } } } };
+    proxy.holdSession(internals.socket.io.engine.id);
+    const resumed = guest.resume(code).then(
+      () => 'resumed',
+      (error: RequestError) => error.code,
+    );
+    await until(() => proxy.parked() > 0, 'the resume request is in flight');
+    internals.endSession('replaced'); // the seat was taken over elsewhere before the answer came back
+    proxy.releaseSession();
+    assert.equal(await resumed, 'conflict');
+    assert.equal(guest.state.ended, 'replaced');
+    assert.equal(guest.state.view, null);
+    assert.equal((guest as unknown as { seated: boolean }).seated, false, 'and it does not believe it holds the seat');
+  });
+
+  it('adopts the fresh token when the reclaim had to create a new seat, so the next drop can still resume', async () => {
+    const { url } = await startServer({ registry: { lobbyGraceMs: 50 }, sweepMs: 5 });
+    const storage = memoryStorage();
+    const host = connection(url);
+    const code = (await host.create('Host')).code;
+    const guest = new RoomConnection({ url, storage, reconnectDelayMs: 300, requestTimeoutMs: 3000 });
+    connections.push(guest);
+    const first = (await guest.join(code, 'Guest')).selfId;
+    const dropGuest = () => wireOf(guest).io.engine.close();
+    dropGuest();
+    await until(() => host.state.view?.players.length === 1, 'offline lobby seat swept');
+    await until(() => host.state.view?.players.length === 2 && guest.state.link === 'online' && !guest.state.resuming, 'guest seated again');
+    const second = guest.state.view!.selfId;
+    assert.notEqual(second, first, 'the old seat expired, so the server issued a new one');
+    await host.start();
+    await until(() => guest.state.view?.game != null, 'game');
+    dropGuest();
+    await until(() => host.state.view?.players.find((p) => p.id === second)?.connected === false, 'guest offline');
+    await until(() => host.state.view?.players.find((p) => p.id === second)?.connected === true && !guest.state.resuming, 'guest back');
+    assert.equal(guest.state.ended, null);
+    assert.equal(guest.state.view?.selfId, second);
+  });
+
+  it('keeps the recovery token when leave() runs before the automatic reclaim has re-seated the socket', async () => {
+    const { url } = await startServer({ rate: { joinFailure: { capacity: 1, perSecond: 0.001 } } });
+    const storage = memoryStorage();
+    const host = connection(url);
+    const code = (await host.create('Host')).code;
+    const guest = connection(url, storage);
+    await guest.join(code, 'Guest');
+    await host.start();
+    await until(() => guest.state.view?.game != null, 'game');
+    const guesser = await connect(url);
+    assert.equal((await guesser.join('ZZZZZ', 'Nobody')).ok, false, 'uses up the address\'s failed-join allowance');
+    wireOf(guest).io.engine.close();
+    await until(() => guest.state.link === 'online' && guest.state.resuming, 'reclaim is being refused and retried');
+    await guest.leave();
+    assert.notEqual(storage.getItem(`sushi:session:${code}`), null, 'a socket that never got its seat back proves nothing about the seat');
+  });
+
+  it('resets the connection when a seat-establishing request times out, even if the connection changed under it', async () => {
+    const { url } = await startServer();
+    const guest = connection(url);
+    await guest.create('Solo');
+    await guest.leave();
+    const internals = guest as unknown as { epoch: number; send(emit: () => Promise<unknown>, cancelled?: AbortSignal): Promise<unknown> };
+    await until(() => guest.state.link === 'online', 'a live connection to reset');
+    const unanswered = (): Promise<never> => {
+      internals.epoch += 1; // the socket was dropped and reconnected while the request was buffered
+      return Promise.reject(new Error('no answer'));
+    };
+    await assert.rejects(internals.send(unanswered), { code: 'timeout' });
+    assert.equal(guest.state.link, 'online', 'an ordinary request from an earlier connection leaves the current one alone');
+    await assert.rejects(internals.send(unanswered, new AbortController().signal), { code: 'timeout' });
+    await until(() => guest.state.link === 'offline', 'a stranded establishment request resets the connection');
   });
 
   it('does not start an automatic reclaim while a leave is in progress', async () => {
@@ -1340,73 +1384,6 @@ describe('RoomConnection client', () => {
     }
     assert.equal(resets, 1, 'five unanswered attempts end in a reset of the connection');
     await until(() => guest.state.link === 'online', 'the client reconnects by itself');
-  });
-
-  it('does not restore a seat that it was told it lost while its resume was still being answered', async () => {
-    const { url } = await startServer();
-    const proxy = await slowStartProxy(url);
-    proxy.open();
-    const storage = memoryStorage();
-    const host = connection(url);
-    const code = (await host.create('Host')).code;
-    const guest = new RoomConnection({ url: proxy.url, storage, reconnectDelayMs: 20, requestTimeoutMs: 5000 });
-    connections.push(guest);
-    await guest.join(code, 'Guest');
-    await host.start();
-    await guest.leave();
-    const internals = guest as unknown as { endSession(reason: 'replaced'): void; socket: { io: { engine: { id: string } } } };
-    proxy.holdSession(internals.socket.io.engine.id);
-    const resumed = guest.resume(code).then(
-      () => 'resumed',
-      (error: RequestError) => error.code,
-    );
-    await until(() => proxy.parked() > 0, 'the resume request is in flight');
-    internals.endSession('replaced'); // the seat was taken over elsewhere before the answer came back
-    proxy.releaseSession();
-    assert.equal(await resumed, 'conflict');
-    assert.equal(guest.state.ended, 'replaced');
-    assert.equal(guest.state.view, null);
-    assert.equal((guest as unknown as { seated: boolean }).seated, false, 'and it does not believe it holds the seat');
-  });
-
-  it('adopts the fresh token when the reclaim had to create a new seat, so the next drop can still resume', async () => {
-    const { url } = await startServer({ registry: { lobbyGraceMs: 50 }, sweepMs: 5 });
-    const storage = memoryStorage();
-    const host = connection(url);
-    const code = (await host.create('Host')).code;
-    const guest = new RoomConnection({ url, storage, reconnectDelayMs: 300, requestTimeoutMs: 3000 });
-    connections.push(guest);
-    const first = (await guest.join(code, 'Guest')).selfId;
-    const dropGuest = () => (guest as unknown as { socket: { io: { engine: { close(): void } } } }).socket.io.engine.close();
-    dropGuest();
-    await until(() => host.state.view?.players.length === 1, 'offline lobby seat swept');
-    await until(() => host.state.view?.players.length === 2 && guest.state.link === 'online' && !guest.state.resuming, 'guest seated again');
-    const second = guest.state.view!.selfId;
-    assert.notEqual(second, first, 'the old seat expired, so the server issued a new one');
-    await host.start();
-    await until(() => guest.state.view?.game != null, 'game');
-    dropGuest();
-    await until(() => host.state.view?.players.find((p) => p.id === second)?.connected === false, 'guest offline');
-    await until(() => host.state.view?.players.find((p) => p.id === second)?.connected === true && !guest.state.resuming, 'guest back');
-    assert.equal(guest.state.ended, null);
-    assert.equal(guest.state.view?.selfId, second);
-  });
-
-  it('keeps the recovery token when leave() runs before the automatic reclaim has re-seated the socket', async () => {
-    const { url } = await startServer({ rate: { joinFailure: { capacity: 1, perSecond: 0.001 } } });
-    const storage = memoryStorage();
-    const host = connection(url);
-    const code = (await host.create('Host')).code;
-    const guest = connection(url, storage);
-    await guest.join(code, 'Guest');
-    await host.start();
-    await until(() => guest.state.view?.game != null, 'game');
-    const guesser = await connect(url);
-    assert.equal((await guesser.join('ZZZZZ', 'Nobody')).ok, false, 'uses up the address\'s failed-join allowance');
-    (guest as unknown as { socket: { io: { engine: { close(): void } } } }).socket.io.engine.close();
-    await until(() => guest.state.link === 'online' && guest.state.resuming, 'reclaim is being refused and retried');
-    await guest.leave();
-    assert.notEqual(storage.getItem(`sushi:session:${code}`), null, 'a socket that never got its seat back proves nothing about the seat');
   });
 });
 

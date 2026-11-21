@@ -16,7 +16,7 @@ import {
 import { dishImage, escape, icon } from "./ui";
 
 /** How a dish scores, in a few words: the gist before its rule text. */
-export const DISH_TAGS: Readonly<Record<DishKey, string>> = {
+const DISH_TAGS: Readonly<Record<DishKey, string>> = {
   nigiri: "Points per card",
   "maki-roll": "Race for most icons",
   temaki: "Most vs fewest",
@@ -74,7 +74,7 @@ function seatLimit(min: number, max: number): string {
 
 const thumb = (key: DishKey): string => `<span class="dish-thumb" style="--dish-color:${escape(DISHES[key].color)}">${dishImage(key)}</span>`;
 
-export function presetFor(menu: Menu): PresetMenu | undefined {
+function presetFor(menu: Menu): PresetMenu | undefined {
   const key = menuKey(menu);
   return PRESET_MENUS.find((preset) => menuKey(preset.menu) === key);
 }

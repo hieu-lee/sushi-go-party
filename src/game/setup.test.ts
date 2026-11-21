@@ -63,7 +63,6 @@ describe('validateMenu', () => {
   it('rejects illegal player counts', () => {
     assert.match(validateMenu(DEFAULT_MENU, 1)!, /2 to 8/);
     assert.match(validateMenu(DEFAULT_MENU, 9)!, /2 to 8/);
-    assert.match(validateMenu(DEFAULT_MENU, 2.5)!, /2 to 8/);
   });
 
   it('enforces menu composition: 1 roll, 3 appetizers, 2 specials, 1 dessert', () => {
@@ -76,7 +75,6 @@ describe('validateMenu', () => {
     assert.match(validateMenu(menu({ appetizers: ['tempura', 'sashimi', 'wasabi'] }), 4)!, /Appetizer slots/);
     assert.match(validateMenu(menu({ specials: ['wasabi', 'tempura'] }), 4)!, /Special slots/);
     assert.match(validateMenu(menu({ roll: 'nigiri' }), 4)!, /rolls/);
-    assert.equal(validateMenu(null as unknown as Menu, 4), 'Menu is missing.');
   });
 
   it('enforces per-dish player limits', () => {

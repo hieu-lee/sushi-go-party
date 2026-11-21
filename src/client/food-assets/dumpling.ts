@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FoodDetail, Recipe, clipBelow, glaze, noShadow, std } from '../food-core';
+import { FoodDetail, Recipe, clipBelow, glaze, noShadow, std, Point2, smoothstep, paintBy, capsule, ellipse } from '../food-core';
 
 /**
  * Dumpling card: a plump pan-fried gyoza with a pleated crest, a drooping right ear and an orange fried glow on its
@@ -9,8 +9,6 @@ import { FoodDetail, Recipe, clipBelow, glaze, noShadow, std } from '../food-cor
  * cheeks with three ticks and a white glint), sits on a smooth lime leaf whose right tip curls up behind it, and the
  * leaf rests on a square red lacquer tray with a raised rim. The card has no variants.
  */
-
-type Point2 = readonly [number, number];
 
 /** Square red tray: a bevelled rim ring (outer wall and raised border) around a flat floor. */
 const TRAY_W = 0.84;
@@ -87,11 +85,6 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   low: { around: 44, along: 40, leafU: 20, leafV: 6, curveSegments: 4, bevelSegments: 1, decalEdge: 0.028, decalCurve: 6, fine: false },
 };
 
-const smoothstep = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-
 const fract = (v: number): number => v - Math.floor(v);
 
 const gauss = (d: number, sigma: number): number => Math.exp(-((d / sigma) ** 2));
@@ -114,23 +107,7 @@ const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
   return merged;
 };
 
-function paintBy(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3, n: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
-  const pos = geometry.getAttribute('position');
-  const nor = geometry.getAttribute('normal');
-  const colors = new Float32Array(pos.count * 3);
-  const p = new THREE.Vector3(), n = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    p.fromBufferAttribute(pos, i);
-    n.fromBufferAttribute(nor, i);
-    color(p, n).toArray(colors, i * 3);
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geometry;
-}
-
-/* ------------------------------------------------------------------------------------------------
- * Gyoza body
- * ---------------------------------------------------------------------------------------------- */
+// Gyoza body
 
 /** Shading weights that come out of the shape: lit scallop tops and shaded pleat creases. */
 interface BodyTone {
@@ -248,9 +225,7 @@ function bodyGeometry({ around, along }: DetailSpec): THREE.BufferGeometry {
   return geometry;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Face decals, drawn in the face plane and projected onto the belly
- * ---------------------------------------------------------------------------------------------- */
+// Face decals, drawn in the face plane and projected onto the belly
 
 /** Front-hemisphere direction from gnomonic coordinates (s, t), smooth and pole-free over the face. */
 const frontDir = (s: number, t: number, out: THREE.Vector3): THREE.Vector3 => out.set(s, t, 1).normalize();
@@ -363,15 +338,6 @@ function decal(spec: DecalSpec, project: Projector, { decalEdge, decalCurve }: D
   return fine;
 }
 
-function capsule(a: Point2, b: Point2, width: number): THREE.Shape {
-  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-  const shape = new THREE.Shape();
-  shape.absarc(b[0], b[1], width / 2, ang - Math.PI / 2, ang + Math.PI / 2, false);
-  shape.absarc(a[0], a[1], width / 2, ang + Math.PI / 2, ang + Math.PI * 1.5, false);
-  shape.closePath();
-  return shape;
-}
-
 /** Brush stroke along a polyline, full width in the middle and tapering to rounded points. */
 function taperedStroke(points: readonly Point2[], width: number): THREE.Shape {
   const left: THREE.Vector2[] = [], right: THREE.Vector2[] = [];
@@ -384,12 +350,6 @@ function taperedStroke(points: readonly Point2[], width: number): THREE.Shape {
     right.push(new THREE.Vector2(x + t.y * half, y - t.x * half));
   });
   return new THREE.Shape([...left, ...right.reverse()]);
-}
-
-function ellipse(rx: number, ry: number): THREE.Shape {
-  const shape = new THREE.Shape();
-  shape.absellipse(0, 0, rx, ry, 0, Math.PI * 2, false, 0);
-  return shape;
 }
 
 /** Open mouth: a nearly straight top edge and a round bowl below. Origin at the top centre. */
@@ -452,9 +412,7 @@ function faceGeometry(detail: DetailSpec): THREE.BufferGeometry {
   return merge(specs.map((spec) => decal(spec, project, detail)));
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Leaf
- * ---------------------------------------------------------------------------------------------- */
+// Leaf
 
 /** A smooth lime leaf with pointed tips, a lighter midrib and gently raised edges; the right tip curls up. */
 function leafGeometry({ leafU, leafV }: DetailSpec): THREE.BufferGeometry {
@@ -501,9 +459,7 @@ function leafGeometry({ leafU, leafV }: DetailSpec): THREE.BufferGeometry {
   return geometry;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Tray
- * ---------------------------------------------------------------------------------------------- */
+// Tray
 
 function roundedRect(w: number, d: number, r: number): THREE.Shape {
   const x = w / 2, y = d / 2;

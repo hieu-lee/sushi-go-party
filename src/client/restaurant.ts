@@ -13,9 +13,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { addLight, type Quality } from './post';
 import { weldVertices } from './weld';
 
-/* ------------------------------------------------------------------------------------------------
- * World constants
- * ---------------------------------------------------------------------------------------------- */
+// World constants
 
 export const BELT_HALF = 2.7; // half length of the straight sections (x)
 export const BELT_R = 3.3; // centre-line radius of the curved ends
@@ -35,10 +33,10 @@ export const FRONT_Z = 17;
 /** Underside of the ceiling boards. */
 export const CEILING_Y = 7.45;
 const ISLAND_TOP = COUNTER_Y + 0.02;
-export const PALETTE = { emerald: '#1f5e4f', ivory: '#f5eedd', coral: '#d9603f', wood: '#d9b48a', cream: '#efe4cc' } as const;
+export const PALETTE = { emerald: '#1f5e4f', ivory: '#f5eedd', coral: '#d9603f', cream: '#efe4cc' } as const;
 
-/** Lantern positions (x, y, z, glaze) over the table. Those in SHADOW_LANTERNS and FILL_LANTERNS carry real lights. */
 type PaperColor = typeof PALETTE.ivory | typeof PALETTE.coral;
+/** Lantern positions (x, y, z, paper). Those in SHADOW_LANTERNS and FILL_LANTERNS carry real lights. */
 const LANTERNS: readonly (readonly [number, number, number, PaperColor])[] = [
   [-4.6, 3.3, -0.8, PALETTE.coral], [0, 3.55, -2.2, PALETTE.ivory], [4.6, 3.3, -0.8, PALETTE.coral],
   [-7.2, 3.9, -6.5, PALETTE.ivory], [7.2, 3.9, -6.5, PALETTE.ivory], [-2.5, 4.1, -7.4, PALETTE.coral], [2.5, 4.1, -7.4, PALETTE.coral],
@@ -53,9 +51,7 @@ const FRONT_LANTERNS: readonly (readonly [number, number, number, PaperColor])[]
 /** Every lantern; SHADOW_LANTERNS and FILL_LANTERNS index into it (the front four follow the table's nine). */
 const ALL_LANTERNS = [...LANTERNS, ...FRONT_LANTERNS];
 
-/* ------------------------------------------------------------------------------------------------
- * Small helpers
- * ---------------------------------------------------------------------------------------------- */
+// Small helpers
 
 export function rng(seed: number): () => number {
   let s = seed >>> 0;
@@ -234,6 +230,13 @@ function tf(x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy 
   return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), tmpQuat, new THREE.Vector3(sx, sy, sz));
 }
 
+/** Merge `parts` into one geometry and dispose them (null if the merge fails). */
+function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  const merged = mergeGeometries(parts);
+  parts.forEach((g) => g.dispose());
+  return merged;
+}
+
 const lathe = (profile: readonly (readonly [number, number])[], segments = 32): THREE.LatheGeometry =>
   new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 
@@ -251,9 +254,7 @@ export function recomputeLatheNormals(geometry: THREE.LatheGeometry): void {
   }
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Glazed ceramics
- * ---------------------------------------------------------------------------------------------- */
+// Glazed ceramics
 
 const GLAZE = {
   ivory: new THREE.Color('#f3ead6'),
@@ -275,7 +276,7 @@ function dripGlaze(x: number, y: number, z: number, line: number, out: THREE.Col
   if (t > 0.5) out.lerp(GLAZE.emeraldPool, smoothstep(drip - 0.01, drip - 0.04, y) * 0.6);
 }
 
-export interface PlatterSize {
+interface PlatterSize {
   /** Flat serving plateau (x by z) that the dish grid occupies. */
   width: number;
   depth: number;
@@ -413,9 +414,7 @@ function torsoLathe(profile: readonly (readonly [number, number])[], depthScale:
   return g;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Static batching
- * ---------------------------------------------------------------------------------------------- */
+// Static batching
 
 type Axis = 0 | 1 | 2;
 
@@ -446,11 +445,11 @@ function worldUv(g: THREE.BufferGeometry, scale: number, grain: Axis): void {
     c[2] = p.getZ(i);
     let u: number, v: number;
     if (d === grain) {
-      u = c[(d + 1) % 3] ?? 0;
-      v = c[(d + 2) % 3] ?? 0;
+      u = c[(d + 1) % 3];
+      v = c[(d + 2) % 3];
     } else {
-      u = c[grain] ?? 0;
-      v = c[3 - d - grain] ?? 0;
+      u = c[grain];
+      v = c[3 - d - grain];
     }
     uv[i * 2] = u / scale;
     uv[i * 2 + 1] = v / scale;
@@ -468,9 +467,8 @@ export class Batch {
   /** `castDefault`: whether pieces cast shadows unless their options say otherwise (room shells do not). */
   constructor(private readonly castDefault = true) {}
 
-  add(geometry: THREE.BufferGeometry, material: THREE.Material, matrix: THREE.Matrix4 = new THREE.Matrix4(), options: BatchOptions = {}): this {
+  add(geometry: THREE.BufferGeometry, material: THREE.Material, matrix: THREE.Matrix4 = new THREE.Matrix4(), options: BatchOptions = {}): void {
     this.pieces.push({ geometry, material, matrix, options });
-    return this;
   }
 
   flush(parent: THREE.Object3D): void {
@@ -531,9 +529,7 @@ function prepare(piece: Piece): THREE.BufferGeometry {
   return g;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Materials, textures and cached geometry
- * ---------------------------------------------------------------------------------------------- */
+// Materials, textures and cached geometry
 
 const MATERIALS = {
   plaster: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, plasterDraw), color: '#fff6e8', roughness: 0.95 }),
@@ -601,7 +597,7 @@ const MATERIALS = {
   neko: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, nekoDraw), roughness: 0.24 }),
 } satisfies Record<string, () => THREE.Material>;
 
-export type MaterialName = keyof typeof MATERIALS;
+type MaterialName = keyof typeof MATERIALS;
 
 function plasterDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.fillStyle = '#f3e8d2';
@@ -1228,9 +1224,7 @@ function paintGeometry(g: THREE.BufferGeometry, fn: (x: number, y: number, z: nu
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Environment and lights
- * ---------------------------------------------------------------------------------------------- */
+// Environment and lights
 
 /**
  * Lanterns that cast the room's shadows at night: [index into ALL_LANTERNS, luminous intensity (candela), where the pool
@@ -1323,7 +1317,7 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
   // The low tier keeps the island's pair and the back corners' (range-limited, cheap elsewhere), not the chef's bar pair.
   const fill = high ? FILL_LANTERNS : [...SHADOW_LANTERNS.slice(1).map(([i]) => [i, LOW_TIER_SHADOW_FILL, 0] as const), ...FILL_LANTERNS.slice(0, 2), ...FILL_LANTERNS.slice(4)];
   shadowed.forEach(([index, candela, at, angle], i) => {
-    const [x, y, z] = ALL_LANTERNS[index] ?? [0, 0, 0];
+    const [x, y, z] = ALL_LANTERNS[index];
     const spot = new THREE.SpotLight(LANTERN_LIGHT, candela, 0, angle, 1, 2);
     spot.position.set(x, y - 0.2, z);
     spot.target.position.set(...at);
@@ -1337,18 +1331,16 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
     scene.add(spot, spot.target);
   });
   for (const [index, candela, range] of fill) {
-    const [x, y, z] = ALL_LANTERNS[index] ?? [0, 0, 0];
+    const [x, y, z] = ALL_LANTERNS[index];
     const light = new THREE.PointLight(LANTERN_LIGHT, candela, range, 2);
     light.position.set(x, y - 0.1, z);
     scene.add(light);
   }
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Room: walls, joinery, window, alcove, back bar, shelves, doorway, lanterns
- * ---------------------------------------------------------------------------------------------- */
+// Room: walls, joinery, window, alcove, back bar, shelves, doorway, lanterns
 
-export interface RoomHandles {
+interface RoomHandles {
   lanterns: THREE.Object3D[];
   norenStrips: THREE.Object3D[];
   /** The beckoning cat's raised paw, pivoting at the shoulder about x. */
@@ -1406,7 +1398,7 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   }
   b.add(new THREE.PlaneGeometry(26, 1.08), K('shade'), tf(0, 6.82, BACK_Z + 0.04), { cast: false });
   for (let i = 0; i < BACK_POSTS.length - 1; i++) {
-    const x0 = (BACK_POSTS[i] ?? 0) + 0.16, x1 = (BACK_POSTS[i + 1] ?? 0) - 0.16;
+    const x0 = BACK_POSTS[i] + 0.16, x1 = BACK_POSTS[i + 1] - 0.16;
     ranma(b, kit, x0, x1, 6.28, 7.02, BACK_Z + 0.12);
   }
   buildWindow(b, kit, loadTexture);
@@ -1460,8 +1452,7 @@ function ranma(b: Batch, kit: RestaurantKit, x0: number, x1: number, y0: number,
       }
     }
   }
-  const merged = mergeGeometries(parts);
-  parts.forEach((g) => g.dispose());
+  const merged = mergeParts(parts);
   if (merged) b.add(merged, kit.mat('walnut'), tf((x0 + x1) / 2, (y0 + y1) / 2, z), { uv: { scale: 2, grain: 0 } });
 }
 
@@ -1485,7 +1476,7 @@ function gardenAtNight(ctx: CanvasRenderingContext2D, source: HTMLImageElement, 
   ctx.drawImage(source, source.naturalWidth * 0.17, source.naturalHeight * 0.183, sw, sh, 0, 0, w, h);
   const pixels = ctx.getImageData(0, 0, w, h);
   for (let i = 0; i < pixels.data.length; i += 4) {
-    const r = pixels.data[i] ?? 0, g = pixels.data[i + 1] ?? 0, b = pixels.data[i + 2] ?? 0;
+    const r = pixels.data[i], g = pixels.data[i + 1], b = pixels.data[i + 2];
     const value = (r * 0.24 + g * 0.62 + b * 0.14) / 255;
     const blue = Math.max(0, (b - r + 48) / 255);
     const dark = value ** 1.24;
@@ -1883,7 +1874,7 @@ function screenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
       const dx = (r() - 0.5) * 99 * scale;
       const py = y * h - Math.cos(dx / (35 * scale)) * (4 + r() * 11) * scale;
       const px = x * w + dx;
-      ctx.fillStyle = ['#385746', '#466b53', '#5c7f5d'][i % 3] ?? '#466b53';
+      ctx.fillStyle = ['#385746', '#466b53', '#5c7f5d'][i % 3];
       ctx.beginPath();
       ctx.ellipse(px, py, (4 + r() * 9) * scale, (2.5 + r() * 3.4) * scale, -0.12 + r() * 0.23, 0, Math.PI * 2);
       ctx.fill();
@@ -1967,9 +1958,7 @@ function blade(width: number, length: number, bend: number, colors: [string, str
   return g;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Front of house: the wall behind the guests, entrance, windows and waiting area
- * ---------------------------------------------------------------------------------------------- */
+// Front of house: the wall behind the guests, entrance, windows and waiting area
 
 const DOOR_HALF = 1.9;
 /** Front-wall posts; the inner pair frames the entrance, their inner faces on the jambs. */
@@ -2019,7 +2008,7 @@ function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): TH
     b.add(rbox(0.36, 0.06, 0.1, 0.01), K('walnut'), tf(x, 6.33, FRONT_Z - 0.3));
   }
   b.add(new THREE.PlaneGeometry(26, 1.08), K('shade'), facing(0, 6.82, FRONT_Z - 0.04));
-  for (let i = 0; i < FRONT_POSTS.length - 1; i++) ranma(b, kit, (FRONT_POSTS[i] ?? 0) + 0.16, (FRONT_POSTS[i + 1] ?? 0) - 0.16, 6.28, 7.02, FRONT_Z - 0.12);
+  for (let i = 0; i < FRONT_POSTS.length - 1; i++) ranma(b, kit, FRONT_POSTS[i] + 0.16, FRONT_POSTS[i + 1] - 0.16, 6.28, 7.02, FRONT_Z - 0.12);
   buildEntrance(b, kit);
   const paw = buildRegister(scene, b, kit, 3.7, FRONT_Z - 0.65);
   niwaki(b, kit, 6.65, FRONT_Z - 0.75, 13);
@@ -2079,8 +2068,7 @@ function slidingDoor(b: Batch, kit: RestaurantKit, x: number, z: number): void {
   bars.push(box(w, 0.1, 0.08).translate(0, h / 2 - 0.05, 0), box(w, 0.9, 0.06).translate(0, -h / 2 + 0.45, 0.01));
   for (let i = 1; i < 14; i++) bars.push(box(0.03, h - 1, 0.04).translate(-w / 2 + (i * w) / 14, 0.4, 0.04));
   for (const dy of [0.35, -0.8]) bars.push(box(w - 0.1, 0.04, 0.03).translate(0, dy, 0.03));
-  const merged = mergeGeometries(bars);
-  bars.forEach((g) => g.dispose());
+  const merged = mergeParts(bars);
   if (merged) b.add(merged, kit.mat('cedar'), facing(x, y, z), { uv: { scale: 2, grain: 1 } });
 }
 
@@ -2121,7 +2109,7 @@ function buildRegister(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: numb
   const r = rng(181);
   for (let i = 0; i < 14; i++) {
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.16;
-    b.add(candy, K(colours[i % colours.length] ?? 'coral'), tf(x - 0.6 + Math.cos(a) * d, top + 0.08 + (0.16 - d) * 0.3 + r() * 0.03, z - 0.1 + Math.sin(a) * d));
+    b.add(candy, K(colours[i % colours.length]), tf(x - 0.6 + Math.cos(a) * d, top + 0.08 + (0.16 - d) * 0.3 + r() * 0.03, z - 0.1 + Math.sin(a) * d));
   }
   const bell = lathe([[0, 0], [0.09, 0], [0.09, 0.012], [0.07, 0.05], [0.03, 0.08], [0.014, 0.1], [0, 0.1]], 20);
   b.add(bell, K('brass'), tf(x + 0.05, top, z - 0.3));
@@ -2151,7 +2139,7 @@ function nekoRegion(g: THREE.BufferGeometry, u0: number, v0: number, du: number,
  * the bottom quarters hold the body lathe (front at its u = 0.5), the raised paw sphere and the koban coin face.
  */
 function nekoDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = NEKO_SWATCH_COLOURS[0] ?? '#fff';
+  ctx.fillStyle = NEKO_SWATCH_COLOURS[0];
   ctx.fillRect(0, 0, w, h);
   const blob = (x: number, y: number, rx: number, ry: number, colour: string, seed: number): void => {
     const r = rng(seed);
@@ -2347,7 +2335,7 @@ function manekiNeko(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: number,
   }
   b.add(ball('pink'), glaze, at(0, 0.513, -0.176, 0.02, 0.013, 0.011));
   // Tail curled round the left haunch, black tipped.
-  const tail = new THREE.CatmullRomCurve3([[-0.02, 0.1, 0.19], [-0.17, 0.1, 0.16], [-0.25, 0.11, 0.05], [-0.25, 0.13, -0.05]].map(([a, bb, c]) => new THREE.Vector3(x + (a ?? 0), y + (bb ?? 0), z + (c ?? 0))));
+  const tail = new THREE.CatmullRomCurve3([[-0.02, 0.1, 0.19], [-0.17, 0.1, 0.16], [-0.25, 0.11, 0.05], [-0.25, 0.13, -0.05]].map(([a, bb, c]) => new THREE.Vector3(x + a, y + bb, z + c)));
   b.add(nekoSwatch(new THREE.TubeGeometry(tail, 20, 0.03, 8), 'orange'), glaze);
   const tip = tail.getPointAt(1);
   b.add(ball('black'), glaze, tf(tip.x, tip.y, tip.z, 0, 0, 0, 0.032));
@@ -2355,9 +2343,7 @@ function manekiNeko(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: number,
   const lean = 0.35;
   const upper = nekoSwatch(new THREE.CapsuleGeometry(0.05, 0.13, 4, 12), 'white').rotateZ(-lean).translate(Math.sin(lean) * 0.1, Math.cos(lean) * 0.1, -0.01);
   const paw = nekoRegion(new THREE.SphereGeometry(0.068, 20, 14), 0.5, 0, 0.25, 0.5).scale(1, 0.92, 0.8).rotateZ(-0.15).translate(Math.sin(lean) * 0.21, Math.cos(lean) * 0.21, -0.03);
-  const arm = mergeGeometries([upper, paw]);
-  upper.dispose();
-  paw.dispose();
+  const arm = mergeParts([upper, paw]);
   const pivot = new THREE.Group();
   pivot.position.set(x + 0.15, y + 0.38, z - 0.03);
   if (arm) pivot.add(new THREE.Mesh(kit.own(arm), glaze));
@@ -2692,8 +2678,7 @@ function plumFlower(): THREE.BufferGeometry {
   const stamens = new THREE.Color('#ecc08a'), throat = new THREE.Color('#bd5d4c');
   paintGeometry(heart, (x, y, _z, out) => out.copy(Math.hypot(x, y) < 0.008 ? throat : stamens));
   pieces.push(heart);
-  const flower = mergeGeometries(pieces);
-  pieces.forEach(g => g.dispose());
+  const flower = mergeParts(pieces);
   if (!flower) throw new Error('Plum flower merge failed');
   return flower;
 }
@@ -2770,8 +2755,7 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit, ribs: THREE.Textu
         cap.clone().rotateX(Math.PI).translate(0, -0.55, 0),
         cord.clone().scale(1, CEILING_Y - y - 0.65 + 0.025, 1).translate(0, 0.65, 0),
       ];
-      const merged = mergeGeometries(pieces);
-      pieces.forEach(piece => piece.dispose());
+      const merged = mergeParts(pieces);
       if (!merged) throw new Error('Lantern fitting merge failed');
       fitting = kit.own(merged);
       fittings.set(y, fitting);
@@ -2790,9 +2774,7 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit, ribs: THREE.Textu
   return out;
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Counter, belt channel and chef island
- * ---------------------------------------------------------------------------------------------- */
+// Counter, belt channel and chef island
 
 export function buildCounter(scene: THREE.Scene, kit: RestaurantKit): void {
   // Only the larger island pieces cast shadows; trim, rails and small props just receive them.
@@ -3001,9 +2983,7 @@ function netaCase(b: Batch, kit: RestaurantKit, x: number, z: number, yaw: numbe
   b.add(rbox(L, 0.03, 0.03, 0.008), K('steel'), at(0, y0 + 0.12, D / 2 - 0.004));
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Seat fittings shared by the own seat and the opponent seat template
- * ---------------------------------------------------------------------------------------------- */
+// Seat fittings shared by the own seat and the opponent seat template
 
 /** Kaiten hot-water tap with push lever over a perforated drip tray. Base at y = 0, faces +z. */
 export function addHotWaterTap(b: Batch, kit: RestaurantKit, m: THREE.Matrix4): void {
@@ -3052,9 +3032,7 @@ export function addOshibori(b: Batch, kit: RestaurantKit, m: THREE.Matrix4): voi
   b.add(roll, kit.mat('towel'), m.clone().multiply(tf(0, 0.052, 0)));
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Garnish for composed platters
- * ---------------------------------------------------------------------------------------------- */
+// Garnish for composed platters
 
 /** Garnish at a point: shiso leaf, a gari (pickled ginger) rose and a lemon wheel. Base at y = 0. */
 export function addGarnish(b: Batch, kit: RestaurantKit, m: THREE.Matrix4, seed: number): void {

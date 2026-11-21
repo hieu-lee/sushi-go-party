@@ -8,12 +8,8 @@
  * catalog lists no chopsticks variants, so every variant value builds this one model.
  */
 import * as THREE from 'three';
-import { cached, canvasTexture, glaze, noShadow } from '../food-core';
+import { cached, canvasTexture, glaze, noShadow, Point2, lerp } from '../food-core';
 import type { Builder, Recipe } from '../food-core';
-
-type Point2 = readonly [number, number];
-
-const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
 /** Cup: outer radius, wall thickness, height to the top of the lip, inner floor height and base corner radius. */
 const CUP = { radius: 0.225, wall: 0.025, height: 0.585, floor: 0.05, foot: 0.04, fillet: 0.02 } as const;
@@ -23,10 +19,8 @@ const INNER = CUP.radius - CUP.wall;
 /** The lip is a half-round over the wall, so its radius is half the wall thickness. */
 const LIP = CUP.wall / 2;
 
-/* ---------------------------------------------------------------------------------------------
- * Surfaces of revolution with analytic normals and per-ring colours. A ring may repeat the
- * previous ring's position with a new colour, which gives a crisp colour edge.
- * ------------------------------------------------------------------------------------------- */
+// Surfaces of revolution with analytic normals and per-ring colours. A ring may repeat the
+// previous ring's position with a new colour, which gives a crisp colour edge.
 
 interface Ring {
   /** Radius and height of the ring, and its outward normal in the (radial, up) plane. */
@@ -85,10 +79,8 @@ function ramp(stops: readonly (readonly [number, string])[]): (t: number) => THR
   };
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Cup: one revolved profile from the base, up the outer wall, over the pale lip, down the golden
- * inner wall and across the floor. The colours follow the card, darkening toward the base.
- * ------------------------------------------------------------------------------------------- */
+// Cup: one revolved profile from the base, up the outer wall, over the pale lip, down the golden
+// inner wall and across the floor. The colours follow the card, darkening toward the base.
 
 const bodyShade = ramp([[0, '#661c00'], [0.08, '#762200'], [0.3, '#822c00'], [0.55, '#883e0c'], [0.8, '#904a1e'], [0.93, '#985229'], [1, '#a05c34']]);
 
@@ -138,11 +130,9 @@ function cupGeometry(high: boolean): THREE.BufferGeometry {
   return revolve(rows, high ? 72 : 32);
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Chopsticks: light wood, tapering toward the feet, with a rounded tip and the card's painted
- * bands near the top. Each stick's foot stands on the cup floor and its shaft rests on the rounded
- * lip; the pose is derived from those two contacts.
- * ------------------------------------------------------------------------------------------- */
+// Chopsticks: light wood, tapering toward the feet, with a rounded tip and the card's painted
+// bands near the top. Each stick's foot stands on the cup floor and its shaft rests on the rounded
+// lip; the pose is derived from those two contacts.
 
 const STICK = { length: 1.04, top: 0.0235, foot: 0.013, handle: 0.2 } as const;
 
@@ -275,11 +265,9 @@ function chopsticks(b: Builder, high: boolean): void {
   }
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Face: decals on the front of the cup. Features are placed in card pixels of the official art
- * (cup centre 95.75, base 240, 177.8 pixels per unit, viewed 19.7 degrees from above) and
- * projected straight back onto the cylinder, so the front view reproduces the card's layout.
- * ------------------------------------------------------------------------------------------- */
+// Face: decals on the front of the cup. Features are placed in card pixels of the official art
+// (cup centre 95.75, base 240, 177.8 pixels per unit, viewed 19.7 degrees from above) and
+// projected straight back onto the cylinder, so the front view reproduces the card's layout.
 
 const CARD = { cx: 95.75, base: 240, scale: 177.8, elevation: THREE.MathUtils.degToRad(19.7) } as const;
 
@@ -462,9 +450,7 @@ function face(b: Builder, high: boolean): void {
   b.add(cheek(true, high), cheeks);
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Materials and the cheek texture. Every key carries the dish name.
- * ------------------------------------------------------------------------------------------- */
+// Materials and the cheek texture. Every key carries the dish name.
 
 const cupMaterial = (): THREE.MeshPhysicalMaterial =>
   glaze('chopsticks-cup', '#ffffff', { vertexColors: true, roughness: 0.5, specularIntensity: 0.55, clearcoat: 0.2, clearcoatRoughness: 0.35 });

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
-import { M, canvasTexture, deform, glaze, noShadow, noise3, paint, roundedPolygon, std } from '../food-core';
+import { M, canvasTexture, deform, glaze, noShadow, noise3, paint, roundedPolygon, std, rng } from '../food-core';
 import type { Builder, FoodDetail, Recipe, V3 } from '../food-core';
 
 /*
@@ -172,23 +172,12 @@ function noriShell({ segments, rows, innerRows }: Quality['shell']): THREE.Buffe
   return geometry;
 }
 
-/** Deterministic texture noise (mulberry32), so the cached canvases are identical on every load. */
-function seeded(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), s | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /** Near-black nori with faint fibres; every mark is drawn with wrap-around copies so the sheet tiles without a seam. */
 const noriTexture = (): THREE.Texture =>
   canvasTexture('tex:temaki-nori', 256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#0d100d';
     ctx.fillRect(0, 0, w, h);
-    const r = seeded(71);
+    const r = rng(71);
     const wrapped = (draw: (dx: number, dy: number) => void): void => {
       for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) draw(dx, dy);
     };
@@ -229,7 +218,7 @@ const standTexture = (): THREE.Texture =>
     const boards = 8;
     const bh = h / boards;
     const tones = ['#c9681f', '#bf5f1d', '#d07226', '#c4651d'];
-    const r = seeded(29);
+    const r = rng(29);
     for (let i = 0; i < boards; i++) {
       ctx.fillStyle = tones[i % tones.length];
       ctx.fillRect(0, i * bh, w, bh);

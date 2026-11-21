@@ -104,5 +104,5 @@ export const flipped: Recipe = (b) => {
   const y = 0.245;
   const t = (y - foot.y) / (next.y - foot.y);
   const z = LID_PLAN.b + foot.o + (next.o - foot.o) * t + foot.no * (SLEEVE_LIFT + SLEEVE_THICK);
-  b.face({ at: [0, y, z], normal: [0, foot.ny, foot.no], size: 0.13, expr: 'sleepy', blush: true });
+  b.face({ at: [0, y, z], normal: [0, foot.ny, foot.no], size: 0.13, expr: 'sleepy' });
 };

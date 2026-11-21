@@ -1,8 +1,0 @@
-{
-  "script": "scripts/verify-scene-browser.js",
-  "page": "task-owned page on the Vite dev server, 640 by 400",
-  "runs": [
-    {"ok":false,"results":[{"name":"nigiri lands on wasabi","ok":true},{"name":"reduced-motion dome opens after idle","ok":true,"open":0.9921810108696554},{"name":"seat resources stay bounded across matches","ok":false,"geometries":[225,226,226]},{"name":"leave 2-seat transfer then reuse card id","ok":true},{"name":"leave 6-seat transfer then reuse card id","ok":true}]},
-    {"ok":true,"results":[{"name":"nigiri lands on wasabi","ok":true},{"name":"reduced-motion dome opens after idle","ok":true,"open":0.9942949298527823},{"name":"seat resources stay bounded across matches","ok":true,"geometries":[225,225,225]},{"name":"leave 2-seat transfer then reuse card id","ok":true},{"name":"leave 6-seat transfer then reuse card id","ok":true}]}
-  ]
-}

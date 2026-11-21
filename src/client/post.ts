@@ -47,18 +47,18 @@ export function createRenderer(quality: Quality): THREE.WebGLRenderer {
 /** Linear HDR luminance above which a surface blooms: lantern paper and its brightest highlights, nothing else. */
 const BLOOM_THRESHOLD = 1.4;
 /** Multisampling of the scene draw, where its colour and depth formats both support it. */
-export const MSAA_SAMPLES = 4;
+const MSAA_SAMPLES = 4;
 /**
  * Largest scene buffer (device pixels) that is multisampled: beyond it (hi-DPI and 4K windows) the samples would cost
  * hundreds of MB, and that many pixels leave little aliasing to smooth.
  */
-export const MSAA_MAX_PIXELS = 2560 * 1600;
+const MSAA_MAX_PIXELS = 2560 * 1600;
 /**
  * Pixel ratio from which the scene draw is not multisampled: on a hi-DPI screen an aliased step is a fraction of a CSS
  * pixel, and FXAA's result cannot be told from 4x MSAA's at that density, while the multisampled draw costs a sixth of
  * a seated frame more (2646x1575 on an M4 Max, sync-timed frames).
  */
-export const MSAA_MAX_RATIO = 1.5;
+const MSAA_MAX_RATIO = 1.5;
 
 /**
  * The tone-mapping curve on both tiers: three's constant for the renderer (the low tier applies it when drawing to the
@@ -202,8 +202,7 @@ export class PostChain {
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene, private readonly camera: THREE.PerspectiveCamera) {
     this.readLimits();
     renderer.domElement.addEventListener('webglcontextrestored', this.onRestored);
-    // GTAOPass draws its denoise noise from Math.random: a fixed sequence instead keeps every frame reproducible (pixel
-    // comparisons between builds, scripts/bench/scene-pixels.js).
+    // GTAOPass draws its denoise noise from Math.random: a fixed sequence instead keeps every frame reproducible.
     const random = Math.random;
     let seed = 1;
     Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;

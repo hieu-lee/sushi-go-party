@@ -12,9 +12,6 @@ export const DESSERT_KEYS = ['pudding', 'green-tea-ice-cream', 'fruit'] as const
 export const DISH_KEYS = [NIGIRI_KEY, ...ROLL_KEYS, ...APPETIZER_KEYS, ...SPECIAL_KEYS, ...DESSERT_KEYS] as const;
 
 export type DishKey = (typeof DISH_KEYS)[number];
-export type RollKey = (typeof ROLL_KEYS)[number];
-export type AppetizerKey = (typeof APPETIZER_KEYS)[number];
-export type SpecialKey = (typeof SPECIAL_KEYS)[number];
 export type DessertKey = (typeof DESSERT_KEYS)[number];
 export type DishCategory = 'nigiri' | 'roll' | 'appetizer' | 'special' | 'dessert';
 
@@ -189,8 +186,6 @@ export const ACTION_ORDER_NUMBERS: Readonly<Partial<Record<DishKey, readonly num
 export const isDishKey = (value: unknown): value is DishKey =>
   typeof value === 'string' && (DISH_KEYS as readonly string[]).includes(value);
 
-export const isDessertKey = (value: unknown): value is DessertKey => typeof value === 'string' && (DESSERT_KEYS as readonly string[]).includes(value);
-
 export const dishName = (type: DishKey, variant?: number): string => {
   const info = DISHES[type];
   return variant === undefined ? info.name : (info.variants.find((v) => v.variant === variant)?.name ?? info.name);
@@ -198,7 +193,7 @@ export const dishName = (type: DishKey, variant?: number): string => {
 
 // --- Menus -------------------------------------------------------------------------------------
 
-/** Menu keys are plain strings on the wire; use validateMenu before trusting them. */
+/** Menu keys are plain strings on the wire; validateMenu checks them. */
 export interface Menu {
   roll: string;
   appetizers: string[];
@@ -255,17 +250,13 @@ export const PRESET_MENUS: readonly PresetMenu[] = [
 /** Valid for every player count 2-8. */
 export const DEFAULT_MENU: Menu = structuredClone(PRESET_MENUS[0]!.menu);
 
-export const presetsForPlayerCount = (playerCount: number): PresetMenu[] =>
-  PRESET_MENUS.filter((p) => playerCount >= p.players.min && playerCount <= p.players.max);
-
 /** Returns a human-readable problem with the menu for this table size, or null when playable. */
 export function validateMenu(menu: Menu, playerCount: number): string | null {
-  if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 8) return 'Sushi Go Party is played with 2 to 8 players.';
-  if (typeof menu !== 'object' || menu === null) return 'Menu is missing.';
-  const { roll, appetizers, specials, dessert } = menu as Partial<Menu>;
+  if (playerCount < 2 || playerCount > 8) return 'Sushi Go Party is played with 2 to 8 players.';
+  const { roll, appetizers, specials, dessert } = menu;
   if (!isDishKey(roll) || DISHES[roll].category !== 'roll') return 'Pick exactly 1 type of rolls (maki roll, temaki or uramaki).';
-  if (!Array.isArray(appetizers) || appetizers.length !== 3 || new Set(appetizers).size !== 3) return 'Pick exactly 3 different appetizers.';
-  if (!Array.isArray(specials) || specials.length !== 2 || new Set(specials).size !== 2) return 'Pick exactly 2 different specials.';
+  if (appetizers.length !== 3 || new Set(appetizers).size !== 3) return 'Pick exactly 3 different appetizers.';
+  if (specials.length !== 2 || new Set(specials).size !== 2) return 'Pick exactly 2 different specials.';
   if (!isDishKey(dessert) || DISHES[dessert].category !== 'dessert') return 'Pick exactly 1 type of dessert.';
   if (!appetizers.every((k) => isDishKey(k) && DISHES[k].category === 'appetizer')) return 'Appetizer slots only accept appetizers.';
   if (!specials.every((k) => isDishKey(k) && DISHES[k].category === 'special')) return 'Special slots only accept specials.';
@@ -278,7 +269,6 @@ export function validateMenu(menu: Menu, playerCount: number): string | null {
   return null;
 }
 
-
 // --- Round setup tables ------------------------------------------------------------------------
 
 /** Cards dealt to each player at the start of a round. */
@@ -289,3 +279,6 @@ export const dessertsForRound = (playerCount: number, round: number): number =>
   (playerCount >= 6 ? [7, 5, 3] : [5, 3, 2])[round - 1] ?? 0;
 
 export const TOTAL_ROUNDS = 3;
+
+/** Points for the first, second and third uramaki finisher of a round. */
+export const URAMAKI_PLACES = [8, 5, 2] as const;

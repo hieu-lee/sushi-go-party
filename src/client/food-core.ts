@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { weldVertices } from './weld';
 
@@ -13,11 +12,8 @@ export interface FoodOptions {
 }
 
 const materials = new Map<string, THREE.Material>();
-
 const textures = new Map<string, THREE.Texture>();
-
 const grainLayouts = new Map<string, Float32Array>();
-
 let grainGeometry: THREE.BufferGeometry | null = null;
 
 export function cached<T extends THREE.Material>(key: string, make: () => T): T {
@@ -64,7 +60,7 @@ export function canvasTexture(key: string, width: number, height: number, draw: 
   return texture;
 }
 
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;
@@ -120,25 +116,6 @@ const fishTexture = (key: string, base: [string, string], fat: string, stripes: 
     speckle(ctx, w, h, 220, ['#ffffff', base[1]], [1, 3], seed + 1);
   });
 
-const noriTexture = (): THREE.Texture =>
-  canvasTexture('tex:nori', 256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#1d2a1c';
-    ctx.fillRect(0, 0, w, h);
-    speckle(ctx, w, h, 900, ['#2f4a2c', '#0f160f', '#3c5a33'], [1, 4], 7);
-    const r = rng(9);
-    ctx.strokeStyle = '#33502f';
-    for (let i = 0; i < 40; i++) {
-      ctx.globalAlpha = 0.35;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      const y = r() * h;
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y + (r() - 0.5) * 30);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  });
-
 const riceTexture = (): THREE.Texture =>
   canvasTexture('tex:rice', 256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#f2ecdf';
@@ -152,213 +129,30 @@ const riceTexture = (): THREE.Texture =>
     }
   });
 
-const tamagoTexture = (): THREE.Texture =>
-  canvasTexture('tex:tamago', 256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#ffd34d';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 7; i++) {
-      const y = (i + 0.5) * (h / 7);
-      ctx.fillStyle = i % 2 ? '#ffc93a' : '#ffe27a';
-      ctx.fillRect(0, y - h / 14, w, h / 7);
-      ctx.strokeStyle = '#e59a2c';
-      ctx.globalAlpha = 0.45;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, y + h / 14);
-      for (let x = 0; x <= w; x += 16) ctx.lineTo(x, y + h / 14 + Math.sin(x * 0.07 + i) * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-    speckle(ctx, w, h, 120, ['#d98a2a', '#fff2a8'], [1, 3], 11);
-  });
-
-const eelTexture = (): THREE.Texture =>
-  canvasTexture('tex:eel', 512, 256, (ctx, w, h) => {
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#7a3814');
-    g.addColorStop(0.5, '#5c2a10');
-    g.addColorStop(1, '#8b4519');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 7; i++) {
-      ctx.fillStyle = '#2a1206';
-      ctx.globalAlpha = 0.55;
-      const x = 30 + i * 70;
-      ctx.beginPath();
-      ctx.ellipse(x, h / 2, 9, h * 0.55, 0.25, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    speckle(ctx, w, h, 160, ['#b9682e', '#341405'], [1, 4], 21);
-  });
-
-const squidTexture = (): THREE.Texture =>
-  canvasTexture('tex:squid', 256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#f7f3ea';
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#d9d1c1';
-    ctx.lineWidth = 2;
-    for (let i = -h; i < w + h; i += 22) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i + h * 0.6, h);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(i, h);
-      ctx.lineTo(i + h * 0.6, 0);
-      ctx.stroke();
-    }
-  });
-
-const pineappleTexture = (): THREE.Texture =>
-  canvasTexture('tex:pineapple', 256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#f3b134';
-    ctx.fillRect(0, 0, w, h);
-    const step = 32;
-    for (let y = 0; y <= h; y += step) {
-      for (let x = 0; x <= w; x += step) {
-        const ox = (y / step) % 2 ? step / 2 : 0;
-        const g = ctx.createRadialGradient(x + ox, y, 2, x + ox, y, step * 0.62);
-        g.addColorStop(0, '#ffd56b');
-        g.addColorStop(1, '#c97d1d');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(x + ox, y - step / 2);
-        ctx.lineTo(x + ox + step / 2, y);
-        ctx.lineTo(x + ox, y + step / 2);
-        ctx.lineTo(x + ox - step / 2, y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#8a5214';
-        ctx.fillRect(x + ox - 1.5, y - 1.5, 3, 3);
-      }
-    }
-  });
-
-const menuTexture = (): THREE.Texture =>
-  canvasTexture('tex:menu', 512, 384, (ctx, w, h) => {
-    ctx.fillStyle = '#fbf3df';
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#d8c9a3';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(14, 14, w / 2 - 28, h - 28);
-    ctx.strokeRect(w / 2 + 14, 14, w / 2 - 28, h - 28);
-    ctx.fillStyle = '#d65e42';
-    ctx.font = '700 46px Outfit, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('MENU', w / 4, 78);
-    const dots = ['#ff8a5c', '#1f6f5c', '#ffd34d', '#e5121f', '#6fb2ff', '#f7a1c4', '#5bd30f', '#c39e6f', '#4b0096'];
-    dots.forEach((c, i) => {
-      const col = i % 3;
-      const row = Math.floor(i / 3);
-      const x = w / 2 + 60 + col * 72;
-      const y = 76 + row * 100;
-      ctx.fillStyle = c;
-      ctx.beginPath();
-      ctx.arc(x, y, 24, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#173d35';
-      ctx.fillRect(x - 24, y + 36, 48, 5);
-    });
-    for (let i = 0; i < 6; i++) {
-      ctx.fillStyle = '#173d3555';
-      ctx.fillRect(48, 130 + i * 36, 130 - (i % 3) * 20, 6);
-      ctx.fillStyle = '#d65e42aa';
-      ctx.fillRect(196, 130 + i * 36, 22, 6);
-    }
-  });
-
-const woodTexture = (): THREE.Texture =>
-  canvasTexture('tex:food-wood', 256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#d6ad7b';
-    ctx.fillRect(0, 0, w, h);
-    const r = rng(41);
-    for (let i = 0; i < 60; i++) {
-      ctx.strokeStyle = r() > 0.5 ? '#b98a57' : '#e7c697';
-      ctx.globalAlpha = 0.35 + r() * 0.4;
-      ctx.lineWidth = 1 + r() * 2.5;
-      const y = r() * h;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      for (let x = 0; x <= w; x += 16) ctx.lineTo(x, y + Math.sin(x * 0.03 + i) * 3);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  });
-
 export const M = {
-  rice: () => std('rice', '#fbf7ee', 0.6, { emissive: '#1e1a12', emissiveIntensity: 0.25 }),
   riceCore: () => std('rice-core', '#e8e0cf', 0.85),
   riceLow: () => std('rice-low', '#ffffff', 0.7, { map: riceTexture(), emissive: '#1e1a12', emissiveIntensity: 0.25 }),
   grain: () => noShadow(std('rice-grain', '#fffcf4', 0.42, { emissive: '#2a2519', emissiveIntensity: 0.3 })),
-  nori: () => std('nori', '#ffffff', 0.5, { map: noriTexture() }),
   salmon: () => glaze('salmon', '#ffffff', { map: fishTexture('tex:salmon', ['#ff9a68', '#f2683f'], '#fff3e6', 7, 5), roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.25, sheen: 0.4, sheenColor: '#ffd0b0' }),
   tuna: () => glaze('tuna', '#ffffff', { map: fishTexture('tex:tuna', ['#e44a5d', '#c22d45'], '#ff9fae', 4, 13), roughness: 0.4, clearcoat: 0.6, clearcoatRoughness: 0.3 }),
-  squid: () => glaze('squid', '#ffffff', { map: squidTexture(), roughness: 0.28, clearcoat: 0.9, sheen: 0.6, sheenColor: '#ffffff' }),
-  tamago: () => std('tamago', '#ffffff', 0.55, { map: tamagoTexture() }),
-  eel: () => glaze('eel', '#ffffff', { map: eelTexture(), roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 }),
   ink: () => noShadow(std('face-ink', '#1b1210', 0.2)),
   shine: () => noShadow(flat('face-shine', '#ffffff')),
   sclera: () => noShadow(flat('face-sclera', '#fffaf0')),
   blush: () => noShadow(flat('face-blush', '#ff7f96', { transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })),
   mouth: () => noShadow(std('face-mouth', '#7b2522', 0.4)),
-  tongue: () => noShadow(std('face-tongue', '#ff8c8c', 0.5)),
-  ivory: () => glaze('glaze-ivory', '#f6f0e2'),
-  coral: () => glaze('glaze-coral', '#df5f45'),
-  emerald: () => glaze('glaze-emerald', '#1e6b58'),
-  lacquerRed: () => glaze('lacquer-red', '#b3281f', { roughness: 0.22 }),
-  lacquerBlack: () => glaze('lacquer-black', '#191312', { roughness: 0.2 }),
-  pinkDish: () => glaze('glaze-pink', '#f39bb4'),
-  wood: () => std('food-wood', '#ffffff', 0.7, { map: woodTexture() }),
-  darkWood: () => std('food-dark-wood', '#8a5a33', 0.6),
-  cucumber: () => std('cucumber', '#4f9a35', 0.5),
-  cucumberIn: () => std('cucumber-in', '#cfe59a', 0.5),
-  avocado: () => std('avocado', '#b5cf62', 0.5),
-  crab: () => std('crab', '#ff7b62', 0.55),
-  tobiko: () => noShadow(glaze('tobiko', '#ff7426', { roughness: 0.2 })),
-  sesame: () => noShadow(std('sesame', '#f3e5bd', 0.6)),
-  scallion: () => noShadow(std('scallion', '#7cbd4f', 0.55)),
-  leaf: () => std('leaf', '#3d8c3a', 0.5, { side: THREE.DoubleSide }),
-  lettuce: () => std('lettuce', '#97cf5e', 0.55, { side: THREE.DoubleSide }),
-  batter: () => std('batter', '#ffffff', 0.75, { vertexColors: true }),
-  tail: () => glaze('shrimp-tail', '#ff5d3a', { roughness: 0.35 }),
-  gyoza: () => std('gyoza', '#ffffff', 0.55, { vertexColors: true }),
-  tofu: () => std('tofu', '#fbf6e9', 0.72, { emissive: '#211d14', emissiveIntensity: 0.15 }),
-  edamame: () => std('edamame', '#84c43b', 0.48, { emissive: '#14200a', emissiveIntensity: 0.2 }),
-  salt: () => noShadow(flat('salt', '#ffffff')),
-  miso: () => glaze('miso', '#c48339', { roughness: 0.1, clearcoat: 1 }),
-  wakame: () => noShadow(std('wakame', '#2b4a22', 0.4, { side: THREE.DoubleSide })),
-  soy: () => glaze('soy-glass', '#3a1a0c', { roughness: 0.05, transparent: true, opacity: 0.94 }),
-  soyLiquid: () => glaze('soy-liquid', '#1c0c05', { roughness: 0.04 }),
-  teaGlaze: () => glaze('tea-glaze', '#ffffff', { vertexColors: true, roughness: 0.25 }),
-  teaLiquid: () => glaze('tea-liquid', '#b9c95c', { roughness: 0.05 }),
-  menuCover: () => std('menu-cover', '#c9402f', 0.55),
-  menuPage: () => std('menu-page', '#ffffff', 0.8, { map: menuTexture() }),
-  wasabi: () => std('wasabi', '#9fc943', 0.62, { emissive: '#131c06', emissiveIntensity: 0.3 }),
-  custard: () => std('custard', '#f9d47c', 0.45, { emissive: '#2b1c04', emissiveIntensity: 0.15 }),
-  caramel: () => glaze('caramel', '#8f3f12', { roughness: 0.08 }),
-  cream: () => std('cream', '#fffaf0', 0.5),
-  strawberry: () => glaze('strawberry', '#e4313a', { roughness: 0.3 }),
-  seed: () => noShadow(std('seed', '#f5d36a', 0.5)),
-  matcha: () => std('matcha', '#a3c25d', 0.82, { emissive: '#10180a', emissiveIntensity: 0.2 }),
-  sakura: () => noShadow(std('sakura', '#ffc4d2', 0.6, { side: THREE.DoubleSide })),
-  melonFlesh: () => std('melon-flesh', '#ff4d5e', 0.45),
-  melonRind: () => std('melon-rind', '#f1f6d3', 0.5),
-  melonSkin: () => glaze('melon-skin', '#2e8a3c', { roughness: 0.3 }),
-  melonSeed: () => noShadow(std('melon-seed', '#1b1210', 0.2)),
-  orange: () => std('orange-peel', '#ff9625', 0.45),
-  orangeFlesh: () => glaze('orange-flesh', '#ff9a2e', { roughness: 0.3, clearcoat: 0.5 }),
-  pith: () => std('orange-pith', '#ffe3b8', 0.6),
-  pineapple: () => std('pineapple', '#ffffff', 0.6, { map: pineappleTexture() }),
-  crown: () => std('pineapple-crown', '#4f9b3c', 0.5, { side: THREE.DoubleSide }),
-  kraft: () => std('kraft', '#c69b69', 0.85),
-  metal: () => std('handle-metal', '#c9c6bd', 0.3, { metalness: 0.9 }),
-  silver: () => glaze('cloche', '#f3f1ec', { roughness: 0.18 }),
-  kamaboko: () => std('kamaboko', '#ff9fb3', 0.6),
-  rainbow: (i: number) => std(`rainbow-${i}`, ['#ff5d5d', '#ff9f43', '#ffd84d', '#62c46b', '#4fa3ff', '#9b6bff'][i] ?? '#fff', 0.55),
 } as const;
 
 export type V3 = [number, number, number];
+export type Point2 = readonly [number, number];
+
+export const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
+
+export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+export const smoothstep = (a: number, b: number, x: number): number => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
 
 export const lathe = (profile: [number, number][], segments = 36): THREE.LatheGeometry =>
   new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(Math.max(r, 0), y)), segments);
@@ -391,6 +185,35 @@ export function paint(geometry: THREE.BufferGeometry, fn: (v: THREE.Vector3) => 
   return geometry;
 }
 
+export function paintBy(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3, n: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
+  const pos = geometry.getAttribute('position');
+  const nor = geometry.getAttribute('normal');
+  const colors = new Float32Array(pos.count * 3);
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    p.fromBufferAttribute(pos, i);
+    if (nor) n.fromBufferAttribute(nor, i);
+    color(p, n).toArray(colors, i * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
+export function capsule(a: Point2, b: Point2, width: number): THREE.Shape {
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const shape = new THREE.Shape();
+  shape.absarc(b[0], b[1], width / 2, ang - Math.PI / 2, ang + Math.PI / 2, false);
+  shape.absarc(a[0], a[1], width / 2, ang + Math.PI / 2, ang + Math.PI * 1.5, false);
+  shape.closePath();
+  return shape;
+}
+
+export function ellipse(rx: number, ry: number): THREE.Shape {
+  const shape = new THREE.Shape();
+  shape.absellipse(0, 0, rx, ry, 0, Math.PI * 2, false, 0);
+  return shape;
+}
+
 export function noise3(x: number, y: number, z: number): number {
   const h = (a: number, b: number, c: number): number => {
     const n = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
@@ -399,25 +222,12 @@ export function noise3(x: number, y: number, z: number): number {
   const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
   const tx = x - fx, ty = y - fy, tz = z - fz;
   const s = (t: number): number => t * t * (3 - 2 * t);
-  const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
   const ux = s(tx), uy = s(ty), uz = s(tz);
   const c00 = lerp(h(fx, fy, fz), h(fx + 1, fy, fz), ux);
   const c10 = lerp(h(fx, fy + 1, fz), h(fx + 1, fy + 1, fz), ux);
   const c01 = lerp(h(fx, fy, fz + 1), h(fx + 1, fy, fz + 1), ux);
   const c11 = lerp(h(fx, fy + 1, fz + 1), h(fx + 1, fy + 1, fz + 1), ux);
   return lerp(lerp(c00, c10, uy), lerp(c01, c11, uy), uz);
-}
-
-export function slab(length: number, width: number, thick: number, drape: number, bulge = 0.4): THREE.BufferGeometry {
-  return deform(new THREE.BoxGeometry(length, thick, width, 28, 3, 12), (v) => {
-    const u = v.x / (length / 2);
-    const w = v.z / (width / 2);
-    v.z *= Math.sqrt(Math.max(0.08, 1 - Math.pow(Math.abs(u), 3.2)));
-    const taper = 0.55 + 0.45 * (1 - u * u);
-    v.y *= taper;
-    if (v.y > 0) v.y += thick * bulge * (1 - w * w) * (1 - u * u);
-    v.y -= drape * u * u + drape * 0.4 * w * w;
-  });
 }
 
 export function roundedPolygon(points: [number, number][], radius: number): THREE.Shape {
@@ -456,28 +266,14 @@ export function clipBelow(points: THREE.Vector2[], maxY: number): THREE.Vector2[
   return out;
 }
 
-export function extrudeCentered(shape: THREE.Shape, depth: number, bevel: number, curveSegments = 24): THREE.BufferGeometry {
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 5, curveSegments });
-  geometry.translate(0, 0, -depth / 2);
-  return geometry;
-}
-
-export type Expression = 'smile' | 'open' | 'happy' | 'wink' | 'calm' | 'cat' | 'oh' | 'sleepy';
-
 interface FaceSpec {
   at: V3;
   normal: V3;
   size: number;
-  expr?: Expression;
-  /** White rims behind the eyes for faces on dark surfaces. */
-  rim?: boolean;
-  blush?: boolean;
-  /** Up hint for the face plane (defaults to world up). */
-  up?: V3;
+  expr: 'oh' | 'sleepy';
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
-
 const ORIGIN = new THREE.Vector3();
 
 export class Builder {
@@ -530,64 +326,30 @@ export class Builder {
     parent.add(grains);
   }
 
-  /** Scatter small instanced bits (sesame, tobiko, seeds) over a surface patch. */
-  sprinkle(geometry: THREE.BufferGeometry, material: THREE.Material, points: V3[], scale: number, parent: THREE.Object3D = this.root): void {
-    for (const p of points) {
-      const mesh = this.add(geometry, material, p, [this.random() * 3, this.random() * 3, this.random() * 3], [scale, scale, scale], parent);
-      mesh.userData.detail = true;
-    }
-  }
-
   face(spec: FaceSpec, parent: THREE.Object3D = this.root): void {
     const s = spec.size;
     const g = new THREE.Group();
     const normal = new THREE.Vector3(...spec.normal).normalize();
-    const up = spec.up ? new THREE.Vector3(...spec.up) : Math.abs(normal.y) > 0.95 ? new THREE.Vector3(0, 0, -1) : UP;
+    const up = Math.abs(normal.y) > 0.95 ? new THREE.Vector3(0, 0, -1) : UP;
     g.position.set(...spec.at);
     g.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(normal, ORIGIN, up));
     parent.add(g);
-    const expr = spec.expr ?? 'smile';
     const eyeY = 0.1 * s;
     const eyeX = 0.42 * s;
-    const openEye = (x: number): void => {
-      if (spec.rim) this.add(sharedCircle(), M.sclera(), [x, eyeY, 0.02 * s], [0, 0, 0], [0.24 * s, 0.27 * s, 1], g);
-      this.add(sharedSphere(), M.ink(), [x, eyeY, 0.03 * s], [0, 0, 0], [0.15 * s, 0.19 * s, 0.07 * s], g);
-      this.add(sharedLowSphere(), M.shine(), [x + 0.05 * s, eyeY + 0.07 * s, 0.09 * s], [0, 0, 0], [0.055 * s, 0.055 * s, 0.02 * s], g);
-      this.add(sharedLowSphere(), M.shine(), [x - 0.05 * s, eyeY - 0.06 * s, 0.09 * s], [0, 0, 0], [0.025 * s, 0.025 * s, 0.01 * s], g);
-    };
-    const arcEye = (x: number, down = false): void => {
-      if (spec.rim) this.add(sharedCircle(), M.sclera(), [x, eyeY, 0.02 * s], [0, 0, 0], [0.22 * s, 0.16 * s, 1], g);
-      this.add(sharedArc(), M.ink(), [x, eyeY - (down ? -0.04 : 0.05) * s, 0.04 * s], [0, 0, down ? Math.PI : 0], [0.13 * s, 0.13 * s, 0.13 * s], g);
-    };
-    if (expr === 'happy' || expr === 'cat') {
-      arcEye(-eyeX);
-      arcEye(eyeX);
-    } else if (expr === 'wink') {
-      openEye(-eyeX);
-      arcEye(eyeX);
-    } else if (expr === 'sleepy' || expr === 'calm') {
-      arcEye(-eyeX, true);
-      arcEye(eyeX, true);
-    } else {
-      openEye(-eyeX);
-      openEye(eyeX);
-    }
     const mouthY = -0.13 * s;
-    if (expr === 'open' || expr === 'happy') {
-      this.add(sharedHalfDisc(), M.mouth(), [0, mouthY + 0.03 * s, 0.035 * s], [0, 0, 0], [0.14 * s, 0.14 * s, 1], g);
-      this.add(sharedHalfDisc(), M.tongue(), [0, mouthY - 0.04 * s, 0.04 * s], [0, 0, 0], [0.08 * s, 0.06 * s, 1], g);
-    } else if (expr === 'cat') {
-      this.add(sharedArc(), M.ink(), [-0.06 * s, mouthY + 0.04 * s, 0.04 * s], [0, 0, Math.PI], [0.065 * s, 0.065 * s, 0.065 * s], g);
-      this.add(sharedArc(), M.ink(), [0.06 * s, mouthY + 0.04 * s, 0.04 * s], [0, 0, Math.PI], [0.065 * s, 0.065 * s, 0.065 * s], g);
-    } else if (expr === 'oh') {
-      this.add(sharedSphere(), M.mouth(), [0, mouthY, 0.03 * s], [0, 0, 0], [0.06 * s, 0.075 * s, 0.03 * s], g);
-    } else {
-      this.add(sharedArc(), M.ink(), [0, mouthY + 0.06 * s, 0.04 * s], [0, 0, Math.PI], [0.11 * s, 0.1 * s, 0.11 * s], g);
+    for (const x of [-eyeX, eyeX]) {
+      if (spec.expr === 'sleepy') {
+        this.add(sharedArc(), M.ink(), [x, eyeY + 0.04 * s, 0.04 * s], [0, 0, Math.PI], [0.13 * s, 0.13 * s, 0.13 * s], g);
+      } else {
+        this.add(sharedSphere(), M.ink(), [x, eyeY, 0.03 * s], [0, 0, 0], [0.15 * s, 0.19 * s, 0.07 * s], g);
+        this.add(sharedLowSphere(), M.shine(), [x + 0.05 * s, eyeY + 0.07 * s, 0.09 * s], [0, 0, 0], [0.055 * s, 0.055 * s, 0.02 * s], g);
+        this.add(sharedLowSphere(), M.shine(), [x - 0.05 * s, eyeY - 0.06 * s, 0.09 * s], [0, 0, 0], [0.025 * s, 0.025 * s, 0.01 * s], g);
+      }
     }
-    if (spec.blush !== false) {
-      this.add(sharedCircle(), M.blush(), [-0.66 * s, -0.04 * s, 0.035 * s], [0, 0, 0], [0.12 * s, 0.075 * s, 1], g);
-      this.add(sharedCircle(), M.blush(), [0.66 * s, -0.04 * s, 0.035 * s], [0, 0, 0], [0.12 * s, 0.075 * s, 1], g);
-    }
+    if (spec.expr === 'oh') this.add(sharedSphere(), M.mouth(), [0, mouthY, 0.03 * s], [0, 0, 0], [0.06 * s, 0.075 * s, 0.03 * s], g);
+    else this.add(sharedArc(), M.ink(), [0, mouthY + 0.06 * s, 0.04 * s], [0, 0, Math.PI], [0.11 * s, 0.1 * s, 0.11 * s], g);
+    this.add(sharedCircle(), M.blush(), [-0.66 * s, -0.04 * s, 0.035 * s], [0, 0, 0], [0.12 * s, 0.075 * s, 1], g);
+    this.add(sharedCircle(), M.blush(), [0.66 * s, -0.04 * s, 0.035 * s], [0, 0, 0], [0.12 * s, 0.075 * s, 1], g);
   }
 }
 
@@ -603,19 +365,13 @@ function primitive(key: string, make: () => THREE.BufferGeometry): THREE.BufferG
 
 const sharedSphere = (): THREE.BufferGeometry => primitive('sphere', () => new THREE.SphereGeometry(1, 14, 10));
 
-export const sharedLowSphere = (): THREE.BufferGeometry => primitive('low-sphere', () => new THREE.IcosahedronGeometry(1, 1));
+const sharedLowSphere = (): THREE.BufferGeometry => primitive('low-sphere', () => new THREE.IcosahedronGeometry(1, 1));
 
 export const sharedTinyBox = (): THREE.BufferGeometry => primitive('tiny-box', () => new THREE.BoxGeometry(1, 1, 1));
 
 const sharedCircle = (): THREE.BufferGeometry => primitive('circle', () => new THREE.CircleGeometry(1, 20));
 
-const sharedHalfDisc = (): THREE.BufferGeometry => primitive('half-disc', () => new THREE.CircleGeometry(1, 16, Math.PI, Math.PI));
-
 const sharedArc = (): THREE.BufferGeometry => primitive('arc', () => new THREE.TorusGeometry(1, 0.26, 6, 16, Math.PI));
-
-export const sharedBox = (): THREE.BufferGeometry => primitive('box', () => new RoundedBoxGeometry(1, 1, 1, 2, 0.18));
-
-const sharedCylinder = (): THREE.BufferGeometry => primitive('cylinder', () => new THREE.CylinderGeometry(1, 1, 1, 16, 1));
 
 function sharedGrainGeometry(): THREE.BufferGeometry {
   grainGeometry ??= new THREE.SphereGeometry(0.5, 6, 4).scale(0.068, 0.03, 0.034);
@@ -716,8 +472,7 @@ function grainLayout(key: string, geometry: THREE.BufferGeometry, density: numbe
 }
 
 function prepareForMerge(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, withColor: boolean): THREE.BufferGeometry {
-  // A plain copy: clone() would first build a default shape of the source's class, only to overwrite it. Bounds are not
-  // merged, so applyMatrix4 need not recompute copied ones.
+  // copy() skips the default shape clone() builds first; bounds are not merged, so drop the copied ones.
   const g = new THREE.BufferGeometry().copy(geometry);
   g.boundingBox = null;
   g.boundingSphere = null;
@@ -780,23 +535,6 @@ export function compact(root: THREE.Group): THREE.Group {
 }
 
 export type Recipe = (b: Builder, variant: number | undefined) => void;
-
-export function nigiriRice(b: Builder, key: string, parent?: THREE.Object3D, at: V3 = [0, 0, 0]): void {
-  const body = deform(ellipsoid(0.36, 0.17, 0.2, 40, 24), (v) => {
-    v.y = Math.max(v.y, -0.09) + 0.09;
-    v.y *= 1 + 0.15 * Math.cos((v.x / 0.36) * Math.PI * 0.5);
-  });
-  b.rice(`nigiri-rice-${key}`, body, 900, at, [0, 0, 0], parent ?? b.root);
-}
-
-export function noriBand(b: Builder, width: number, rx: number, ry: number, at: V3, parent?: THREE.Object3D): void {
-  const shape = new THREE.Shape();
-  shape.absellipse(0, 0, rx + 0.022, ry + 0.022, Math.PI * 1.08, -Math.PI * 0.08, true, 0);
-  shape.absellipse(0, 0, rx, ry, -Math.PI * 0.08, Math.PI * 1.08, false, 0);
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: false, curveSegments: 32 });
-  geometry.translate(0, 0, -width / 2);
-  b.add(geometry, M.nori(), at, [0, Math.PI / 2, 0], [1, 1, 1], parent ?? b.root);
-}
 
 export function disposeCoreResources(): void {
   for (const material of materials.values()) material.dispose();

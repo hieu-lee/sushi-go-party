@@ -38,11 +38,9 @@ export interface Seat {
   acted: number;
 }
 
-export interface JoinOutcome {
+interface JoinOutcome {
   seat: Seat;
   token: string;
-  /** True when an existing seat was reclaimed with its token. */
-  resumed: boolean;
 }
 
 export class Room {
@@ -70,10 +68,6 @@ export class Room {
 
   seat(id: string): Seat | undefined {
     return this.seats.find((s) => s.id === id);
-  }
-
-  seatBySocket(socketId: string): Seat | undefined {
-    return this.seats.find((s) => s.socketId === socketId);
   }
 
   seatByToken(token: string): Seat | undefined {
@@ -113,7 +107,7 @@ export class Room {
   join(name: string, token: string | undefined, avatar: Avatar = DEFAULT_AVATAR): Result<JoinOutcome> {
     if (token !== undefined) {
       const seat = this.seatByToken(token);
-      if (seat) return ok({ seat, token, resumed: true });
+      if (seat) return ok({ seat, token });
     }
     if (this.game) return fail('forbidden', 'That game has already started. Rejoin from the browser tab you used before.');
     if (this.seats.length >= MAX_PLAYERS) return fail('full', `This table is full (${MAX_PLAYERS} players).`);
@@ -124,7 +118,7 @@ export class Room {
     this.seats.push(seat);
     if (this.seats.length === 1) this.hostId = seat.id;
     this.revision += 1;
-    return ok({ seat, token: fresh, resumed: false });
+    return ok({ seat, token: fresh });
   }
 
   /** Binds a socket to a seat. Returns the socket id that was displaced, if any. */
@@ -246,9 +240,7 @@ export class Room {
   }
 
   remove(seat: Seat): void {
-    const index = this.seats.indexOf(seat);
-    if (index < 0) return;
-    this.seats.splice(index, 1);
+    this.seats.splice(this.seats.indexOf(seat), 1);
     if (this.hostId === seat.id) {
       this.hostId = '';
       this.migrateHost();
@@ -279,7 +271,7 @@ export const DEFAULT_REGISTRY_LIMITS: RegistryLimits = {
   idleMs: 4 * 60 * 60_000,
 };
 
-export interface SweepResult {
+interface SweepResult {
   /** Rooms whose roster changed and need a fresh broadcast. */
   changed: Room[];
   closed: Room[];

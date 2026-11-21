@@ -8,11 +8,9 @@
  */
 import * as THREE from 'three';
 import { ONIGIRI_SHAPES } from '../../game/catalog';
-import { Builder, FoodDetail, Recipe, canvasTexture, glaze, noShadow, roundedPolygon, std } from '../food-core';
+import { Builder, canvasTexture, clamp01, FoodDetail, glaze, lerp, noShadow, Point2, Recipe, rng, roundedPolygon, smoothstep, std } from '../food-core';
 
 type OnigiriShape = (typeof ONIGIRI_SHAPES)[number];
-
-type Point2 = readonly [number, number];
 
 /** Front silhouette of the rice before the edge rounding; the rounded silhouette is EDGE larger on every side. */
 type Profile =
@@ -100,15 +98,6 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   low: { columns: 56, rings: 6, edgeRows: 2, rimRows: 3, lump: 0, decalCells: [20, 10], takuanSegments: 20, slatCurve: 1, stringSegments: 14 },
 };
 
-const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-
-const smoothstep = (a: number, b: number, x: number): number => {
-  const t = clamp01((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
-};
-
-const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
-
 const latticeHash = (x: number, y: number, z: number): number => {
   let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1440662683);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -128,17 +117,6 @@ function valueNoise(x: number, y: number, z: number): number {
   return lerp(plane(iz), plane(iz + 1), uz);
 }
 
-function seeded(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /* ------------------------------------------------------------------------------------------------
  * Textures and materials (cache keys carry the dish name)
  * ---------------------------------------------------------------------------------------------- */
@@ -147,7 +125,7 @@ function seeded(seed: number): () => number {
 function paintRice(ctx: CanvasRenderingContext2D, w: number, h: number, bump: boolean): void {
   ctx.fillStyle = bump ? '#606060' : '#f3eddc';
   ctx.fillRect(0, 0, w, h);
-  const rand = seeded(71);
+  const rand = rng(71);
   const tiled = (x: number, y: number, reach: number, draw: (cx: number, cy: number) => void): void => {
     for (const ox of [-w, 0, w]) {
       for (const oy of [-h, 0, h]) {
@@ -208,7 +186,7 @@ const noriMap = (): THREE.Texture =>
   canvasTexture('tex:onigiri-nori', 256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#0b110b';
     ctx.fillRect(0, 0, w, h);
-    const rand = seeded(13);
+    const rand = rng(13);
     // Fibres: whole sine periods across the width and copies above and below, so the texture tiles.
     for (let i = 0; i < 70; i++) {
       const y = rand() * h, waves = 1 + Math.floor(rand() * 3);
@@ -952,7 +930,7 @@ function takuanX(o: Outline, cy: number): number {
  * ---------------------------------------------------------------------------------------------- */
 
 function matSlats(d: DetailSpec): THREE.BufferGeometry[] {
-  const random = seeded(29);
+  const random = rng(29);
   const top = new THREE.Color('#8f4f26'), hi = new THREE.Color('#e0a362'), edge = new THREE.Color('#4e1d0b'), side = new THREE.Color('#3e1a0a');
   const c = new THREE.Color();
   return Array.from({ length: SLATS }, (_, k) => {

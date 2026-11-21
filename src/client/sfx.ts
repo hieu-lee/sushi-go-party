@@ -19,7 +19,7 @@ export type SfxName =
   | 'gong' | 'fanfare' | 'join' | 'leave' | 'copied' | 'error'
   | 'micOn' | 'micOff' | 'voiceOn' | 'voiceOff' | 'offline' | 'online';
 
-export interface PlayOptions {
+interface PlayOptions {
   /** Seconds before the sound starts. */
   delay?: number;
   /** Volume multiplier. */
@@ -160,40 +160,38 @@ class Voice {
 
 type Recipe = (v: Voice, pitch: number) => void;
 
-const note = (base: number, pitch: number): number => hz(base, pitch);
-
 const RECIPES: Readonly<Record<SfxName, Recipe>> = {
   click: (v, p) => {
-    v.tone({ f: note(1500, p), to: note(1000, p), dur: 0.045, gain: 0.2, type: 'triangle', attack: 0.001 });
+    v.tone({ f: hz(1500, p), to: hz(1000, p), dur: 0.045, gain: 0.2, type: 'triangle', attack: 0.001 });
     v.noise({ dur: 0.02, gain: 0.12, filter: 'highpass', f: 3000, attack: 0.001 });
   },
-  hover: (v, p) => v.tone({ f: note(2300, p), to: note(2100, p), dur: 0.03, gain: 0.05, type: 'triangle', attack: 0.002 }),
+  hover: (v, p) => v.tone({ f: hz(2300, p), to: hz(2100, p), dur: 0.03, gain: 0.05, type: 'triangle', attack: 0.002 }),
   select: (v, p) => {
-    v.knock(note(560, p), 0.3);
-    v.bell(note(1320, p), 0.07, 0.35, 0.02);
+    v.knock(hz(560, p), 0.3);
+    v.bell(hz(1320, p), 0.07, 0.35, 0.02);
   },
-  deselect: (v, p) => v.knock(note(380, p), 0.22),
+  deselect: (v, p) => v.knock(hz(380, p), 0.22),
   confirm: (v, p) => {
-    v.knock(note(520, p), 0.28);
-    v.bell(note(1175, p), 0.16, 0.5, 0.06);
-    v.bell(note(1568, p), 0.15, 0.7, 0.16);
+    v.knock(hz(520, p), 0.28);
+    v.bell(hz(1175, p), 0.16, 0.5, 0.06);
+    v.bell(hz(1568, p), 0.15, 0.7, 0.16);
   },
   prompt: (v, p) => {
-    v.bell(note(880, p), 0.17, 0.6);
-    v.bell(note(1319, p), 0.15, 0.8, 0.13);
+    v.bell(hz(880, p), 0.17, 0.6);
+    v.bell(hz(1319, p), 0.15, 0.8, 0.13);
   },
   open: (v, p) => {
     v.rustle(0, 0.16, 0.07, 3500);
-    v.tone({ f: note(420, p), to: note(640, p), dur: 0.14, gain: 0.1, attack: 0.02 });
+    v.tone({ f: hz(420, p), to: hz(640, p), dur: 0.14, gain: 0.1, attack: 0.02 });
   },
   close: (v, p) => {
     v.rustle(0, 0.13, 0.05, 2800);
-    v.tone({ f: note(560, p), to: note(330, p), dur: 0.12, gain: 0.09, attack: 0.01 });
+    v.tone({ f: hz(560, p), to: hz(330, p), dur: 0.12, gain: 0.09, attack: 0.01 });
   },
   paper: (v, p) => {
-    v.rustle(0, 0.26, 0.11, note(3800, p));
-    v.rustle(0.09, 0.2, 0.07, note(5200, p));
-    v.tone({ f: note(300, p), to: note(220, p), dur: 0.1, gain: 0.05, attack: 0.02, at: 0.18 });
+    v.rustle(0, 0.26, 0.11, hz(3800, p));
+    v.rustle(0.09, 0.2, 0.07, hz(5200, p));
+    v.tone({ f: hz(300, p), to: hz(220, p), dur: 0.1, gain: 0.05, attack: 0.02, at: 0.18 });
   },
   trayOpen: (v) => {
     v.noise({ dur: 0.38, gain: 0.13, filter: 'bandpass', f: 500, to: 2600, q: 1.4, attack: 0.12 });
@@ -207,25 +205,25 @@ const RECIPES: Readonly<Record<SfxName, Recipe>> = {
     v.tone({ f: 2000, to: 1500, dur: 0.06, gain: 0.05, at: 0.27, type: 'triangle' });
   },
   clack: (v, p) => {
-    v.knock(note(900, p), 0.3);
-    v.knock(note(1250, p), 0.2, 0.055);
+    v.knock(hz(900, p), 0.3);
+    v.knock(hz(1250, p), 0.2, 0.055);
   },
   settle: (v, p) => {
-    v.thud(note(240, p), 0.28);
-    v.tone({ f: note(1800, p), to: note(1500, p), dur: 0.035, gain: 0.06, type: 'triangle', at: 0.01 });
+    v.thud(hz(240, p), 0.28);
+    v.tone({ f: hz(1800, p), to: hz(1500, p), dur: 0.035, gain: 0.06, type: 'triangle', at: 0.01 });
   },
   jiggle: (v, p) => {
-    v.thud(note(200, p), 0.2);
-    v.tone({ f: note(330, p), to: note(290, p), dur: 0.26, gain: 0.13, at: 0.03, vibrato: { rate: 26, depth: 38 } });
+    v.thud(hz(200, p), 0.2);
+    v.tone({ f: hz(330, p), to: hz(290, p), dur: 0.26, gain: 0.13, at: 0.03, vibrato: { rate: 26, depth: 38 } });
   },
   steam: (v, p) => {
-    v.thud(note(260, p), 0.16);
+    v.thud(hz(260, p), 0.16);
     v.noise({ dur: 0.6, gain: 0.07, filter: 'highpass', f: 4500, to: 7000, attack: 0.12, at: 0.04 });
     for (let i = 0; i < 3; i += 1)
-      v.tone({ f: note(560 + i * 130, p), to: note(980 + i * 160, p), dur: 0.07, gain: 0.07, at: 0.1 + i * 0.1, attack: 0.005 });
+      v.tone({ f: hz(560 + i * 130, p), to: hz(980 + i * 160, p), dur: 0.07, gain: 0.07, at: 0.1 + i * 0.1, attack: 0.005 });
   },
   grasp: (v, p) => {
-    v.knock(note(1000, p), 0.16);
+    v.knock(hz(1000, p), 0.16);
     v.noise({ at: 0.03, dur: 0.05, gain: 0.05, filter: 'highpass', f: 5000 });
   },
   carry: (v) => {
@@ -243,11 +241,11 @@ const RECIPES: Readonly<Record<SfxName, Recipe>> = {
   },
   reveal: (v, p) => {
     v.noise({ dur: 0.1, gain: 0.1, filter: 'highpass', f: 2500, to: 6500, attack: 0.02 });
-    v.knock(note(700, p), 0.2, 0.05);
+    v.knock(hz(700, p), 0.2, 0.05);
   },
-  ding: (v, p) => v.bell(note(988, p), 0.18, 1.1),
+  ding: (v, p) => v.bell(hz(988, p), 0.18, 1.1),
   ready: (v, p) => {
-    v.tone({ f: note(1100, p), to: note(1500, p), dur: 0.07, gain: 0.07, type: 'triangle' });
+    v.tone({ f: hz(1100, p), to: hz(1500, p), dur: 0.07, gain: 0.07, type: 'triangle' });
   },
   chopsticks: (v) => {
     v.knock(900, 0.28);
@@ -380,7 +378,7 @@ const MIN_GAP: Partial<Record<SfxName, number>> = {
 };
 const DEFAULT_GAP = 25;
 
-/** Draws one sound into `ctx`, starting at `at` seconds (default: now). Returns the nodes' end time. */
+/** Draws one sound into `ctx`, starting at `at` seconds (default: now). */
 export function renderSound(
   ctx: AudioLike,
   out: AudioNode,
@@ -392,7 +390,7 @@ export function renderSound(
   RECIPES[name](voice, options.pitch ?? 0);
 }
 
-export function makeNoise(ctx: AudioLike): AudioBuffer {
+function makeNoise(ctx: AudioLike): AudioBuffer {
   const length = Math.floor(ctx.sampleRate * 1.2);
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
   const data = buffer.getChannelData(0);
@@ -411,9 +409,7 @@ interface Engine {
   noise: AudioBuffer;
 }
 
-/** Connection and error cues must stay audible (and are never cut) while a recovered table is hushed. */
-// Interface, voice and microphone cues answer the player's own controls, never replayed table motion: a hush lets
-// them finish.
+/** Connection, error, interface, voice and microphone cues answer the player, not replayed table motion: a hush lets them finish. */
 const UNHUSHED: ReadonlySet<SfxName> = new Set<SfxName>(['offline', 'online', 'error', 'click', 'open', 'close', 'paper', 'micOn', 'micOff', 'voiceOn', 'voiceOff']);
 
 const STORAGE_KEY = 'sushi-go-sfx-muted';

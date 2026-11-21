@@ -22,15 +22,15 @@ import { sfx } from "./sfx";
  * seat badges, confetti) live in a persistent layer that main.ts never re-renders.
  */
 
-export type ScoreDish = ScoreItem["dish"];
+type ScoreDish = ScoreItem["dish"];
 
 /** A dish as drawn in effects; "flipped" is a face-down takeout card. */
-export interface DishFace {
+interface DishFace {
   readonly type: ScoreDish;
   readonly variant?: number;
 }
 
-export interface TallyToken {
+interface TallyToken {
   readonly dish: ScoreDish;
   readonly variant: number | undefined;
   readonly points: number;
@@ -40,7 +40,7 @@ export interface TallyToken {
   readonly step: number;
 }
 
-export interface TallyRow {
+interface TallyRow {
   readonly id: string;
   readonly name: string;
   /** Seat index in `GameView.players` (avatar color). */
@@ -56,7 +56,7 @@ export interface TallyRow {
   readonly winner: boolean;
 }
 
-export interface TallyStep {
+interface TallyStep {
   readonly dish: ScoreDish;
   readonly variant: number | undefined;
   readonly dessert: boolean;
@@ -64,7 +64,7 @@ export interface TallyStep {
   readonly at: number;
 }
 
-export interface TallyPlan {
+interface TallyPlan {
   readonly final: boolean;
   readonly round: number;
   readonly totalRounds: number;
@@ -106,7 +106,7 @@ export function prefersReducedMotion(): boolean {
 }
 
 /** Signed points for chips: +3, −3, 0. */
-export function signed(points: number): string {
+function signed(points: number): string {
   return points > 0 ? `+${points}` : points < 0 ? `−${-points}` : "0";
 }
 
@@ -267,7 +267,7 @@ export function planTally(game: GameView): TallyPlan | null {
 }
 
 /** Running total shown at `elapsed` ms; exactly `row.final` once the show is over. */
-export function tallyValue(
+function tallyValue(
   plan: TallyPlan,
   row: TallyRow,
   elapsed: number,

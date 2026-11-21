@@ -1,12 +1,9 @@
 import * as THREE from 'three';
 
 /**
- * Shares the vertices of a geometry that are equal bit for bit (every attribute), behind an index. Merged set pieces
- * and dish models carry many such copies: corners split per triangle, seams of lathes and spheres, flat-shaded
- * faces meeting at an edge with the same normal. Every triangle corner keeps exactly the values it had and the
- * triangles keep their order, so the mesh draws the same pixels and measures the same bounds; what goes is the copies,
- * held twice (in memory and on the GPU), and the vertex shading they cost in every pass that draws the mesh (colour
- * and each shadow map). The input is disposed and must not be used again. A geometry this
+ * Shares the vertices of a geometry that are equal bit for bit (every attribute) behind an index. Every triangle
+ * corner keeps exactly its values and triangles keep their order, so the mesh draws identically and measures the same
+ * bounds; only the duplicate vertices (memory, GPU buffers, vertex shading) go. The input is disposed. A geometry this
  * cannot rewrite exactly (interleaved or non-float attributes, morph targets) is returned as it is.
  */
 export function weldVertices(g: THREE.BufferGeometry): THREE.BufferGeometry {

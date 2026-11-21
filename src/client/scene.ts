@@ -23,14 +23,14 @@ import { hashString } from './food-core';
 import { mouseTurn, swipeTurn, type Look } from './look';
 import { buddyProgramKeepers, SeatAvatar, speakerTexture } from './seat-avatar';
 import { createRenderer, halfFloatTargets, pickQuality, PostChain, TONE_MAPPING, type Quality } from './post';
-import { sfx, type SfxName } from './sfx';
+import { sfx } from './sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_HALF, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
   canvasTex, COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, CEILING_Y, createEnvironment, FRONT_Z, nightFill, PALETTE, PERIMETER, PLATTER_WELL_Y, recomputeLatheNormals, RestaurantKit, rng, seigaiha, woodGrain,
 } from './restaurant';
 import {
   ChopstickRig, copyPose, ease, FoodFx, HAND_GAP, lerpPose, makePose, STICK_LEN, STICK_R1, stickRadius, TIP_R1, traitsOf,
-  type DishTraits, type Landing, type StickPose,
+  type DishTraits, type StickPose,
 } from './scene-motion';
 import { FrameGate } from './frame-gate';
 
@@ -266,7 +266,7 @@ const GAZE_CONE = 0.2;
 /** The own tray's extent in its own frame, with room for the dome and a lifted dish: the view centre there is private. */
 const TRAY_PRIVATE = new THREE.Box3(new THREE.Vector3(-TRAY_L / 2 - 0.3, -0.3, -TRAY_D / 2 - 0.3), new THREE.Vector3(TRAY_L / 2 + 0.3, DOME_Y + DOME_RISE + 0.5, TRAY_D / 2 + 0.3));
 
-const damp = (current: number, target: number, lambda: number, dt: number): number => THREE.MathUtils.damp(current, target, lambda, dt);
+const { damp } = THREE.MathUtils;
 
 /* ------------------------------------------------------------------------------------------------
  * Scene objects
@@ -413,8 +413,6 @@ interface Layout {
 }
 
 type LandingOverlay = { top: number; formTop: number; formLeft: number };
-
-const LANDING_SOUND: Readonly<Record<Landing, SfxName>> = { steam: 'steam', jiggle: 'jiggle', settle: 'settle', clack: 'clack' };
 
 export class SushiScene {
   private readonly renderer: THREE.WebGLRenderer;
@@ -1016,8 +1014,7 @@ export class SushiScene {
    * Opaque draw order: three's own (render order, then material, then front to back), except that materials sharing a
    * shader program are drawn one after another. three orders materials by id, i.e. by when they were made, so the
    * food, the room and the seats interleave programs, and every switch sends the lights and the camera to the new
-   * program again: grouped, a seated frame switches programs about 50 times instead of 130, and the scene draw takes a
-   * tenth to a quarter less main-thread time (scripts/bench/scene-draw-order.js). Opaque surfaces are depth-tested and
+   * program again: grouped, a seated frame switches programs about 50 times instead of 130. Opaque surfaces are depth-tested and
    * three's order is no less arbitrary, so nothing may rely on it: only a sample exactly level with two surfaces where
    * they meet can come out the other way (a few isolated pixels per frame).
    */
@@ -1070,7 +1067,6 @@ export class SushiScene {
     let guard = 0;
     while (budget > 0 && this.steps.length > 0 && guard++ < 200) {
       const step = this.steps[0];
-      if (!step) break;
       if (!this.stepStarted && step.expand) {
         this.steps.splice(0, 1, ...step.expand());
         continue;
@@ -1181,7 +1177,6 @@ export class SushiScene {
     mat.material = mat.material.clone();
     mat.material.polygonOffset = true;
     mat.material.polygonOffsetFactor = mat.material.polygonOffsetUnits = -1;
-    mat.name = 'own-mat';
     mat.position.y = MAT_Y;
     this.ownMatUv = Float32Array.from(mat.geometry.getAttribute('uv').array);
     this.scene.add(mat);
@@ -1196,17 +1191,14 @@ export class SushiScene {
 
     // placeOwnPlate scales the ceramic saddle to meet the chopsticks.
     const rest = new THREE.Mesh(this.kit.chopstickRest(), this.kit.mat('stoneware'));
-    rest.name = 'chopstick-rest';
     rest.castShadow = true;
     this.scene.add(rest);
     this.sticks = new ChopstickRig();
-    this.sticks.root.name = 'own-chopsticks';
     this.scene.add(this.sticks.root);
 
     // Teacup and soy dish for atmosphere
     const tea = createFood('tea');
     tea.scale.setScalar(0.62);
-    tea.name = 'own-tea';
     this.scene.add(tea);
     const soyGeo = new THREE.LatheGeometry([
       [0, 0.007], [0.166, 0.007], [0.176, 0], [0.196, 0], [0.208, 0.012], [0.235, 0.018],
@@ -1228,7 +1220,6 @@ export class SushiScene {
     soyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     recomputeLatheNormals(soyGeo);
     const soy = new THREE.Mesh(soyGeo, this.kit.mat('figure'));
-    soy.name = 'own-soy';
     soy.castShadow = soy.receiveShadow = true;
     const pool = new THREE.LatheGeometry([new THREE.Vector2(0.232, 0.043), new THREE.Vector2(0.206, 0.039), new THREE.Vector2(0, 0.038)], 32);
     soy.add(new THREE.Mesh(pool, new THREE.MeshPhysicalMaterial({ color: '#381b0d', roughness: 0.14, clearcoat: 0.8 })));
@@ -1242,7 +1233,6 @@ export class SushiScene {
 
     // Counter fittings left of the plate, on the placemat: hot-water tap at the belt edge, caddy, rolled oshibori.
     const fittings = new THREE.Group();
-    fittings.name = 'own-fittings';
     const b = new Batch();
     const at = (x: number, z: number, yaw = 0): THREE.Matrix4 => new THREE.Matrix4().makeRotationY(yaw).setPosition(x, 0.025, z);
     addHotWaterTap(b, this.kit, at(-2.45, 0.2));
@@ -1251,6 +1241,7 @@ export class SushiScene {
     b.flush(fittings);
     fittings.position.y = COUNTER_Y;
     this.scene.add(fittings);
+    this.ownProps = { mat, fittings, rest, tea, soy };
     this.ownSetting.push([this.ownPlate, true], [mat, true], [fittings, true], [rest, false], [this.sticks.root, false], [tea, false], [soy, false]);
   }
 
@@ -1293,7 +1284,9 @@ export class SushiScene {
     shell.scale.set(w, Math.max(0.001, next), w * depth);
   }
 
-  private ownMatUv: Float32Array | null = null;
+  private ownMatUv!: Float32Array;
+  /** What the own seat places around the platter (see placeOwnPlate). */
+  private ownProps!: { mat: THREE.Mesh; fittings: THREE.Object3D; rest: THREE.Mesh; tea: THREE.Object3D; soy: THREE.Object3D };
   private readonly footprints = new Map<string, { minX: number; maxX: number; minZ: number; maxZ: number }>();
 
   /** Exact plan extents of the current own platter (its rim included) rotated by `yaw`, centre-relative. */
@@ -1398,39 +1391,25 @@ export class SushiScene {
     matFront = Math.min(matFront, counterFront - 0.01);
     const onMat = (z: number, r: number): boolean => seated && z - r >= matBack && z + r <= matFront;
 
-    const mat = this.scene.getObjectByName('own-mat');
-    if (mat instanceof THREE.Mesh) {
-      const scaleZ = (matFront - matBack) / OWN_MAT_DEPTH;
-      mat.position.set(0, MAT_Y, (matBack + matFront) / 2);
-      mat.scale.z = scaleZ;
-      // Keep the woven slats at their printed density on a longer mat.
-      const uv = mat.geometry.getAttribute('uv');
-      if (this.ownMatUv) for (let i = 0; i < uv.count; i++) uv.setY(i, (this.ownMatUv[i * 2 + 1] ?? 0) * scaleZ);
-      uv.needsUpdate = true;
-    }
-    const fittings = this.scene.getObjectByName('own-fittings');
-    if (fittings) {
-      fittings.position.z = matBack - 0.045;
-    }
-    const rest = this.scene.getObjectByName('chopstick-rest');
-    if (rest) {
-      const base = onMat(restZ, REST_HALF_Z) ? MAT_TOP : COUNTER_Y;
-      rest.position.set(restX, base, restZ);
-      rest.rotation.y = Math.atan2(-dir.z, dir.x); // local x follows the chopsticks
-      rest.scale.set(1, (stickBottom - base - REST_GAP) / this.kit.restSupport(), 1);
-    }
-    const tea = this.scene.getObjectByName('own-tea');
-    if (tea) {
-      const teaZ = L.restAt.z - 0.5;
-      const teaX = Math.max(L.restAt.x + 0.9, plateRight + TEA_R + 0.06);
-      tea.position.set(teaX, onMat(teaZ, TEA_R) ? MAT_TOP : COUNTER_Y, teaZ);
-    }
-    const soy = this.scene.getObjectByName('own-soy');
-    if (soy) {
-      // Keep clear of a rest that slid towards the soy dish.
-      const soyX = soyZ - SOY_R < restZ + REST_HALF_Z ? Math.max(restAt.x + 0.25, restX + REST_HALF_X + SOY_R) : restAt.x + 0.25;
-      soy.position.set(soyX, onMat(soyZ, SOY_R) ? MAT_TOP : COUNTER_Y, soyZ);
-    }
+    const { mat, fittings, rest, tea, soy } = this.ownProps;
+    const scaleZ = (matFront - matBack) / OWN_MAT_DEPTH;
+    mat.position.set(0, MAT_Y, (matBack + matFront) / 2);
+    mat.scale.z = scaleZ;
+    // Keep the woven slats at their printed density on a longer mat.
+    const uv = mat.geometry.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setY(i, this.ownMatUv[i * 2 + 1] * scaleZ);
+    uv.needsUpdate = true;
+    fittings.position.z = matBack - 0.045;
+    const restBase = onMat(restZ, REST_HALF_Z) ? MAT_TOP : COUNTER_Y;
+    rest.position.set(restX, restBase, restZ);
+    rest.rotation.y = Math.atan2(-dir.z, dir.x); // local x follows the chopsticks
+    rest.scale.set(1, (stickBottom - restBase - REST_GAP) / this.kit.restSupport(), 1);
+    const teaZ = L.restAt.z - 0.5;
+    const teaX = Math.max(L.restAt.x + 0.9, plateRight + TEA_R + 0.06);
+    tea.position.set(teaX, onMat(teaZ, TEA_R) ? MAT_TOP : COUNTER_Y, teaZ);
+    // Keep clear of a rest that slid towards the soy dish.
+    const soyX = soyZ - SOY_R < restZ + REST_HALF_Z ? Math.max(restAt.x + 0.25, restX + REST_HALF_X + SOY_R) : restAt.x + 0.25;
+    soy.position.set(soyX, onMat(soyZ, SOY_R) ? MAT_TOP : COUNTER_Y, soyZ);
     // The landing's size for the hero; seated, a hero still fading out keeps the size it left with (a rotation then would
     // pop it).
     if (this.heroDisplay && !seated) {
@@ -2480,7 +2459,7 @@ export class SushiScene {
       for (const o of foodOutlines(d.visual.type, d.visual.variant, { detail: d.visual.detail }, DOME_SLICES)) {
         const h = unit * (o.y - b.min.y);
         for (let k = 0; k < OUTLINE_STEPS; k++) {
-          const x = o.points[k * 2] ?? NaN, z = o.points[k * 2 + 1] ?? NaN;
+          const x = o.points[k * 2], z = o.points[k * 2 + 1];
           if (Number.isNaN(x) || Number.isNaN(z)) continue;
           const r = room(x, z);
           if (h > r) fit = Math.min(fit, Math.max(0.5, r / h));
@@ -2884,9 +2863,7 @@ export class SushiScene {
   private readonly tmpM = new THREE.Matrix4();
   private readonly tmpQ = new THREE.Quaternion();
   private readonly tmpV = new THREE.Vector3();
-  private readonly tmpW = new THREE.Vector3();
   private readonly tmpS = new THREE.Vector3(1, 1, 1);
-  private readonly yAxis = new THREE.Vector3(0, 1, 0);
 
   private updateBelt(dt: number, ambient: number): void {
     const idle = this.idle();
@@ -2895,7 +2872,7 @@ export class SushiScene {
       this.slatOffset = this.beltOffset;
       for (let i = 0; i < this.slatCount; i++) {
         const p = pathAt(i * (PERIMETER / this.slatCount) + this.beltOffset);
-        this.tmpQ.setFromAxisAngle(this.yAxis, p.yaw);
+        this.tmpQ.setFromAxisAngle(AXIS_Y, p.yaw);
         this.tmpV.set(p.x, BELT_Y, p.z);
         this.tmpM.compose(this.tmpV, this.tmpQ, this.tmpS);
         this.slats.setMatrixAt(i, this.tmpM);
@@ -2951,10 +2928,14 @@ export class SushiScene {
   }
 
   private steamFrom(d: Dish, alive: () => boolean): void {
-    const b = d.bounds;
-    const liquid = b.min.y + (b.max.y - b.min.y) * (d.traits.liquid ?? 0.9);
-    const radius = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+    const { liquid, radius } = this.liquidOf(d);
     this.fx.steam(d.food, liquid, radius, alive);
+  }
+
+  /** Liquid surface height (model space) and half the narrower side of a dish's bounds. */
+  private liquidOf(d: Dish): { liquid: number; radius: number } {
+    const b = d.bounds;
+    return { liquid: b.min.y + (b.max.y - b.min.y) * (d.traits.liquid ?? 0.9), radius: Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2 };
   }
 
   /**
@@ -2974,11 +2955,9 @@ export class SushiScene {
   private land(d: Dish): void {
     d.impact = 0;
     if (!this.fxVisible(d)) return;
-    sfx.play(LANDING_SOUND[d.traits.landing], { pitch: (Math.random() - 0.5) * 2 });
+    sfx.play(d.traits.landing, { pitch: (Math.random() - 0.5) * 2 });
     if (d.traits.landing !== 'steam' || this.reducedMotion.matches) return;
-    const b = d.bounds;
-    const liquid = b.min.y + (b.max.y - b.min.y) * (d.traits.liquid ?? 0.9);
-    const radius = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+    const { liquid, radius } = this.liquidOf(d);
     const alive = (): boolean => this.fxVisible(d);
     this.fx.ripple(d.food, liquid + 0.004, radius * 0.78, alive);
     this.fx.steam(d.food, liquid, radius, alive);
@@ -3112,11 +3091,10 @@ export class SushiScene {
   private gripPose(d: Dish, open: boolean, raise: number, out: StickPose): StickPose {
     const food = d.food;
     food.updateWorldMatrix(true, false);
-    const b = d.bounds;
     const s = food.getWorldScale(this.gripS).x;
     const e = food.matrixWorld.elements;
-    const ex = this.gripX.set(e[0] ?? 1, 0, e[2] ?? 0).normalize();
-    const ez = this.gripZ.set(e[8] ?? 0, 0, e[10] ?? 1).normalize();
+    const ex = this.gripX.set(e[0], 0, e[2]).normalize();
+    const ez = this.gripZ.set(e[8], 0, e[10]).normalize();
     const grip = d.traits.grip;
     // Grip through the centre of the model's slice at the grip height; its outline says where the surface is. Further
     // slices up to the top, and down to 15% of the model's height below the grip (where the sticks' undersides reach),
@@ -3169,7 +3147,7 @@ export class SushiScene {
         const n = this.gripN.set(hand.z * side, 0, -hand.x * side);
         const k = ((Math.atan2(n.dot(ez), n.dot(ex)) / (Math.PI * 2)) * OUTLINE_STEPS + OUTLINE_STEPS) % OUTLINE_STEPS;
         const i = Math.floor(k);
-        return THREE.MathUtils.lerp(outline.radius[i % OUTLINE_STEPS] ?? 0, outline.radius[(i + 1) % OUTLINE_STEPS] ?? 0, k - i) * s - (wall + room) / 2;
+        return THREE.MathUtils.lerp(outline.radius[i % OUTLINE_STEPS], outline.radius[(i + 1) % OUTLINE_STEPS], k - i) * s - (wall + room) / 2;
       };
       let plan = d.gripPlan?.mode === 'rim' ? d.gripPlan : null;
       if (!plan) {
@@ -3186,7 +3164,7 @@ export class SushiScene {
         }
         d.gripPlan = plan;
       }
-      const { side, room } = plan ?? { side: 1, room: RIM_ROOMS[0] ?? 0 };
+      const { side, room } = plan ?? { side: 1, room: RIM_ROOMS[0] };
       const at = wallAt(side, room);
       out.axis.copy(this.gripN);
       out.tip.copy(centre).addScaledVector(out.axis, at);
@@ -3196,7 +3174,7 @@ export class SushiScene {
     }
     // Steeper where needed to clear every other dish the sticks pass over on the way.
     const elevation = this.stickElevation(Math.max(slope, this.obstacleSlope(d, out.tip, out.gap, hand)));
-    out.back.copy(hand).multiplyScalar(Math.cos(elevation)).addScaledVector(this.yAxis, Math.sin(elevation)).normalize();
+    out.back.copy(hand).multiplyScalar(Math.cos(elevation)).addScaledVector(AXIS_Y, Math.sin(elevation)).normalize();
     out.handGap = HAND_GAP;
     return out;
   }
@@ -3217,7 +3195,7 @@ export class SushiScene {
       const above = (o.y - base.y) * s - raise;
       for (const pts of [o.points, o.inner]) {
         for (let k = 0; k < OUTLINE_STEPS; k++) {
-          const px = (pts[k * 2] ?? NaN) - base.x, pz = (pts[k * 2 + 1] ?? NaN) - base.z;
+          const px = pts[k * 2] - base.x, pz = pts[k * 2 + 1] - base.z;
           if (Number.isNaN(px) || Number.isNaN(pz)) continue;
           const wx = (ex.x * px + ez.x * pz) * s, wz = (ex.z * px + ez.z * pz) * s;
           const u = wx * hand.x + wz * hand.z;
@@ -3255,7 +3233,7 @@ export class SushiScene {
       let prevU = NaN, prevW = NaN;
       for (let k = 0; k <= OUTLINE_STEPS; k++) {
         const j = k % OUTLINE_STEPS;
-        const px = (o.points[j * 2] ?? NaN) - base.x, pz = (o.points[j * 2 + 1] ?? NaN) - base.z;
+        const px = o.points[j * 2] - base.x, pz = o.points[j * 2 + 1] - base.z;
         const wx = (ex.x * px + ez.x * pz) * s, wz = (ex.z * px + ez.z * pz) * s;
         const u = wx * hand.x + wz * hand.z, w = wx * axis.x + wz * axis.z;
         if (k < OUTLINE_STEPS && u >= 0) c.push(u, w, above);
@@ -3270,7 +3248,7 @@ export class SushiScene {
       const closing = (plus + minus) / 2 + TIP_R1 - HAND_GAP;
       let p = 0, m = 0;
       for (let i = 0; i < c.length; i += 3) {
-        const along = c[i] ?? 0, w = c[i + 1] ?? 0, above = c[i + 2] ?? 0;
+        const along = c[i], w = c[i + 1], above = c[i + 2];
         // The stick's round section where it passes that point: none if it passes under it (an overhang) or over it.
         const r = stickRadius(along / cos), dy = rise * along - above;
         if (Math.abs(dy) >= r) continue;
@@ -3297,11 +3275,11 @@ export class SushiScene {
       const oe = o.matrixWorld.elements;
       const os = o.getWorldScale(this.gripS).x;
       const r = (Math.max(other.bounds.max.x - other.bounds.min.x, other.bounds.max.z - other.bounds.min.z) / 2) * os;
-      const dx = (oe[12] ?? 0) - tip.x, dz = (oe[14] ?? 0) - tip.z;
+      const dx = oe[12] - tip.x, dz = oe[14] - tip.z;
       const along = dx * hand.x + dz * hand.z;
       const side = Math.abs(dx * hand.z - dz * hand.x);
       if (along <= 0 || side > r + gap + STICK_R1) continue;
-      const top = (oe[13] ?? 0) + other.bounds.max.y * os + STICK_R1 + 0.02;
+      const top = oe[13] + other.bounds.max.y * os + STICK_R1 + 0.02;
       slope = Math.max(slope, (top - tip.y) / Math.max(0.05, along - r));
     }
     return slope;
@@ -3340,9 +3318,9 @@ export class SushiScene {
   /** Where the hand holding the sticks is: low and right, just in front of the camera. */
   private handPoint(): THREE.Vector3 {
     const m = this.seatCamera.elements;
-    const right = this.handR3.set(m[0] ?? 1, m[1] ?? 0, m[2] ?? 0);
-    const up = this.handU3.set(m[4] ?? 0, m[5] ?? 1, m[6] ?? 0);
-    const back = this.handB3.set(m[8] ?? 0, m[9] ?? 0, m[10] ?? 1);
+    const right = this.handR3.set(m[0], m[1], m[2]);
+    const up = this.handU3.set(m[4], m[5], m[6]);
+    const back = this.handB3.set(m[8], m[9], m[10]);
     return this.handP3.copy(this.camPos).addScaledVector(right, HAND_OFFSET.x).addScaledVector(up, HAND_OFFSET.y).addScaledVector(back, -HAND_OFFSET.z);
   }
 
@@ -3466,7 +3444,7 @@ export class SushiScene {
     }
     let same = n === this.heldKeyLength && refs.length === this.heldRefs.length;
     for (let i = 0; same && i < refs.length; i++) same = refs[i] === this.heldRefs[i];
-    for (let i = 0; same && i < n; i++) same = Math.abs((this.heldNext[i] ?? 0) - (this.heldKey[i] ?? 0)) <= GRIP_STILL;
+    for (let i = 0; same && i < n; i++) same = Math.abs(this.heldNext[i] - this.heldKey[i]) <= GRIP_STILL;
     if (same) {
       copyPose(this.stickGoal, this.heldPose);
       return;

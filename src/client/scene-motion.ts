@@ -24,7 +24,7 @@ export const ease = {
  * hand. `at` is the grip height as a fraction of the model height (from its lowest point); for `rim` it sits just under
  * the rim, so the sticks only need to tilt a little to clear the lip.
  */
-export interface Grip {
+interface Grip {
   mode: 'pinch' | 'rim';
   at: number;
 }
@@ -83,9 +83,9 @@ export function traitsOf(type: string): DishTraits {
  * ---------------------------------------------------------------------------------------------- */
 
 export const STICK_LEN = 2.2;
-export const STICK_R0 = 0.014;
+const STICK_R0 = 0.014;
 export const STICK_R1 = 0.03;
-export const TIP_LEN = 0.3;
+const TIP_LEN = 0.3;
 export const TIP_R1 = 0.019;
 /** Half the spread of a closed pair at the hand end. */
 export const HAND_GAP = 0.022;
@@ -216,8 +216,7 @@ export class FoodFx {
     let w = this.wisps.find((x) => x.anchor === null);
     if (!w) {
       if (this.wisps.length >= WISPS) {
-        const oldest = this.wisps.reduce((a, b) => (a.age / a.life > b.age / b.life ? a : b));
-        w = oldest;
+        w = this.wisps.reduce((a, b) => (a.age / a.life > b.age / b.life ? a : b));
       } else {
         const tex = this.wispTexture();
         const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0, color: '#fffaf2', fog: true, toneMapped: false });
@@ -267,7 +266,7 @@ export class FoodFx {
   }
 
   /** Steam from the liquid surface of a bowl. `anchor` is the dish model; `top` its liquid height in anchor space. */
-  steam(anchor: THREE.Object3D, top: number, radius: number, alive: () => boolean, scale = 1): void {
+  steam(anchor: THREE.Object3D, top: number, radius: number, alive: () => boolean): void {
     for (let i = 0; i < 3; i++) {
       const w = this.wisp();
       const a = i * 2.1 + Math.random();
@@ -275,7 +274,7 @@ export class FoodFx {
       w.offset.set(Math.cos(a) * radius * 0.35, top, Math.sin(a) * radius * 0.35);
       w.age = -i * 0.28;
       w.life = 1.7 + Math.random() * 0.4;
-      w.size = scale * (0.75 + Math.random() * 0.3);
+      w.size = 0.75 + Math.random() * 0.3;
       w.phase = Math.random() * 6;
       w.alive = alive;
     }

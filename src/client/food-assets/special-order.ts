@@ -4,16 +4,13 @@
  * green D-shaped smile, and a soft pink blush with a small white glint on each cheek. The card's rainbow background is
  * kept as eight nested bands on a wall that stands on the saucer floor and wraps round the back of the cloche, so from
  * the front and the card's raised view the bands ring the dome, with the knob in front of the inner bands, as on the
- * card. The card has no variants, so every
- * variant value builds this model.
+ * card. The card has no variants, so every variant value builds this model.
  */
 import * as THREE from 'three';
 import { cached, canvasTexture, glaze, noShadow } from '../food-core';
-import type { FoodDetail, Recipe } from '../food-core';
+import type { FoodDetail, Point2, Recipe } from '../food-core';
 
 /** A profile point: radius, height. */
-type Point2 = readonly [number, number];
-
 /** A profile point with its vertex colour: radius, height, colour. */
 type ColoredPoint = readonly [number, number, string];
 

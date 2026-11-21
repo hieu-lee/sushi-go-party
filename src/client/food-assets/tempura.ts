@@ -5,31 +5,11 @@
  * eyes, raised brows and a white toothy mouth; the right one smiles with its eyes closed.
  */
 import * as THREE from 'three';
-import { M, canvasTexture, glaze, noShadow, noise3, std } from '../food-core';
+import { M, canvasTexture, glaze, noShadow, noise3, std, smoothstep, rng, clamp01 } from '../food-core';
 import type { Builder, Recipe, V3 } from '../food-core';
 
-const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = clamp01((x - e0) / (e1 - e0));
-  return t * t * (3 - 2 * t);
-};
-
-/** Seeded generator, so high and low detail share the same batter lumps and silhouette. */
-function seeded(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), s | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/* ---------------------------------------------------------------------------------------------
- * Basket: profile from the underside centre, up the outer wall, over the rim bead, down the inner
- * wall and across the floor. UV v follows arc length so the texture bands land on each region.
- * ------------------------------------------------------------------------------------------- */
+// Basket: profile from the underside centre, up the outer wall, over the rim bead, down the inner
+// wall and across the floor. UV v follows arc length so the texture bands land on each region.
 
 const BASKET: readonly (readonly [number, number])[] = [
   [0, 0], [0.3, 0], [0.345, 0.004], [0.38, 0.016],
@@ -139,12 +119,10 @@ function basket(b: Builder, high: boolean): void {
   b.add(geometry, std('tempura-basket', '#ffffff', 0.72, { map: basketTexture() }));
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Paper: a square sheet that rests on the basket floor, sags along its edges, spans the steep
- * inner wall in a straight stiff cone, bridges the rim with its corners, droops over the front and
- * stands up at the back. Every piece of that profile is convex or straight where it meets the
- * basket, so even the coarse low-detail grid never dips into the wall or the rim bead.
- * ------------------------------------------------------------------------------------------- */
+// Paper: a square sheet that rests on the basket floor, sags along its edges, spans the steep
+// inner wall in a straight stiff cone, bridges the rim with its corners, droops over the front and
+// stands up at the back. Every piece of that profile is convex or straight where it meets the
+// basket, so even the coarse low-detail grid never dips into the wall or the rim bead.
 
 const PAPER_HALF = 0.352;
 const PAPER_LIFT = 0.004;
@@ -162,7 +140,7 @@ function paperY(x: number, z: number): number {
     return floor + ((RIM_TOP - floor) * (r - SAG_R)) / (RIM_CREST_R - SAG_R);
   }
   if (r <= RIM_OUTER) return RIM_TOP;
-  const back = smooth(0.1, -0.2, z);
+  const back = smoothstep(0.1, -0.2, z);
   return RIM_TOP + (r - RIM_OUTER) * (1.5 * back - 1.25 * (1 - back));
 }
 
@@ -186,7 +164,7 @@ const paperTexture = (): THREE.Texture =>
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) diamond((i + 0.5) * cell, (j + 0.5) * cell, cell * 0.33);
     ctx.globalAlpha = 0.6;
     for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) diamond(i * cell, j * cell, cell * 0.11);
-    const r = seeded(17);
+    const r = rng(17);
     ctx.lineWidth = 1;
     for (let i = 0; i < 700; i++) {
       ctx.strokeStyle = r() > 0.5 ? '#cfd3ad' : '#fafbef';
@@ -206,18 +184,16 @@ function paper(b: Builder, high: boolean): void {
   const pos = geometry.getAttribute('position');
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
-    const inside = 1 - smooth(SAG_R - 0.03, SAG_R, Math.hypot(x, z));
+    const inside = 1 - smoothstep(SAG_R - 0.03, SAG_R, Math.hypot(x, z));
     pos.setY(i, paperY(x, z) + inside * 0.0024 * (noise3(x * 13 + 3, 1.7, z * 13) - 0.5));
   }
   geometry.computeVertexNormals();
   b.add(geometry, std('tempura-paper', '#ffffff', 0.88, { map: paperTexture(), side: THREE.DoubleSide }));
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Shrimp body: a closed, gently arched surface of revolution around a spine in local x (head tip at
- * x = 0, tail end at x = length), displaced outward by overlapping rounded batter lumps. Face decals
- * are mapped onto the same analytic surface, so they hug the batter without floating or cutting in.
- * ------------------------------------------------------------------------------------------- */
+// Shrimp body: a closed, gently arched surface of revolution around a spine in local x (head tip at
+// x = 0, tail end at x = length), displaced outward by overlapping rounded batter lumps. Face decals
+// are mapped onto the same analytic surface, so they hug the batter without floating or cutting in.
 
 const HEAD_R = 0.134;
 const TAIL_R = 0.04;
@@ -242,7 +218,7 @@ class ShrimpBody {
   private readonly normal = new THREE.Vector3();
 
   constructor(readonly length: number, readonly arch: number, readonly faceS: number, seed: number) {
-    const random = seeded(seed);
+    const random = rng(seed);
     for (let k = 0; k < 190; k++) {
       let s = random();
       while (random() > this.radius(s) / HEAD_R) s = random();
@@ -297,8 +273,8 @@ class ShrimpBody {
     }
     const crisp = 0.0035 * (noise3(p.x * 70, p.y * 70, p.z * 70) - 0.5);
     // No lumps under the face: the plain body there is convex, so the rendered mesh stays below the decals.
-    const face = smooth(0.115, 0.16, p.distanceTo(this.faceCenter));
-    return (best + crisp) * face * (0.75 + 0.25 * smooth(0.98, 0.8, s));
+    const face = smoothstep(0.115, 0.16, p.distanceTo(this.faceCenter));
+    return (best + crisp) * face * (0.75 + 0.25 * smoothstep(0.98, 0.8, s));
   }
 
   /** Writes the batter surface point, lifted by `lift` along the normal, and returns the lump height there. */
@@ -379,15 +355,13 @@ const BATTER = {
 
 function batterColor(height: number, p: THREE.Vector3, s: number, out: THREE.Color): THREE.Color {
   const crest = clamp01(height / 0.022);
-  out.copy(BATTER.deep).lerp(BATTER.base, smooth(0, 0.25, crest)).lerp(BATTER.light, smooth(0.5, 1, crest) * 0.75);
+  out.copy(BATTER.deep).lerp(BATTER.base, smoothstep(0, 0.25, crest)).lerp(BATTER.light, smoothstep(0.5, 1, crest) * 0.75);
   const fleck = noise3(p.x * 90 + 7, p.y * 90, p.z * 90);
   if (fleck > 0.72) out.lerp(BATTER.crumb, Math.min(1, (fleck - 0.72) * 2.5));
-  return out.lerp(BATTER.shell, smooth(0.86, 1, s) * 0.45);
+  return out.lerp(BATTER.shell, smoothstep(0.86, 1, s) * 0.45);
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Face decals, laid out in face units: u to the viewer's right, v up the body toward the tail.
- * ------------------------------------------------------------------------------------------- */
+// Face decals, laid out in face units: u to the viewer's right, v up the body toward the tail.
 
 type FaceMood = 'grin' | 'content';
 
@@ -520,9 +494,7 @@ function face(b: Builder, body: ShrimpBody, mood: FaceMood, parent: THREE.Object
   }
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Tail fan: two glossy red-orange lobes in a V, rising from the batter's end.
- * ------------------------------------------------------------------------------------------- */
+// Tail fan: two glossy red-orange lobes in a V, rising from the batter's end.
 
 const TAIL = { edge: new THREE.Color('#a02006'), base: new THREE.Color('#e0440a'), light: new THREE.Color('#f86a1c') } as const;
 
@@ -538,7 +510,7 @@ function lobeGeometry(high: boolean, length: number, width: number, thick: numbe
     const y = pos.getY(i), z = pos.getZ(i);
     pos.setXYZ(i, s * length, y * (thick / 2) * shape + cup * z * z * Math.sin(Math.PI * s), z * (width / 2) * shape);
     const center = 1 - Math.min(1, Math.abs(z) / 0.9);
-    c.copy(TAIL.edge).lerp(TAIL.base, smooth(0, 0.5, center)).lerp(TAIL.light, smooth(0.55, 1, center) * (y > 0 ? 0.6 : 0.2));
+    c.copy(TAIL.edge).lerp(TAIL.base, smoothstep(0, 0.5, center)).lerp(TAIL.light, smoothstep(0.55, 1, center) * (y > 0 ? 0.6 : 0.2));
     colors.push(c.r, c.g, c.b);
   }
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -569,9 +541,7 @@ function tail(b: Builder, body: ShrimpBody, parent: THREE.Object3D, high: boolea
   }
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Assembly
- * ------------------------------------------------------------------------------------------- */
+// Assembly
 
 interface ShrimpSpec {
   readonly tip: V3;

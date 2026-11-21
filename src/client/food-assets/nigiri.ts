@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { NIGIRI_VARIANTS } from '../../game/catalog';
-import { Builder, M, Recipe, canvasTexture, glaze, hashString, noShadow, noise3, std } from '../food-core';
+import { Builder, canvasTexture, glaze, hashString, lerp, M, noise3, noShadow, Recipe, std } from '../food-core';
 
 type NigiriKind = keyof typeof NIGIRI_VARIANTS;
 
@@ -18,8 +18,6 @@ const kindOf = (variant: number | undefined): NigiriKind =>
   Object.keys(NIGIRI_VARIANTS).filter(isNigiriKind).find((kind) => NIGIRI_VARIANTS[kind] === variant) ?? 'salmon';
 
 const sgnPow = (v: number, e: number): number => Math.sign(v) * Math.pow(Math.abs(v), e);
-
-const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
 /* ---------------------------------------------------------------------------------------------
  * Materials and textures (cache keys carry the dish name)

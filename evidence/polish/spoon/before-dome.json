@@ -1,5 +1,0 @@
-{
-  "note": "check.html?only=dome run against the previous recipe (git HEAD before this change): largest height of any vertex above the closed hand-tray dome over hands of 1 to 10 cards. Negative means the model stays below the dome.",
-  "high": { "poke": -0.1811, "hand": 9, "slot": [1.14, -0.35] },
-  "low": { "poke": -0.1811, "hand": 9, "slot": [1.14, -0.35] }
-}

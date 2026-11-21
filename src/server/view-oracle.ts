@@ -85,7 +85,6 @@ export function expectedChoice(state: GameState, seatId: string): unknown {
   }
 }
 
-
 const PLAYS = ['pick', 'chopsticks', 'spoon', 'menu'];
 const CARD = /^c\d+$/;
 
@@ -179,6 +178,9 @@ export function assertClientIsClean(client: Client): void {
   for (const ack of client.joined) {
     assert.deepEqual(Object.keys(ack).sort(), ['code', 'iceServers', 'ok', 'selfId', 'token', 'view'], `${client.selfId}: unexpected fields in a join acknowledgement`);
     assert.deepEqual(ack.iceServers, [{ urls: ['stun:stun.l.google.com:19302'] }]);
+    assert.match(ack.token, /^[A-Za-z0-9_-]{43}$/, `${client.selfId}: the acknowledged token is not a plain 32-byte token`);
+    assert.match(ack.code, /^[A-HJKMNP-Z2-9]{5}$/);
+    assert.match(ack.selfId, /^p[0-9a-f]{10}$/);
   }
   for (const { event, res } of client.accepted) {
     assert.deepEqual(res, event === 'room:leave' ? { ok: true, seatKept: (res as { seatKept?: boolean }).seatKept } : { ok: true }, `${client.selfId}: ${event} was answered with more than it should`);
@@ -191,11 +193,6 @@ export function assertClientIsClean(client: Client): void {
   for (const failure of client.failures) {
     assert.deepEqual(Object.keys(failure).sort(), ['code', 'error', 'ok'], `${client.selfId}: unexpected fields in a refusal`);
     assert.ok(isKnownError(failure.error), `${client.selfId}: an error answer is not one of the server's messages: ${failure.error.slice(0, 120)}`);
-  }
-  for (const ack of client.joined) {
-    assert.match(ack.token, /^[A-Za-z0-9_-]{43}$/, `${client.selfId}: the acknowledged token is not a plain 32-byte token`);
-    assert.match(ack.code, /^[A-HJKMNP-Z2-9]{5}$/);
-    assert.match(ack.selfId, /^p[0-9a-f]{10}$/);
   }
   [...client.joined.map((ack) => ack.view), ...client.views].forEach((room, index) => {
     const label = `${room.selfId} view #${index} (revision ${room.revision})`;

@@ -34,7 +34,7 @@ validateMenu(menu: Menu, playerCount: number): string | null   // null = playabl
 * Seating = `players` array order. Hands pass to the next index every turn of every round ("left"). Keep that order
   stable (room seat order); the host does `nextRound` explicitly after `phase === 'round-end'`.
 * Extra exports: `PRESET_MENUS: {id,name,tagline,players:{min,max},menu}[]` (8 official menus in rulebook order),
-  `presetsForPlayerCount(n)`, `DEFAULT_MENU` (My First Meal, valid for 2-8), `DISHES`, `handSizeFor`, `dessertsForRound`,
+  `DEFAULT_MENU` (My First Meal, valid for 2-8), `DISHES`, `handSizeFor`, `dessertsForRound`,
   `GameRuleError`, `actionSchema`.
 
 ### Menu
@@ -163,9 +163,9 @@ instantly inside the `act` that completed it. After the last card of a round `ph
 
 ## Validation
 
-`pnpm test:rules` (`tsx --test src/game/*.test.ts`): 122 tests, 0 failures after parent review corrections and public bonus-call coverage. `pnpm check` (tsc) clean for `src/game`.
+`pnpm test:rules` (`tsx --test src/game/*.test.ts`): 0 failures. `pnpm check` (tsc) clean for `src/game`.
 
-* `setup.test.ts` menus (8 presets exact, all player-count limits), dealing per table size, hidden info, payload validation.
+* `setup.test.ts` menus (preset player-count limits), dealing per table size, hidden info, payload validation.
 * `scoring.test.ts` every dish scoring with the rulebook's own examples as literal expected values.
 * `turns.test.ts` simultaneous reveal/pass, wasabi, chopsticks, spoon (variant choice, order of search, discard), menu, takeout box,
   special order (every clarification).
@@ -183,4 +183,4 @@ instantly inside the `act` that completed it. After the last card of a round `ph
 
 ## Parent review corrections
 
-Three independent Codex reviews found that the older PDF omitted later clarifications. The revised publisher PDF (https://m.media-amazon.com/images/I/B1lSYxH1W1L.pdf) is saved alongside it. The engine now permits one bonus action card total per player per turn and counts flipped Takeout cards as one separate color for Tea and Soy Sauce. Two-player tied Temaki/Pudding leaders receive the full award with no fewest penalty. Temaki scoring receives the selected roll family so this award never appears in games without Temaki. Regression checks fail on the original rules snapshot; see evidence/review-regressions-red.txt.
+Three independent Codex reviews found that the older PDF omitted later clarifications. The revised publisher PDF is at https://m.media-amazon.com/images/I/B1lSYxH1W1L.pdf; its text is in `references/official-rules-revised.txt`. The engine now permits one bonus action card total per player per turn and counts flipped Takeout cards as one separate color for Tea and Soy Sauce. Two-player tied Temaki/Pudding leaders receive the full award with no fewest penalty. Temaki scoring receives the selected roll family so this award never appears in games without Temaki. Regression checks fail on the original rules snapshot.

@@ -39,26 +39,24 @@ button,
 input,
 select {
   font: inherit;
+  outline-offset: 5px;
 }
 button {
   cursor: pointer;
+  border: 0;
+  transition:
+    transform 0.22s,
+    background 0.22s,
+    box-shadow 0.22s;
 }
 button:disabled {
   cursor: default;
   opacity: 0.45;
 }
-button,
-input,
-select {
-  outline-offset: 5px;
-}
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
   outline: 3px solid var(--coral);
-}
-button {
-  border: 0;
 }
 button svg {
   width: 20px;
@@ -67,6 +65,10 @@ button svg {
   stroke-width: 1.6;
 }
 svg {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  flex-shrink: 0;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
@@ -178,12 +180,6 @@ svg {
 .interactive {
   pointer-events: auto;
 }
-button {
-  transition:
-    transform 0.22s,
-    background 0.22s,
-    box-shadow 0.22s;
-}
 button:active:not(:disabled) {
   transform: scale(0.96);
 }
@@ -264,19 +260,19 @@ button:active:not(:disabled) {
   font-weight: 700;
 }
 .eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 10px;
-  letter-spacing: 2.7px;
+  display: block;
+  font-size: 9px;
+  letter-spacing: 1.8px;
   font-weight: 700;
   text-transform: uppercase;
+  color: #55614f;
 }
 .hero-copy {
   position: absolute;
   left: 6%;
   top: 24%;
-  max-width: 475px;
+  width: 42vw;
+  max-width: 590px;
   pointer-events: none;
 }
 .hero-copy h1 {
@@ -290,6 +286,7 @@ button:active:not(:disabled) {
 .hero-copy h1 em {
   font-style: normal;
   color: var(--coral);
+  white-space: nowrap;
 }
 /* The room behind is lantern-lit at night: a soft paper glow keeps the green and coral lettering legible over it. */
 .wordmark,
@@ -503,7 +500,8 @@ input::placeholder {
 #entry-form :is(input, button):focus-visible {
   outline-offset: -3px;
 }
-.join-row {
+.join-row,
+.copy-row {
   display: flex;
   gap: 8px;
 }
@@ -552,6 +550,8 @@ input::placeholder {
   outline-offset: -2px;
 }
 .seat {
+  position: relative;
+  background: transparent;
   display: flex;
   gap: 8px;
   align-items: center;
@@ -697,10 +697,6 @@ input::placeholder {
   font-size: 10px;
   color: #55614f;
 }
-.copy-row {
-  display: flex;
-  gap: 8px;
-}
 .copy-row button {
   flex: 1;
 }
@@ -736,11 +732,11 @@ input::placeholder {
   width: fit-content;
   bottom: 106px;
   display: flex;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
   border: 1px solid #fff9eb;
-  border-radius: 9px;
-  padding: 11px 14px;
+  border-radius: 12px;
+  padding: 7px;
   background: #fff9ebef;
   box-shadow: 0 8px 35px #173d3512;
   pointer-events: auto;
@@ -814,6 +810,15 @@ input::placeholder {
 .paper-menu {
   --menu-pad-x: 32px;
   --menu-pad-y: 35px;
+  position: relative;
+  width: min(430px, 90vw);
+  height: min(82dvh, 820px);
+  max-width: 92vw;
+  transform-origin: center bottom;
+  animation: menu-in 0.65s cubic-bezier(0.16, 0.8, 0.22, 1) both;
+  box-shadow:
+    -5px 5px 0 #c8b992,
+    0 28px 80px #10251c44;
   background: #fcf5e3;
   border-radius: 4px 12px 12px 4px;
   overflow: auto;
@@ -966,25 +971,6 @@ input::placeholder {
   letter-spacing: -1px;
   margin: 10px 0 20px;
 }
-.score-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 13px 0;
-  border-bottom: 1px solid var(--line);
-  gap: 13px;
-}
-.score-row .avatar {
-  flex-shrink: 0;
-}
-.score-row .name {
-  flex: 1;
-}
-.score-row strong {
-  font-family: Outfit;
-  font-size: 24px;
-  font-weight: 500;
-}
 .score-card .primary {
   margin-top: 25px;
 }
@@ -1000,6 +986,11 @@ input::placeholder {
   padding: 16px 9px;
   color: var(--green);
   font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 90px;
 }
 .choice-grid button.selected {
   border-color: var(--green);
@@ -1069,14 +1060,6 @@ input::placeholder {
   max-height: 50dvh;
   overflow: auto;
 }
-.icon-button {
-  background: #eae7d7;
-  color: var(--green);
-  border-radius: 5px;
-  padding: 10px;
-  display: grid;
-  place-items: center;
-}
 .connecting {
   filter: saturate(0.5);
   pointer-events: none;
@@ -1124,7 +1107,6 @@ input::placeholder {
 @media (max-width: 1050px) {
   .hero-copy {
     left: 5%;
-    max-width: 350px;
     top: 23%;
   }
   .hero-copy h1 {
@@ -1222,7 +1204,8 @@ input::placeholder {
   .hero-copy {
     left: 25px;
     top: 15%;
-    max-width: 310px;
+    width: calc(100vw - 50px);
+    max-width: 350px;
   }
   .hero-copy h1 {
     font-size: 44px;
@@ -1287,7 +1270,7 @@ input::placeholder {
   .seat {
     min-width: 34px;
     gap: 4px;
-    padding: 4px;
+    padding: 4px 4px 13px;
   }
   .seat .avatar {
     width: 27px;
@@ -1303,8 +1286,6 @@ input::placeholder {
   }
   .game-dock {
     bottom: 83px;
-    padding: 8px;
-    gap: 6px;
   }
   .game-dock button {
     font-size: 10px;
@@ -1361,30 +1342,6 @@ input::placeholder {
   background: #112a2538;
   backdrop-filter: none;
 }
-.hero-copy {
-  width: 42vw;
-  max-width: 590px;
-}
-.hero-copy h1 em {
-  white-space: nowrap;
-}
-@media (max-width: 700px) {
-  .hero-copy {
-    width: calc(100vw - 50px);
-    max-width: 350px;
-  }
-}
-.paper-menu {
-  position: relative;
-  width: min(430px, 90vw);
-  height: min(82dvh, 820px);
-  max-width: 92vw;
-  transform-origin: center bottom;
-  animation: menu-in 0.65s cubic-bezier(0.16, 0.8, 0.22, 1) both;
-  box-shadow:
-    -5px 5px 0 #c8b992,
-    0 28px 80px #10251c44;
-}
 .paper-menu.leaving {
   animation: menu-out 0.35s cubic-bezier(0.4, 0, 0.8, 0.3) both;
   pointer-events: none;
@@ -1398,16 +1355,6 @@ input::placeholder {
   .paper-menu header {
     padding-bottom: 9px;
   }
-}
-svg {
-  width: 20px;
-  height: 20px;
-  vertical-align: middle;
-  flex-shrink: 0;
-}
-.seat {
-  position: relative;
-  background: transparent;
 }
 .seat:hover {
   background: #e4dfca;
@@ -1442,9 +1389,6 @@ svg {
   background: transparent;
 }
 @media (max-width: 700px) {
-  .seat {
-    padding-bottom: 13px;
-  }
   .dessert-count {
     position: absolute;
     left: 17px;
@@ -1478,13 +1422,6 @@ svg {
   opacity: 1;
   pointer-events: auto;
   z-index: 4;
-}
-.choice-grid button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  min-height: 90px;
 }
 .choice-grid button:disabled {
   opacity: 0.35;
@@ -1567,35 +1504,6 @@ svg {
 .bonus-toggle[aria-pressed="true"] {
   background: var(--green);
   color: var(--cream);
-}
-.score-detail {
-  border-bottom: 1px solid var(--line);
-}
-.score-detail summary {
-  list-style: none;
-  cursor: pointer;
-  border-bottom: 0;
-}
-.score-detail summary::-webkit-details-marker {
-  display: none;
-}
-.score-detail ul {
-  margin: 0 0 12px;
-  padding: 0 0 0 42px;
-  list-style: none;
-  font-size: 11px;
-  color: #5c6d5b;
-}
-.score-detail li {
-  display: flex;
-  justify-content: space-between;
-  padding: 3px 0;
-}
-.score-detail .gain {
-  color: var(--coral);
-  font-weight: 600;
-  font-size: 12px;
-  margin-right: 6px;
 }
 .crown {
   width: 18px;
@@ -1728,11 +1636,6 @@ svg {
 .more:has([aria-expanded="true"]) .tip::after {
   display: none;
 }
-.game-dock {
-  gap: 8px;
-  padding: 7px;
-  border-radius: 12px;
-}
 .game-dock:has(> button:only-child) {
   padding: 0;
   border: 0;
@@ -1840,11 +1743,6 @@ svg {
   background: #efe4d0;
   color: #6b5c39;
 }
-.icon-button.tip::after {
-  right: auto;
-  left: 50%;
-  transform: translateX(-50%);
-}
 @media (max-width: 700px) {
   .game-screen .topbar {
     top: 12px;
@@ -1862,21 +1760,6 @@ svg {
 .choice-grid.ask-grid button {
   min-height: 0;
   padding: 12px 8px;
-}
-.host-panel.lobby {
-  max-height: calc(71dvh - 20px);
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-.host-panel.lobby .icon-button.tip::after {
-  left: auto;
-  right: 0;
-  transform: none;
-}
-@media (max-width: 700px) {
-  .host-panel.lobby {
-    max-height: max(calc(100dvh - 190px), 160px);
-  }
 }
 @media (max-height: 700px) {
   .host-panel.lobby {
@@ -2066,13 +1949,6 @@ svg {
 /* ------------------------------------------------------------------------------------------------
  * Room set-up: the lobby's "Tonight's menu" and the host's menu planner
  * ---------------------------------------------------------------------------------------------- */
-.eyebrow {
-  display: block;
-  font-size: 9px;
-  letter-spacing: 1.8px;
-  text-transform: uppercase;
-  color: #55614f;
-}
 .host-panel.lobby {
   top: max(84px, calc(50% - 350px));
   width: min(740px, 90vw);
@@ -2197,7 +2073,9 @@ svg {
   gap: 2px 8px;
   font-size: 12.5px;
 }
-.menu-dish-rule {
+.menu-dish-rule,
+.preset-tagline,
+.dish-tile-rule {
   font-size: 10.5px;
   line-height: 1.4;
   color: #55614f;
@@ -2311,11 +2189,6 @@ svg {
   gap: 8px;
   font-size: 13px;
 }
-.preset-tagline {
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: #55614f;
-}
 .preset-dishes {
   display: flex;
   gap: 2px;
@@ -2414,11 +2287,6 @@ svg {
   gap: 2px 6px;
   align-items: baseline;
   font-size: 12.5px;
-}
-.dish-tile-rule {
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: #55614f;
 }
 .dish-check {
   position: absolute;
@@ -2524,7 +2392,8 @@ svg {
     grid-template-rows: none;
     overflow-y: auto;
   }
-  .lobby-side {
+  .lobby-side,
+  .menu-courses {
     overflow: visible;
   }
   .tonights-menu {
@@ -2533,9 +2402,6 @@ svg {
     border-top: 1px solid var(--line);
     margin-top: 16px;
     padding-top: 14px;
-  }
-  .menu-courses {
-    overflow: visible;
   }
   .menu-planner {
     width: 100vw;

@@ -1,7 +1,0 @@
-{
-  "verifySceneBrowser": {"ok":true,"results":[{"name":"nigiri lands on wasabi","ok":true},{"name":"reduced-motion dome opens after idle","ok":true,"open":0.9999999770677129},{"name":"seat resources stay bounded across matches","ok":true,"geometries":[238,238,238]},{"name":"leave 2-seat transfer then reuse card id","ok":true},{"name":"leave 6-seat transfer then reuse card id","ok":true}]},
-  "sashimiRounds": {
-    "description": "Three rounds of 3 own-plate, 3 opponent-plate and 4 hand sashimi, cleared after each round. renderer.info.memory after settling; round 0 includes first-use uploads.",
-    "counts": [{"live":200,"cleared":245,"textures":24},{"live":247,"cleared":245,"textures":24},{"live":247,"cleared":245,"textures":24}]
-  }
-}

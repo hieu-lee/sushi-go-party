@@ -2,27 +2,18 @@
  * Pudding, modelled on the Sushi Go Party card art: a soft custard flan on a glossy red plate, slumping out into a
  * wobbly foot, with a thick glossy caramel cap that runs down its sides in uneven drips and a large strawberry resting
  * on top, tilted so its tip points down to the left and its spiky green calyx faces up and to the right. The face sits
- * on the custard below the caramel: two small
- * dark eyes set wide apart under short brows that tilt up toward the middle, a wide thin smile, and a pink blush with
- * three little dashes and a white glint below each eye. The card has no variants, so every variant value builds this
- * model.
+ * on the custard below the caramel: two small dark eyes set wide apart under short brows that tilt up toward the
+ * middle, a wide thin smile, and a pink blush with three little dashes and a white glint below each eye. The card has
+ * no variants, so every variant value builds this model.
  */
 import * as THREE from 'three';
-import { canvasTexture, glaze, noShadow, std } from '../food-core';
-import type { Builder, FoodDetail, Recipe } from '../food-core';
-
-/** A profile point: radius, height. */
-type Point2 = readonly [number, number];
+import { canvasTexture, glaze, noShadow, smoothstep, std } from '../food-core';
+import type { Builder, FoodDetail, Point2, Recipe } from '../food-core';
 
 /** A profile point with its vertex colour: radius, height, colour. */
 type ColoredPoint = readonly [number, number, string];
 
 const DEG = Math.PI / 180;
-
-const smoothstep = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
 
 /** Signed difference a - b wrapped into [-PI, PI]. */
 const angleDelta = (a: number, b: number): number => Math.atan2(Math.sin(a - b), Math.cos(a - b));

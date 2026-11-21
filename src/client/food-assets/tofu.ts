@@ -7,28 +7,8 @@
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { cached, canvasTexture, ellipsoid, glaze, hashString, noShadow, noise3, paint, sharedTinyBox, std } from '../food-core';
-import type { Builder, Recipe, V3 } from '../food-core';
-
-type Point2 = readonly [number, number];
-
-const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = clamp01((x - e0) / (e1 - e0));
-  return t * t * (3 - 2 * t);
-};
-
-/** Seeded generator, so every variant and both detail levels share one layout. */
-function seeded(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), s | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { cached, canvasTexture, ellipsoid, glaze, hashString, noise3, noShadow, paint, rng, sharedTinyBox, smoothstep, std } from '../food-core';
+import type { Builder, Point2, Recipe, V3 } from '../food-core';
 
 /** The tofu block: half extents in x and z, bottom and top heights, and the radius of every rounded edge. */
 const BLOCK = { hx: 0.29, hz: 0.23, bottom: 0.008, top: 0.322, round: 0.042 } as const;
@@ -157,11 +137,11 @@ const BLOCK_COLORS = {
 } as const;
 
 function blockColor(p: THREE.Vector3, n: THREE.Vector3, out: THREE.Color): THREE.Color {
-  out.copy(BLOCK_COLORS.cream).lerp(BLOCK_COLORS.side, smooth(0.4, 0.95, Math.abs(n.x)) + smooth(0.4, 0.95, -n.z) * 0.6);
-  out.lerp(BLOCK_COLORS.top, smooth(0.3, 0.95, n.y));
-  const glow = smooth(0.1, 0.9, n.z) * Math.exp(-((p.x / 0.3) ** 2) - ((p.y - 0.11) / 0.16) ** 2);
+  out.copy(BLOCK_COLORS.cream).lerp(BLOCK_COLORS.side, smoothstep(0.4, 0.95, Math.abs(n.x)) + smoothstep(0.4, 0.95, -n.z) * 0.6);
+  out.lerp(BLOCK_COLORS.top, smoothstep(0.3, 0.95, n.y));
+  const glow = smoothstep(0.1, 0.9, n.z) * Math.exp(-((p.x / 0.3) ** 2) - ((p.y - 0.11) / 0.16) ** 2);
   out.lerp(BLOCK_COLORS.pink, glow);
-  out.lerp(BLOCK_COLORS.reflect, 0.42 * smooth(0.095, 0.02, p.y) * (1 - smooth(0.2, 0.9, -n.y)));
+  out.lerp(BLOCK_COLORS.reflect, 0.42 * smoothstep(0.095, 0.02, p.y) * (1 - smoothstep(0.2, 0.9, -n.y)));
   return out;
 }
 
@@ -343,7 +323,7 @@ function sauce(b: Builder, high: boolean): void {
   for (const d of DRIPS) {
     // Inside the pool the drip stays below the pool surface; it rises where the pool thins at its outline.
     const lift = (t: number, s: number): number => {
-      const body = 0.0014 + 0.003 * smooth(d.from + 0.02, d.from + 0.05, s);
+      const body = 0.0014 + 0.003 * smoothstep(d.from + 0.02, d.from + 0.05, s);
       return 0.0008 + body * Math.sqrt(Math.max(0, 1 - t ** 4));
     };
     b.add(puddle(dripOutline(d), high ? 6 : 4, high ? 48 : 24, lift), material);
@@ -397,8 +377,8 @@ function coreGeometry(high: boolean): THREE.BufferGeometry {
   geometry.computeVertexNormals();
   // Streaked like a mass of packed shavings: dark in the folds, flake pink on the ridges.
   const deep = new THREE.Color('#6e2d23'), crest = new THREE.Color('#a4594a'), c = new THREE.Color();
-  return paint(geometry, (p) => c.copy(deep).lerp(crest, smooth(CORE_BASE, CORE_BASE + CORE.ry, p.y))
-    .lerp(FLAKE_SHADES[0] ?? FLAKE_EDGE, 0.55 * smooth(0.45, 0.8, noise3(p.x * 70, p.y * 140, p.z * 70))));
+  return paint(geometry, (p) => c.copy(deep).lerp(crest, smoothstep(CORE_BASE, CORE_BASE + CORE.ry, p.y))
+    .lerp(FLAKE_SHADES[0] ?? FLAKE_EDGE, 0.55 * smoothstep(0.45, 0.8, noise3(p.x * 70, p.y * 140, p.z * 70))));
 }
 
 interface Flake {
@@ -427,7 +407,7 @@ const FLAKE_COUNT = 130;
  * little past its edge. The crown stays clear for the scallion, which sits on the mound as on the card.
  */
 function flakeLayout(): Flake[] {
-  const random = seeded(hashString('tofu-bonito'));
+  const random = rng(hashString('tofu-bonito'));
   const golden = Math.PI * (3 - Math.sqrt(5));
   const out: Flake[] = [];
   for (let i = 0; i < FLAKE_COUNT; i++) {
@@ -479,7 +459,7 @@ function flakesGeometry(high: boolean): THREE.BufferGeometry {
         const lift = v * half * Math.sin(tw) + v * v * half * 0.3;
         local[i * row + j]?.set(cx - Math.sin(a) * lift, cy + Math.cos(a) * lift, v * half * Math.cos(tw));
         color.copy(base).multiplyScalar(0.94 + 0.06 * Math.sin(v * 7 + f.phase + u * 2));
-        color.lerp(FLAKE_EDGE, 0.35 * v * v + 0.25 * smooth(0.7, 1, Math.abs(2 * u - 1)));
+        color.lerp(FLAKE_EDGE, 0.35 * v * v + 0.25 * smoothstep(0.7, 1, Math.abs(2 * u - 1)));
         colors.push(color.r, color.g, color.b);
       }
     }
@@ -528,12 +508,12 @@ const UP = new THREE.Vector3(0, 1, 0);
 const SCALLION_SHADES: readonly (readonly [string, string])[] = [['#58b80c', '#357f05'], ['#46a008', '#2a7004'], ['#66c210', '#3f9406']];
 
 function scallions(b: Builder, high: boolean): void {
-  const random = seeded(hashString('tofu-scallion'));
+  const random = rng(hashString('tofu-scallion'));
   const unit = high ? new RoundedBoxGeometry(1, 1, 1, 1, 0.2) : sharedTinyBox();
   const tint = new THREE.Color();
   const cubes = SCALLION_SHADES.map(([top, bottom]) => {
     const a = new THREE.Color(top), c = new THREE.Color(bottom);
-    return paint(unit.clone(), (v) => tint.copy(c).lerp(a, smooth(-0.5, 0.5, v.y)));
+    return paint(unit.clone(), (v) => tint.copy(c).lerp(a, smoothstep(-0.5, 0.5, v.y)));
   });
   const material = scallionMaterial();
   const golden = Math.PI * (3 - Math.sqrt(5));

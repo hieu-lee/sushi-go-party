@@ -81,7 +81,7 @@ function defaultStorage(): KeyValueStorage {
   return { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => void memory.set(k, v), removeItem: (k) => void memory.delete(k) };
 }
 
-const normalizeCode = (code: string): string => code.toUpperCase().replace(/[\s-]/g, '');
+export const normalizeCode = (code: string): string => code.toUpperCase().replace(/[\s-]/g, '');
 
 export class RoomConnection {
   private current: ConnectionState = { link: 'connecting', view: null, iceServers: [], resuming: false, ended: null };

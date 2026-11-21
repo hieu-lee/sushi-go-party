@@ -1,10 +1,9 @@
 /**
- * How each seat buddy looks at the table. Its UI portrait is public/avatars/<avatar>.png, rendered from this by
- * scripts/render-avatar-icons.js.
+ * How each seat buddy looks at the table. Its UI portrait is public/avatars/<avatar>.png, rendered from this.
  */
 import type { Avatar } from '../shared/avatars';
 
-export interface AvatarLook {
+interface AvatarLook {
   label: string;
   /** Dish model (see food.ts) and its variant, drawn bare (without what it is served on). */
   type: string;

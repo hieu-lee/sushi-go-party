@@ -1,7 +1,7 @@
-import { DISHES, FRUIT_CARD_ICONS, FRUIT_TYPES, ONIGIRI_SHAPES, type DessertKey, type DishKey, type FruitType, type Menu } from './catalog';
+import { DISHES, FRUIT_CARD_ICONS, FRUIT_TYPES, ONIGIRI_SHAPES, URAMAKI_PLACES, type DessertKey, type DishKey, type FruitType, type Menu } from './catalog';
 import type { Card, PlayedCard, ScoreItem } from './types';
 
-export interface ScoringPlayer {
+interface ScoringPlayer {
   id: string;
   played: readonly PlayedCard[];
 }
@@ -20,8 +20,6 @@ function rankPoints(totals: readonly { id: string; n: number }[], table: readonl
   }
   return result;
 }
-
-const countSets = (n: number, size: number) => Math.floor(n / size);
 
 const DUMPLING_POINTS = [0, 1, 3, 6, 10, 15] as const;
 const ONIGIRI_POINTS = [0, 1, 4, 9, 16] as const;
@@ -85,7 +83,6 @@ export function scoreRound(players: readonly ScoringPlayer[], uramakiPlacesClaim
 
   const uramaki = players.map((p) => ({ id: p.id, n: sum(ofType(p.played, 'uramaki').map((c) => c.as.variant ?? 0)) }));
   const leader = Math.max(...uramaki.map((u) => u.n));
-  const URAMAKI_PLACES = [8, 5, 2];
   if (leader > 0 && uramakiPlacesClaimed < URAMAKI_PLACES.length) {
     for (const u of uramaki) {
       if (u.n === leader) add(u.id, 'uramaki', `Most uramaki icons (${u.n})`, URAMAKI_PLACES[uramakiPlacesClaimed]!);
@@ -94,9 +91,9 @@ export function scoreRound(players: readonly ScoringPlayer[], uramakiPlacesClaim
 
   for (const p of players) {
     const tempura = count(p, 'tempura');
-    if (tempura > 0) add(p.id, 'tempura', `Tempura x${tempura}`, countSets(tempura, 2) * 5);
+    if (tempura > 0) add(p.id, 'tempura', `Tempura x${tempura}`, Math.floor(tempura / 2) * 5);
     const sashimi = count(p, 'sashimi');
-    if (sashimi > 0) add(p.id, 'sashimi', `Sashimi x${sashimi}`, countSets(sashimi, 3) * 10);
+    if (sashimi > 0) add(p.id, 'sashimi', `Sashimi x${sashimi}`, Math.floor(sashimi / 3) * 10);
     const dumplings = count(p, 'dumpling');
     if (dumplings > 0) add(p.id, 'dumpling', `Dumpling x${dumplings}`, DUMPLING_POINTS[Math.min(dumplings, 5)]!);
     const eel = count(p, 'eel');
@@ -147,7 +144,7 @@ export function scoreDesserts(players: readonly { id: string; desserts: readonly
   } else if (dessert === 'green-tea-ice-cream') {
     for (const p of players) {
       const n = owned(p).length;
-      if (n > 0) add(p.id, `Green tea ice cream x${n}`, countSets(n, 4) * 12);
+      if (n > 0) add(p.id, `Green tea ice cream x${n}`, Math.floor(n / 4) * 12);
     }
   } else {
     for (const p of players) {
