@@ -14,12 +14,12 @@ function drawn(hz: number, seconds = 10, jitter = 0, gate = new FrameGate(), fro
 const gaps = (frames: number[]): number[] => frames.slice(1).map((t, i) => t - frames[i]!);
 
 describe('FrameGate', () => {
-  it('draws every 2nd refresh at 60 Hz and every 4th at 120 Hz, jitter or not', () => {
-    for (const [hz, every] of [[60, 2], [120, 4], [90, 3], [240, 8]] as const) {
+  it('draws every refresh at 60 Hz, every 2nd at 120 Hz, jitter or not', () => {
+    for (const [hz, every] of [[60, 1], [120, 2], [180, 3], [240, 4]] as const) {
       for (const jitter of [0, 0.8]) {
         const refresh = 1000 / hz;
         const frames = drawn(hz, 10, jitter);
-        assert.ok(Math.abs(frames.length - 300) <= 1, `${hz} Hz: ${frames.length} frames in 10 s`);
+        assert.ok(Math.abs(frames.length - 600) <= 1, `${hz} Hz: ${frames.length} frames in 10 s`);
         // Jitter a good part of a refresh (240 Hz) may move a frame to the neighbouring refresh, never further.
         const slack = jitter && 2 * jitter > refresh / 4 ? refresh + 2 * jitter : 2 * jitter;
         for (const gap of gaps(frames)) assert.ok(Math.abs(gap - every * refresh) <= slack + 1e-9, `${hz} Hz: gap ${gap}`);
@@ -27,72 +27,73 @@ describe('FrameGate', () => {
     }
   });
 
-  it('averages 30 fps on display rates that 30 does not divide, never two frames within half a slot', () => {
-    for (const hz of [72, 75, 100, 144, 165]) {
+  it('averages 60 fps on display rates that 60 does not divide, never two frames within half a slot', () => {
+    for (const hz of [72, 75, 90, 100, 144, 165]) {
       const frames = drawn(hz);
-      assert.ok(Math.abs(frames.length - 300) <= 1, `${hz} Hz: ${frames.length} frames in 10 s`);
-      assert.ok(Math.min(...gaps(frames)) >= 1000 / 60 - 1, `${hz} Hz`);
+      assert.ok(Math.abs(frames.length - 600) <= 1, `${hz} Hz: ${frames.length} frames in 10 s`);
+      assert.ok(Math.min(...gaps(frames)) >= 1000 / 120 - 1, `${hz} Hz`);
     }
   });
 
-  it('holds about 30 fps on displays slower than 60 Hz, never two frames within half a slot', () => {
+  it('draws every refresh of displays slower than 60 Hz', () => {
     for (const hz of [32, 35, 47, 50]) {
       for (const jitter of [0, 0.8]) {
         const frames = drawn(hz, 10, jitter);
-        assert.ok(frames.length >= 280 && frames.length <= 301, `${hz} Hz: ${frames.length} frames in 10 s`);
-        assert.ok(Math.min(...gaps(frames)) >= 1000 / 60 - 1, `${hz} Hz`);
+        assert.equal(frames.length, hz * 10, `${hz} Hz: ${frames.length} frames in 10 s`);
       }
     }
   });
 
-  it('draws every refresh of a jittery display at about 30 Hz', () => {
-    const gate = new FrameGate();
-    let now = 0, frames = 0;
-    // A 30 Hz power saver whose callbacks come 30 and 37 ms apart by turns.
-    for (let i = 0; i < 300; i++, now += i % 2 ? 30 : 37) if (gate.pass(now)) frames++;
-    assert.equal(frames, 300);
+  it('draws every refresh of a jittery display at about 60 Hz or slower', () => {
+    for (const [short, long] of [[30, 37], [16, 17.3]] as const) {
+      const gate = new FrameGate();
+      let now = 0, frames = 0;
+      // Callbacks that come `short` and `long` ms apart by turns (a 30 Hz power saver; a 60 Hz display with a ragged clock).
+      for (let i = 0; i < 300; i++, now += i % 2 ? short : long) if (gate.pass(now)) frames++;
+      assert.equal(frames, 300, `${short}/${long} ms`);
+    }
   });
 
-  it('holds 30 fps on a 60 Hz display that misses every third refresh, timestamps rounded', () => {
+  it('holds 60 fps on a 120 Hz display that misses every fourth refresh, timestamps rounded', () => {
     for (const phase of [0, 1, 2]) {
       const gate = new FrameGate();
-      const gaps60 = [1000 / 60, 1000 / 60, 2000 / 60];
+      const gaps120 = [1000 / 120, 1000 / 120, 2000 / 120];
       let frames = 0;
-      for (let t = 0, i = 0; t < 10000; t += gaps60[(i++ + phase) % 3]!) if (gate.pass(Math.round(t * 10) / 10)) frames++;
-      assert.ok(Math.abs(frames - 300) <= 1, `phase ${phase}: ${frames} frames in 10 s`);
+      for (let t = 0, i = 0; t < 10000; t += gaps120[(i++ + phase) % 3]!) if (gate.pass(Math.round(t * 10) / 10)) frames++;
+      assert.ok(Math.abs(frames - 600) <= 1, `phase ${phase}: ${frames} frames in 10 s`);
     }
   });
 
   it('takes the refresh nearest a slot right after a late frame, rounded timestamps and all', () => {
     const gate = new FrameGate();
     assert.equal(gate.pass(0), true);
-    // A missed refresh: drawn late, then the next refresh (16.6 ms on, as rounded) is the one nearest the slot at 66.7.
-    assert.equal(gate.pass(50), true);
-    assert.equal(gate.pass(66.6), true);
+    // Missed refreshes: drawn late, then the next refresh (8.3 ms on, as rounded) is the one nearest the slot at 33.3.
+    assert.equal(gate.pass(25), true);
+    assert.equal(gate.pass(33.3), true);
   });
 
-  it('keeps every 2nd refresh of a display just off 60 Hz with whole-millisecond timestamps', () => {
-    for (const hz of [59.94, 60.01, 60.05]) {
+  it('keeps its cadence on a display just off 60 or 120 Hz with whole-millisecond timestamps', () => {
+    for (const hz of [59.94, 60.01, 60.05, 119.88]) {
       const gate = new FrameGate();
       const frames: number[] = [];
       for (let i = 0; i < hz * 60; i++) {
         const now = Math.round((i * 1000) / hz);
         if (gate.pass(now)) frames.push(now);
       }
-      assert.ok(Math.max(...gaps(frames)) < 40, `${hz} Hz: longest gap ${Math.max(...gaps(frames))} ms`);
+      assert.ok(Math.max(...gaps(frames)) < 20, `${hz} Hz: longest gap ${Math.max(...gaps(frames))} ms`);
     }
   });
 
-  it('finds the new phase at once when the display switches from 120 to 60 Hz, whole-millisecond timestamps', () => {
+  it('finds the new phase at once when the display switches from 240 to 120 Hz, whole-millisecond timestamps', () => {
     const gate = new FrameGate();
-    for (let t = 0; t < 2000; t += 1000 / 120) gate.pass(Math.round(t));
+    for (let t = 0; t < 2000; t += 1000 / 240) gate.pass(Math.round(t));
     const frames: number[] = [];
-    for (let i = 0; i < 60 * 60; i++) {
-      const now = Math.round(2008 + (i * 1000) / 60);
+    for (let i = 0; i < 120 * 60; i++) {
+      const now = Math.round(2008 + (i * 1000) / 120);
       if (gate.pass(now)) frames.push(now);
     }
     const after = gaps(frames).slice(2);
-    assert.ok(Math.max(...after) < 40 && Math.min(...after) > 25, `gaps ${Math.min(...after)}-${Math.max(...after)} ms`);
+    assert.ok(Math.max(...after) < 20 && Math.min(...after) > 12, `gaps ${Math.min(...after)}-${Math.max(...after)} ms`);
   });
 
   it('keeps to the cap, never two frames within half a slot, on random refresh streams', () => {
@@ -122,39 +123,39 @@ describe('FrameGate', () => {
         t += (pattern[i % pattern.length]! * 1000) / hz;
       }
       const label = `${hz} Hz, every ${pattern.join('/')} refreshes, ${offsets ? `offsets ${offsets.map((o) => o.toFixed(2)).join('/')}` : `jitter ${jitter.toFixed(2)}`}${round ? ', rounded' : ''}`;
-      assert.ok(frames.length <= 306, `${label}: ${frames.length} frames in 10 s`);
+      assert.ok(frames.length <= 612, `${label}: ${frames.length} frames in 10 s`);
       // Nor much slower where the display misses nothing and timestamps stray by a millisecond or so.
-      if (pattern.every((p) => p === 1) && (offsets || jitter <= 1)) assert.ok(frames.length >= 294, `${label}: ${frames.length} frames in 10 s`);
-      assert.ok(Math.min(...gaps(frames)) >= 1000 / 60 - 1 - 1e-9, `${label}: gap ${Math.min(...gaps(frames))} ms`);
+      if (pattern.every((p) => p === 1) && (offsets || jitter <= 1)) assert.ok(frames.length >= Math.min(hz, 60) * 10 - 6, `${label}: ${frames.length} frames in 10 s`);
+      assert.ok(Math.min(...gaps(frames)) >= 1000 / 120 - 1 - 1e-9, `${label}: gap ${Math.min(...gaps(frames))} ms`);
     }
   });
 
-  it('keeps one cadence at 180 and 239.76 Hz, and averages 30 fps at 194.4 Hz, whole-millisecond timestamps', () => {
-    for (const [hz, every] of [[180, 6], [239.76, 8], [194.4, 0]] as const) {
+  it('keeps one cadence at 180 and 239.76 Hz, and averages 60 fps at 194.4 Hz, whole-millisecond timestamps', () => {
+    for (const [hz, every] of [[180, 3], [239.76, 4], [194.4, 0]] as const) {
       const gate = new FrameGate();
       const frames: number[] = [];
       for (let i = 0; i < hz * 60; i++) {
         const now = Math.round((i * 1000) / hz);
         if (gate.pass(now)) frames.push(now);
       }
-      assert.ok(Math.abs(frames.length - 1800) <= 3, `${hz} Hz: ${frames.length} frames in 60 s`);
+      assert.ok(Math.abs(frames.length - 3600) <= 3, `${hz} Hz: ${frames.length} frames in 60 s`);
       if (every) for (const gap of gaps(frames)) assert.equal(Math.round((gap * hz) / 1000), every, `${hz} Hz: gap ${gap} ms`);
     }
   });
 
-  it('keeps 30 fps on a 100 Hz display whose timestamps stray in a repeating rhythm', () => {
+  it('keeps 60 fps on a 200 Hz display whose timestamps stray in a repeating rhythm', () => {
     // A rhythm that makes 3 refreshes look like a slot now and then: those frames must not push the rest back.
     const gate = new FrameGate();
     const offsets = [0, 0, 1.375, 0.75];
     let frames = 0;
-    for (let i = 0; i < 1000; i++) if (gate.pass(i * 10 + offsets[i % 4]!)) frames++;
-    assert.ok(Math.abs(frames - 300) <= 3, `${frames} frames in 10 s`);
+    for (let i = 0; i < 2000; i++) if (gate.pass(i * 5 + offsets[i % 4]!)) frames++;
+    assert.ok(Math.abs(frames - 600) <= 3, `${frames} frames in 10 s`);
   });
 
   it('counts a frame drawn outside the slots as the slot\'s frame: the next comes a whole slot after it', () => {
     // A frame drawn out of turn (a resize cleared the canvas), between slots: the next regular frame is the first refresh
     // a whole slot after it, not the slot the forced one fell into, nor a refresh merely nearest a slot after it.
-    for (const hz of [44, 60, 72, 120, 144]) {
+    for (const hz of [72, 120, 144, 240]) {
       for (let forcedAt = 1; forcedAt < 12; forcedAt++) {
         const gate = new FrameGate();
         const frames: number[] = [];
@@ -169,8 +170,8 @@ describe('FrameGate', () => {
         }
         const label = `${hz} Hz, forced at refresh ${forcedAt}`;
         const next = frames[forced + 1]! - frames[forced]!;
-        assert.ok(next >= 1000 / 30 - 1 && next < 1000 / 30 + 1000 / hz, `${label}: next frame ${next.toFixed(1)} ms on`);
-        assert.ok(frames.length <= 32, `${label}: ${frames.length} frames in 1 s`);
+        assert.ok(next >= 1000 / 60 - 1 && next < 1000 / 60 + 1000 / hz, `${label}: next frame ${next.toFixed(1)} ms on`);
+        assert.ok(frames.length <= 62, `${label}: ${frames.length} frames in 1 s`);
       }
     }
   });
@@ -178,19 +179,19 @@ describe('FrameGate', () => {
   it('keeps half a slot after a frame drawn late', () => {
     const gate = new FrameGate();
     assert.equal(gate.pass(0), true);
-    assert.equal(gate.pass(60), true);
-    assert.equal(gate.pass(75), false);
-    assert.equal(gate.pass(77), true);
+    assert.equal(gate.pass(30), true);
+    assert.equal(gate.pass(37), false);
+    assert.equal(gate.pass(38.5), true);
   });
 
   it('draws at once after a pause, then keeps to the cap', () => {
     const gate = new FrameGate();
-    drawn(120, 1, 0, gate);
-    // The last frame drew at 966.7 ms: woken soon after, it waits for its slot; woken later, it draws on the next refresh.
-    assert.equal(gate.pass(975), false);
+    const last = drawn(120, 1, 0, gate).at(-1)!;
+    // Woken soon after its last frame it waits for its slot; woken later, it draws on the next refresh.
+    assert.equal(gate.pass(last + 2), false);
     const frames = drawn(120, 1, 0, gate, 5000);
     assert.equal(frames[0], 5000);
-    assert.equal(frames.length, 30);
+    assert.equal(frames.length, 60);
   });
 
   it('draws every rAF of a renderer slower than the cap', () => {

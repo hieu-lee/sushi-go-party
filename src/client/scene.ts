@@ -197,14 +197,14 @@ const MAX_DT = 0.25;
 /**
  * Frame budgets judge the renderer by the browser's refreshes (see timeRefresh), as render cost itself cannot be read
  * (the GPU works asynchronously). Ambient-only frames (lantern sway) stop once AMBIENT_PATIENCE refreshes in a row came
- * slower than this (seconds): a renderer that falls that far behind the 30 fps cap is short of time for the UI, while a
+ * slower than this (seconds): a renderer that falls that far behind the 60 fps cap is short of time for the UI, while a
  * single stall (a collection, a dragged window) stops nothing.
  */
 const AMBIENT_BUDGET = 1 / 24;
 const AMBIENT_PATIENCE = 15;
 /**
  * Refresh interval (seconds) above which the high tier sheds post effects, one per POST_PATIENCE slow refreshes. Under 24 fps:
- * well below the cap, which (as a display or power saver at 30 Hz) must not count as a slow renderer.
+ * well below the cap, which (as a power saver or display at 30 Hz) must not count as a slow renderer.
  */
 const POST_BUDGET = 1 / 24;
 const POST_PATIENCE = 40;
@@ -776,7 +776,7 @@ export class SushiScene {
       this.renderer.setSize(w, h, false);
       this.post?.setSize(w, h, ratio);
       // Resizing the buffers cleared the canvas: even at the same view (only the pixel ratio changed) it needs a frame, and
-      // on the next refresh rather than the next 30 Hz slot, or a window being dragged would show blank in between.
+      // on the next refresh rather than the next 60 Hz slot, or a window being dragged would show blank in between.
       this.cleared = true;
       this.requestFrame();
     }
@@ -872,7 +872,7 @@ export class SushiScene {
     const tick = (now: number): void => {
       if (!this.running) return;
       this.timeRefresh(now);
-      // Refreshes between 30 Hz slots do nothing else (but redraw a canvas a resize cleared); a request waits at most for
+      // Refreshes between 60 Hz slots do nothing else (but redraw a canvas a resize cleared); a request waits at most for
       // the next slot.
       if (!this.gate.pass(now)) {
         if (!this.cleared) {
