@@ -16,6 +16,7 @@ export const region = (html: string): Region => ({ html, key: html });
 interface ShownRegion extends Omit<Region, "key"> {
   key: string | null;
   nodes: ChildNode[];
+  hasControls: boolean;
 }
 
 /** A region a patch keeps: its nodes, and the seats to swap in them when only seats changed (see planRegion). */
@@ -35,18 +36,40 @@ interface FocusSnapshot {
 const FOCUSABLE =
   'button:not([disabled]),input:not([disabled]),select:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
 
+const CONTROLS = "input, select, textarea";
+
+function containsControls(nodes: readonly ChildNode[]): boolean {
+  for (const node of nodes) {
+    if (!(node instanceof Element)) continue;
+    if (node.matches(CONTROLS) || node.querySelector(CONTROLS) !== null) return true;
+  }
+  return false;
+}
+
+function isControlPristine(el: Element): boolean {
+  if (el instanceof HTMLSelectElement) {
+    for (let i = 0; i < el.options.length; i += 1) {
+      const o = el.options[i]!;
+      if (o.selected !== o.defaultSelected) return false;
+    }
+    return true;
+  }
+  if (el instanceof HTMLInputElement) {
+    return el.value === el.defaultValue && el.checked === el.defaultChecked;
+  }
+  if (el instanceof HTMLTextAreaElement) {
+    return el.value === el.defaultValue;
+  }
+  return true;
+}
+
 /** A control the player changed differs from its markup, and a render has always reset it: so does a reparse. */
 function pristine(nodes: readonly ChildNode[]): boolean {
   for (const node of nodes) {
     if (!(node instanceof Element)) continue;
-    for (const el of node.querySelectorAll("input, select, textarea")) {
-      if (el instanceof HTMLSelectElement) {
-        if ([...el.options].some((o) => o.selected !== o.defaultSelected)) return false;
-      } else if (el instanceof HTMLInputElement) {
-        if (el.value !== el.defaultValue || el.checked !== el.defaultChecked) return false;
-      } else if (el instanceof HTMLTextAreaElement && el.value !== el.defaultValue) {
-        return false;
-      }
+    if (!isControlPristine(node)) return false;
+    for (const el of node.querySelectorAll(CONTROLS)) {
+      if (!isControlPristine(el)) return false;
     }
   }
   return true;
@@ -60,7 +83,7 @@ function planRegion(
   was: ShownRegion | undefined,
   want: Region,
 ): KeptRegion | null {
-  if (!was || was.key === null || !pristine(was.nodes)) return null;
+  if (!was || was.key === null || (was.hasControls && !pristine(was.nodes))) return null;
   if (was.key === want.key) return { nodes: was.nodes };
   const rail = was.nodes[0];
   const before = was.seats;
@@ -129,15 +152,23 @@ export class DomPatcher {
       const want = next[i]!;
       const kept = plan[i];
       let nodes: ChildNode[];
+      let hasControls: boolean;
       if (kept) {
         nodes = kept.nodes;
-        if (kept.seats) this.swapSeats(kept.seats);
+        const prev = this.shown[i]!;
+        if (kept.seats) {
+          const addedControls = this.swapSeats(kept.seats);
+          hasControls = addedControls || (prev.hasControls && containsControls(nodes));
+        } else {
+          hasControls = prev.hasControls;
+        }
       } else {
         for (const node of this.shown[i]?.nodes ?? []) node.remove();
         nodes = this.parse(want.html);
+        hasControls = containsControls(nodes);
         this.root.insertBefore(this.parser.content, ref);
       }
-      out[i] = { ...want, nodes };
+      out[i] = { ...want, nodes, hasControls };
       ref = nodes[0] ?? ref;
     }
     this.shown = out;
@@ -157,6 +188,7 @@ export class DomPatcher {
         continue;
       }
       r.key = r.key.split(from).join(to);
+      if (!r.hasControls && containsControls([el])) r.hasControls = true;
     }
     return all;
   }
@@ -192,13 +224,16 @@ export class DomPatcher {
     rail,
     items,
     was,
-  }: NonNullable<KeptRegion["seats"]>): void {
+  }: NonNullable<KeptRegion["seats"]>): boolean {
     const seats = [...rail.children];
+    let addedControls = false;
     items.forEach((item, s) => {
       if (item === was[s]) return;
-      this.parse(item);
+      const nodes = this.parse(item);
+      if (!addedControls && containsControls(nodes)) addedControls = true;
       seats[s]!.replaceWith(this.parser.content);
     });
+    return addedControls;
   }
 }
 

@@ -175,31 +175,49 @@ export interface PathPoint {
   yaw: number;
 }
 
+function writePathPoint(
+  out: PathPoint | undefined,
+  x: number,
+  z: number,
+  nx: number,
+  nz: number,
+  tx: number,
+  tz: number,
+): PathPoint {
+  const yaw = -Math.atan2(tz, tx);
+  if (out) {
+    out.x = x;
+    out.z = z;
+    out.nx = nx;
+    out.nz = nz;
+    out.yaw = yaw;
+    return out;
+  }
+  return { x, z, nx, nz, yaw };
+}
+
 /** Point on the belt centre line. s = 0 is the near-centre seat; s grows towards +x along the near side. */
-export function pathAt(sIn: number, offset = 0): PathPoint {
+export function pathAt(sIn: number, offset = 0, out?: PathPoint): PathPoint {
   let s = ((sIn % PERIMETER) + PERIMETER) % PERIMETER;
   const r = BELT_R + offset;
   const arc = Math.PI * BELT_R;
-  const make = (x: number, z: number, nx: number, nz: number, tx: number, tz: number): PathPoint => ({
-    x, z, nx, nz, yaw: -Math.atan2(tz, tx),
-  });
-  if (s < BELT_HALF) return make(s, r, 0, 1, 1, 0);
+  if (s < BELT_HALF) return writePathPoint(out, s, r, 0, 1, 1, 0);
   s -= BELT_HALF;
   if (s < arc) {
     const a = s / BELT_R; // 0..PI, from +z through +x to -z
     const nx = Math.sin(a), nz = Math.cos(a);
-    return make(BELT_HALF + nx * r, nz * r, nx, nz, nz, -nx);
+    return writePathPoint(out, BELT_HALF + nx * r, nz * r, nx, nz, nz, -nx);
   }
   s -= arc;
-  if (s < 2 * BELT_HALF) return make(BELT_HALF - s, -r, 0, -1, -1, 0);
+  if (s < 2 * BELT_HALF) return writePathPoint(out, BELT_HALF - s, -r, 0, -1, -1, 0);
   s -= 2 * BELT_HALF;
   if (s < arc) {
     const a = s / BELT_R;
     const nx = -Math.sin(a), nz = -Math.cos(a);
-    return make(-BELT_HALF + nx * r, nz * r, nx, nz, -nz, nx);
+    return writePathPoint(out, -BELT_HALF + nx * r, nz * r, nx, nz, -nz, nx);
   }
   s -= arc;
-  return make(-BELT_HALF + s, r, 0, 1, 1, 0);
+  return writePathPoint(out, -BELT_HALF + s, r, 0, 1, 1, 0);
 }
 
 /** Superellipse plan used by the dome so it covers the rectangular tray corners without poking through. */

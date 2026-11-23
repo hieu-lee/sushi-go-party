@@ -1,7 +1,7 @@
 import "./styles/index.css";
 import "./ui/score-animation.css";
-import type { GameView } from "../game/types";
-import { isAvatar } from "../shared/avatars";
+import type { Card, GameView, PlayedCard, PublicPlayer } from "../game/types";
+import { isAvatar, type Avatar } from "../shared/avatars";
 import type { RoomView } from "../shared/protocol";
 import { AVATAR_LOOKS } from "./avatars";
 import { MUSIC_STORAGE_KEY, music, startMusicOnGesture } from "./audio/music";
@@ -140,28 +140,128 @@ let lastDialog: DialogId | null = null;
 let lastChoiceShown: string | null = null;
 /** The music choice the toggles show (see showMusicChange). */
 let renderedMusicMuted = music.muted;
+let loadingDismissed = false;
 
-const sync = { handKey: "", platesKey: "", covered: null as boolean | null, enabled: null as boolean | null };
+interface PlateSnapshot {
+  id: string;
+  name: string;
+  avatar: Avatar | undefined;
+  played: PlayedCard[];
+  desserts: Card[];
+}
+
+const EMPTY_CARDS: readonly Card[] = [];
+const EMPTY_PLAYERS: readonly PublicPlayer[] = [];
+
+function sameHand(a: readonly Card[], b: readonly Card[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ca = a[i]!;
+    const cb = b[i]!;
+    if (ca.id !== cb.id || ca.type !== cb.type || ca.variant !== cb.variant) return false;
+  }
+  return true;
+}
+
+function sameCards(a: readonly Card[], b: readonly Card[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ca = a[i]!;
+    const cb = b[i]!;
+    if (ca.id !== cb.id || ca.type !== cb.type || ca.variant !== cb.variant || ca.order !== cb.order) return false;
+  }
+  return true;
+}
+
+function samePlayed(a: readonly PlayedCard[], b: readonly PlayedCard[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ca = a[i]!;
+    const cb = b[i]!;
+    if (
+      ca.id !== cb.id ||
+      ca.type !== cb.type ||
+      ca.variant !== cb.variant ||
+      ca.order !== cb.order ||
+      ca.flipped !== cb.flipped ||
+      ca.onWasabi !== cb.onWasabi ||
+      ca.copying !== cb.copying ||
+      ca.turn !== cb.turn ||
+      ca.as.type !== cb.as.type ||
+      ca.as.variant !== cb.as.variant ||
+      ca.as.order !== cb.as.order
+    )
+      return false;
+  }
+  return true;
+}
+
+function samePlates(
+  prev: readonly PlateSnapshot[],
+  players: readonly PublicPlayer[],
+  avatars: ReadonlyMap<string, Avatar> | null,
+): boolean {
+  if (prev.length !== players.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]!;
+    const b = players[i]!;
+    if (
+      a.id !== b.id ||
+      a.name !== b.name ||
+      a.avatar !== avatars?.get(b.id) ||
+      !samePlayed(a.played, b.played) ||
+      !sameCards(a.desserts, b.desserts)
+    )
+      return false;
+  }
+  return true;
+}
+
+const sync = {
+  lastRoom: undefined as RoomView | null | undefined,
+  lastGame: undefined as GameView | null | undefined,
+  lastHand: EMPTY_CARDS,
+  lastPlates: null as PlateSnapshot[] | null,
+  lastSelfId: "",
+  covered: null as boolean | null,
+  enabled: null as boolean | null,
+};
 
 function syncScene(room: RoomView | null, game: GameView | null, dialogOpen: boolean): void {
   if (!scene) return;
-  const hand = game?.hand ?? [];
-  const handKey = hand.map((c) => c.id).join(",");
-  if (handKey !== sync.handKey) {
-    sync.handKey = handKey;
-    scene.setHand(hand.map((c) => ({ id: c.id, type: c.type, variant: c.variant })));
-  }
-  const plates = (game?.players ?? []).map((p) => ({
-    id: p.id,
-    name: p.name,
-    avatar: room?.players.find((s) => s.id === p.id)?.avatar,
-    played: p.played,
-    desserts: p.desserts,
-  }));
-  const platesKey = JSON.stringify(plates);
-  if (platesKey !== sync.platesKey) {
-    sync.platesKey = platesKey;
-    scene.setPlates(plates, room?.selfId ?? "");
+  if (room !== sync.lastRoom || game !== sync.lastGame) {
+    sync.lastRoom = room;
+    sync.lastGame = game;
+    const hand = game?.hand ?? EMPTY_CARDS;
+    if (!sameHand(hand, sync.lastHand)) {
+      sync.lastHand = hand;
+      scene.setHand(hand.map((c) => ({ id: c.id, type: c.type, variant: c.variant })));
+    }
+    const players = game?.players ?? EMPTY_PLAYERS;
+    const selfId = room?.selfId ?? "";
+    let avatars: Map<string, Avatar> | null = null;
+    if (players.length > 0 && room) {
+      avatars = new Map();
+      for (let i = 0; i < room.players.length; i += 1) {
+        const s = room.players[i]!;
+        avatars.set(s.id, s.avatar);
+      }
+    }
+    if (sync.lastPlates === null || selfId !== sync.lastSelfId || !samePlates(sync.lastPlates, players, avatars)) {
+      const plates: PlateSnapshot[] = players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        avatar: avatars?.get(p.id),
+        played: p.played,
+        desserts: p.desserts,
+      }));
+      sync.lastPlates = plates;
+      sync.lastSelfId = selfId;
+      scene.setPlates(plates, selfId);
+    }
   }
   scene.setSelected(ui.selected);
   const covered = game === null || game.phase !== "draft" ? true : ui.covered;
@@ -315,11 +415,14 @@ function render(): void {
   syncScene(room, game, dialog !== null);
   look.syncLook(game, dialog !== null);
   look.syncShiftBlocked();
-  scene?.setMenuOpen(uiEl.querySelector(".paper-menu") !== null && !ui.menuClosing);
+  scene?.setMenuOpen(paper !== null && !ui.menuClosing);
   scoreShow.attach(uiEl);
   for (const effect of afterRender.splice(0)) effect();
-  loadingEl.classList.add("done");
-  window.setTimeout(() => loadingEl.remove(), 700);
+  if (!loadingDismissed) {
+    loadingDismissed = true;
+    loadingEl.classList.add("done");
+    window.setTimeout(() => loadingEl.remove(), 700);
+  }
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -504,12 +607,29 @@ connection.subscribe((state) => {
 /** The voice state last rendered: who is talking only changes the scene, never the DOM (open dropdowns, clicks). */
 let voiceShown: Readonly<VoiceState> = voice.state;
 
+function sameVoiceUi(a: Readonly<VoiceState>, b: Readonly<VoiceState>): boolean {
+  if (a.status !== b.status || a.micEnabled !== b.micEnabled || a.message !== b.message) return false;
+  const ap = a.peers;
+  const bp = b.peers;
+  if (ap === bp) return true;
+  let countA = 0;
+  for (const key in ap) {
+    if (!Object.hasOwn(ap, key)) continue;
+    countA += 1;
+    if (!Object.hasOwn(bp, key) || bp[key] !== ap[key]) return false;
+  }
+  let countB = 0;
+  for (const key in bp) {
+    if (Object.hasOwn(bp, key)) countB += 1;
+  }
+  return countA === countB;
+}
+
 voice.subscribe((state) => {
   scene?.setSpeaking(state.speaking);
-  const { speaking: _now, ...rest } = state;
-  const { speaking: _before, ...shown } = voiceShown;
+  const shown = voiceShown;
   voiceShown = state;
-  if (JSON.stringify(rest) === JSON.stringify(shown)) return;
+  if (sameVoiceUi(state, shown)) return;
   if (state.message !== ui.lastVoiceMessage) {
     ui.lastVoiceMessage = state.message;
     if (state.message) feedback.toast(state.message, "error");

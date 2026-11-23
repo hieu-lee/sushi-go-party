@@ -406,26 +406,43 @@ function makeNoise(ctx: AudioLike): AudioBuffer {
 function makeRain(ctx: AudioContext): AudioBuffer {
   const rate = 16000;
   const buffer = ctx.createBuffer(2, rate * 11, rate);
+  const tap = new Float32Array(700);
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
     const samples = buffer.getChannelData(channel);
+    const totalSamples = samples.length;
     let wash = 0;
-    for (let i = 0; i < samples.length; i++) {
+    for (let i = 0; i < totalSamples; i++) {
       const noise = Math.random() * 2 - 1;
       wash += 0.22 * (noise - wash);
       samples[i] = wash * 0.055 + noise * 0.005;
     }
     // Scatter a few different impacts across the bed; tails wrap into the start of the loop.
     for (let timbre = 0; timbre < 12; timbre++) {
-      const tap = new Float32Array(120 + timbre * 50);
+      const len = 120 + timbre * 50;
       const frequency = 650 + Math.random() * 1900;
-      for (let j = 0; j < tap.length; j++) {
-        const hit = Math.sin(j * frequency * 2 * Math.PI / rate) * 0.55 + Math.random() - 0.5;
-        tap[j] = hit * Math.exp(-6 * j / tap.length);
+      const omega = (frequency * 2 * Math.PI) / rate;
+      const cosStep = Math.cos(omega);
+      const sinStep = Math.sin(omega);
+      const decay = Math.exp(-6 / len);
+      let s = 0;
+      let c = 1;
+      let env = 1;
+      for (let j = 0; j < len; j++) {
+        const hit = s * 0.55 + Math.random() - 0.5;
+        tap[j] = hit * env;
+        const nextS = s * cosStep + c * sinStep;
+        c = c * cosStep - s * sinStep;
+        s = nextS;
+        env *= decay;
       }
       for (let drop = 0; drop < 60; drop++) {
-        const start = Math.floor(Math.random() * samples.length);
+        const start = Math.floor(Math.random() * totalSamples);
         const level = 0.012 + Math.random() ** 3 * 0.074;
-        for (let j = 0; j < tap.length; j++) samples[(start + j) % samples.length] += tap[j] * level;
+        if (start + len <= totalSamples) {
+          for (let j = 0; j < len; j++) samples[start + j] += tap[j] * level;
+        } else {
+          for (let j = 0; j < len; j++) samples[(start + j) % totalSamples] += tap[j] * level;
+        }
       }
     }
   }

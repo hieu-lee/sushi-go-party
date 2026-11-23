@@ -359,6 +359,281 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
     }
   });
 
+  it("runs the desktop high-quality PostChain with GTAO, Bloom, and RGBA8 FXAA without WebGL errors", async () => {
+    // 840x540 clears pickQuality()'s 820px desktop threshold so the high-quality PostChain (GTAO + Bloom + Output)
+    // runs. Returning [0] from getInternalformatParameter(..., SAMPLES) forces PostChain's FXAA path (RGBA8 spare
+    // target + OutputShader encodeSharp=1 + sharpAwareFxaa() final pass to canvas).
+    const page = await openBrowserPage("about:blank", { webgl: true, windowSize: "840,540" });
+    try {
+      await page.send("Page.enable");
+      // Set both viewport and virtual screen dimensions explicitly so stock --headless=new Chrome (whose default
+      // virtual screen is 800px wide) clears pickQuality()'s 820px desktop threshold consistently.
+      await page.send("Emulation.setDeviceMetricsOverride", {
+        width: 840,
+        height: 540,
+        screenWidth: 840,
+        screenHeight: 540,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await page.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+      });
+      await page.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `(() => {
+          let glCtx = null;
+          let boundFb = null;
+          let activeUnit = 0;
+          const unitTex = new Map();
+          const texIsRgba8 = new Map();
+          const fbColorTex = new Map();
+          const shaderKind = new Map();
+          const programKind = new Map();
+          const encodeSharpLocs = new Set();
+          const samplerLocInfo = new Map();
+          const samplerUnits = new Map();
+          let currentProgram = null;
+          let canvasDraws = 0;
+          let offscreenDraws = 0;
+          let gtaoOutputTex = null;
+          let pdSampledGtao = false;
+          let pdOutputTex = null;
+          let bloomCompositeTex = null;
+          let outputSampledPdOnTAO = false;
+          let outputSampledBloomOnTBloom = false;
+          let outputSpareTex = null;
+          let canvasProgramWasFxaa = false;
+          let fxaaSampledOutputSpare = false;
+          let encodeSharpSetToOne = false;
+          window.__postFrame = null;
+          const origGetCtx = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = function(...args) {
+            const ctx = origGetCtx.apply(this, args);
+            if (ctx && (args[0] === 'webgl2' || args[0] === 'webgl')) {
+              glCtx = ctx;
+              if (typeof ctx.getInternalformatParameter === 'function') {
+                const origIfp = ctx.getInternalformatParameter.bind(ctx);
+                ctx.getInternalformatParameter = (target, fmt, pname) =>
+                  pname === ctx.SAMPLES ? new Int32Array([0]) : origIfp(target, fmt, pname);
+              }
+              const origShaderSource = ctx.shaderSource.bind(ctx);
+              ctx.shaderSource = (shader, src) => {
+                if (typeof src === 'string') {
+                  if (src.includes('sharp.a >= 0.999')) shaderKind.set(shader, 'fxaa');
+                  else if (src.includes('uniform float encodeSharp') && src.includes('clamp(color.a - 1.0, 0.0, 1.0)')) shaderKind.set(shader, 'output');
+                  else if (src.includes('uniform float distanceExponent')) shaderKind.set(shader, 'gtao');
+                  else if (src.includes('uniform float lumaPhi')) shaderKind.set(shader, 'pd');
+                  else if (src.includes('uniform float bloomStrength')) shaderKind.set(shader, 'bloomComposite');
+                }
+                return origShaderSource(shader, src);
+              };
+              const origAttach = ctx.attachShader.bind(ctx);
+              ctx.attachShader = (program, shader) => {
+                const kind = shaderKind.get(shader);
+                if (kind) programKind.set(program, kind);
+                return origAttach(program, shader);
+              };
+              const origGetUniformLoc = ctx.getUniformLocation.bind(ctx);
+              ctx.getUniformLocation = (program, name) => {
+                const loc = origGetUniformLoc(program, name);
+                if (loc) {
+                  if (name === 'encodeSharp') encodeSharpLocs.add(loc);
+                  else if (name === 'tAO' || name === 'tBloom' || name === 'tDiffuse') {
+                    samplerLocInfo.set(loc, { program, name });
+                  }
+                }
+                return loc;
+              };
+              const origUniform1f = ctx.uniform1f.bind(ctx);
+              ctx.uniform1f = (loc, val) => {
+                if (encodeSharpLocs.has(loc) && val === 1) encodeSharpSetToOne = true;
+                return origUniform1f(loc, val);
+              };
+              const origUniform1i = ctx.uniform1i.bind(ctx);
+              ctx.uniform1i = (loc, val) => {
+                const info = samplerLocInfo.get(loc);
+                if (info) {
+                  let map = samplerUnits.get(info.program);
+                  if (!map) { map = new Map(); samplerUnits.set(info.program, map); }
+                  map.set(info.name, val);
+                }
+                return origUniform1i(loc, val);
+              };
+              const origUseProgram = ctx.useProgram.bind(ctx);
+              ctx.useProgram = (program) => {
+                currentProgram = program;
+                return origUseProgram(program);
+              };
+              const origActiveTex = ctx.activeTexture.bind(ctx);
+              ctx.activeTexture = (unit) => {
+                activeUnit = unit - ctx.TEXTURE0;
+                return origActiveTex(unit);
+              };
+              const origBindTex = ctx.bindTexture.bind(ctx);
+              ctx.bindTexture = (target, tex) => {
+                if (target === ctx.TEXTURE_2D) unitTex.set(activeUnit, tex);
+                return origBindTex(target, tex);
+              };
+              const origTexImage2D = ctx.texImage2D.bind(ctx);
+              ctx.texImage2D = (...a) => {
+                const tex = unitTex.get(activeUnit);
+                if (tex && a.length >= 8) {
+                  const internalFormat = a[2];
+                  const format = a[6];
+                  const type = a[7];
+                  texIsRgba8.set(
+                    tex,
+                    (internalFormat === ctx.RGBA || internalFormat === ctx.RGBA8) &&
+                      format === ctx.RGBA &&
+                      type === ctx.UNSIGNED_BYTE,
+                  );
+                }
+                return origTexImage2D(...a);
+              };
+              if (typeof ctx.texStorage2D === 'function') {
+                const origTexStorage2D = ctx.texStorage2D.bind(ctx);
+                ctx.texStorage2D = (target, levels, internalformat, w, h) => {
+                  const tex = unitTex.get(activeUnit);
+                  if (tex) texIsRgba8.set(tex, internalformat === ctx.RGBA8);
+                  return origTexStorage2D(target, levels, internalformat, w, h);
+                };
+              }
+              const origBind = ctx.bindFramebuffer.bind(ctx);
+              ctx.bindFramebuffer = (target, fb) => {
+                if (target === ctx.FRAMEBUFFER || target === ctx.DRAW_FRAMEBUFFER) boundFb = fb;
+                return origBind(target, fb);
+              };
+              const origFbTex2D = ctx.framebufferTexture2D.bind(ctx);
+              ctx.framebufferTexture2D = (target, attachment, texTarget, tex, level) => {
+                if (boundFb && attachment === ctx.COLOR_ATTACHMENT0) fbColorTex.set(boundFb, tex);
+                return origFbTex2D(target, attachment, texTarget, tex, level);
+              };
+              const boundSamplerTex = (program, name) => {
+                const unit = samplerUnits.get(program)?.get(name);
+                return unit === undefined ? null : (unitTex.get(unit) ?? null);
+              };
+              for (const fn of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+                if (typeof ctx[fn] !== 'function') continue;
+                const orig = ctx[fn].bind(ctx);
+                ctx[fn] = (...a) => {
+                  const kind = programKind.get(currentProgram);
+                  if (boundFb === null) {
+                    canvasDraws += 1;
+                    if (kind === 'fxaa') {
+                      canvasProgramWasFxaa = true;
+                      const inputTex = boundSamplerTex(currentProgram, 'tDiffuse');
+                      if (outputSpareTex && inputTex === outputSpareTex && texIsRgba8.get(inputTex) === true) {
+                        fxaaSampledOutputSpare = true;
+                      }
+                    }
+                  } else {
+                    offscreenDraws += 1;
+                    const outTex = fbColorTex.get(boundFb) ?? null;
+                    const isRgba8 = outTex !== null && texIsRgba8.get(outTex) === true;
+                    if (kind === 'gtao' && isRgba8) gtaoOutputTex = outTex;
+                    if (kind === 'pd' && isRgba8) {
+                      pdOutputTex = outTex;
+                      if (gtaoOutputTex && boundSamplerTex(currentProgram, 'tDiffuse') === gtaoOutputTex) {
+                        pdSampledGtao = true;
+                      }
+                    }
+                    if (kind === 'bloomComposite' && outTex) bloomCompositeTex = outTex;
+                    if (kind === 'output' && isRgba8) {
+                      outputSpareTex = outTex;
+                      if (pdOutputTex && boundSamplerTex(currentProgram, 'tAO') === pdOutputTex) {
+                        outputSampledPdOnTAO = true;
+                      }
+                      if (bloomCompositeTex && boundSamplerTex(currentProgram, 'tBloom') === bloomCompositeTex) {
+                        outputSampledBloomOnTBloom = true;
+                      }
+                    }
+                  }
+                  return orig(...a);
+                };
+              }
+            }
+            return ctx;
+          };
+          const origRaf = window.requestAnimationFrame.bind(window);
+          window.requestAnimationFrame = (cb) => origRaf((ts) => {
+            canvasDraws = 0;
+            offscreenDraws = 0;
+            gtaoOutputTex = null;
+            pdSampledGtao = false;
+            pdOutputTex = null;
+            bloomCompositeTex = null;
+            outputSampledPdOnTAO = false;
+            outputSampledBloomOnTBloom = false;
+            outputSpareTex = null;
+            canvasProgramWasFxaa = false;
+            fxaaSampledOutputSpare = false;
+            encodeSharpSetToOne = false;
+            cb(ts);
+            if (!window.__postFrame && glCtx && canvasDraws > 0) {
+              window.__postFrame = {
+                canvasDraws,
+                offscreenDraws,
+                gtaoDrewToRgba8: gtaoOutputTex !== null,
+                pdSampledGtao,
+                pdDrewToRgba8: pdOutputTex !== null,
+                bloomCompositeRan: bloomCompositeTex !== null,
+                outputDrewToRgba8: outputSpareTex !== null,
+                outputSampledPdOnTAO,
+                outputSampledBloomOnTBloom,
+                canvasProgramWasFxaa,
+                fxaaSampledOutputSpare,
+                encodeSharpSetToOne,
+                glError: glCtx.getError(),
+                contextLost: glCtx.isContextLost(),
+              };
+            }
+          });
+        })();`,
+      });
+      await page.send("Page.navigate", { url: `${url}/` });
+
+      let postFrame: {
+        canvasDraws: number;
+        offscreenDraws: number;
+        gtaoDrewToRgba8: boolean;
+        pdSampledGtao: boolean;
+        pdDrewToRgba8: boolean;
+        bloomCompositeRan: boolean;
+        outputDrewToRgba8: boolean;
+        outputSampledPdOnTAO: boolean;
+        outputSampledBloomOnTBloom: boolean;
+        canvasProgramWasFxaa: boolean;
+        fxaaSampledOutputSpare: boolean;
+        encodeSharpSetToOne: boolean;
+        glError: number;
+        contextLost: boolean;
+      } | null = null;
+      for (let i = 0; i < 80; i++) {
+        postFrame = await page.evalJs(`window.__postFrame`);
+        if (postFrame) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      assert.ok(postFrame, "high-quality PostChain must draw its first frame");
+      assert.equal(postFrame.canvasDraws, 1, "FXAA final pass must draw once to the default framebuffer");
+      assert.ok(postFrame.offscreenDraws > 50, "scene, shadow, GTAO, bloom, and output passes must draw offscreen");
+      assert.equal(postFrame.gtaoDrewToRgba8, true, "GTAO pass must draw into an RGBA8 UNSIGNED_BYTE target");
+      assert.equal(postFrame.pdSampledGtao, true, "Poisson denoise tDiffuse must sample GTAO's RGBA8 output");
+      assert.equal(postFrame.pdDrewToRgba8, true, "GTAO Poisson denoise pass must draw into an RGBA8 UNSIGNED_BYTE target");
+      assert.equal(postFrame.bloomCompositeRan, true, "Bloom composite pass must draw its offscreen target");
+      assert.equal(postFrame.outputDrewToRgba8, true, "OutputShader must draw into the RGBA8 spare target under FXAA");
+      assert.equal(postFrame.outputSampledPdOnTAO, true, "OutputShader tAO sampler must read the denoised GTAO target");
+      assert.equal(postFrame.outputSampledBloomOnTBloom, true, "OutputShader tBloom sampler must read the bloom composite target");
+      assert.equal(postFrame.canvasProgramWasFxaa, true, "final canvas draw must execute the sharpAwareFxaa program");
+      assert.equal(postFrame.fxaaSampledOutputSpare, true, "FXAA tDiffuse sampler must read OutputShader's RGBA8 spare target");
+      assert.equal(postFrame.encodeSharpSetToOne, true, "OutputShader must set encodeSharp = 1 when feeding FXAA");
+      assert.equal(postFrame.glError, 0, "PostChain FXAA + GTAO frame must produce no WebGL errors");
+      assert.equal(postFrame.contextLost, false, "WebGL context must not be lost");
+      assert.deepEqual(page.errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it("preserves keyboard focus, Shift-blocked state, music toggle persistence/sync across renders, peer DOM identity, and lobby focus recovery", async () => {
     const page = await openBrowserPage(`${url}/`, { webgl: false, windowSize: "1280,800", ignoreWebglErrors: true });
     let bob: RoomConnection | null = null;

@@ -189,24 +189,40 @@ interface Piece {
 export function worldUv(g: THREE.BufferGeometry, scale: number, grain: Axis): void {
   const p = g.getAttribute('position');
   const n = g.getAttribute('normal');
-  const uv = new Float32Array(p.count * 2);
-  const c = [0, 0, 0];
-  for (let i = 0; i < p.count; i++) {
-    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i));
-    const d = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
-    c[0] = p.getX(i);
-    c[1] = p.getY(i);
-    c[2] = p.getZ(i);
-    let u: number, v: number;
-    if (d === grain) {
-      u = c[(d + 1) % 3];
-      v = c[(d + 2) % 3];
+  const count = p.count;
+  const uv = new Float32Array(count * 2);
+  const flat =
+    p instanceof THREE.BufferAttribute && p.itemSize === 3 && !p.normalized &&
+    n instanceof THREE.BufferAttribute && n.itemSize === 3 && !n.normalized;
+  const pArr = flat ? p.array : null;
+  const nArr = flat ? n.array : null;
+  for (let i = 0, o = 0, uo = 0; i < count; i++, o += 3, uo += 2) {
+    let px: number, py: number, pz: number, nx: number, ny: number, nz: number;
+    if (pArr && nArr) {
+      px = pArr[o]!; py = pArr[o + 1]!; pz = pArr[o + 2]!;
+      nx = nArr[o]!; ny = nArr[o + 1]!; nz = nArr[o + 2]!;
     } else {
-      u = c[grain];
-      v = c[3 - d - grain];
+      px = p.getX(i); py = p.getY(i); pz = p.getZ(i);
+      nx = n.getX(i); ny = n.getY(i); nz = n.getZ(i);
     }
-    uv[i * 2] = u / scale;
-    uv[i * 2 + 1] = v / scale;
+    const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+    const d = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
+    let u: number, v: number;
+    if (grain === 0) {
+      if (d === 0) { u = py; v = pz; }
+      else if (d === 1) { u = px; v = pz; }
+      else { u = px; v = py; }
+    } else if (grain === 1) {
+      if (d === 0) { u = py; v = pz; }
+      else if (d === 1) { u = pz; v = px; }
+      else { u = py; v = px; }
+    } else {
+      if (d === 0) { u = pz; v = py; }
+      else if (d === 1) { u = pz; v = px; }
+      else { u = px; v = py; }
+    }
+    uv[uo] = u / scale;
+    uv[uo + 1] = v / scale;
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
@@ -286,11 +302,24 @@ function prepare(piece: Piece): THREE.BufferGeometry {
 
 export function paintGeometry(g: THREE.BufferGeometry, fn: (x: number, y: number, z: number, out: THREE.Color) => void): void {
   const p = g.getAttribute('position');
-  const colors = new Float32Array(p.count * 3);
+  const count = p.count;
+  const colors = new Float32Array(count * 3);
   const c = new THREE.Color();
-  for (let i = 0; i < p.count; i++) {
-    fn(p.getX(i), p.getY(i), p.getZ(i), c);
-    colors.set([c.r, c.g, c.b], i * 3);
+  if (p instanceof THREE.BufferAttribute && p.itemSize === 3 && !p.normalized) {
+    const arr = p.array;
+    for (let i = 0, o = 0; i < count; i++, o += 3) {
+      fn(arr[o]!, arr[o + 1]!, arr[o + 2]!, c);
+      colors[o] = c.r;
+      colors[o + 1] = c.g;
+      colors[o + 2] = c.b;
+    }
+  } else {
+    for (let i = 0, o = 0; i < count; i++, o += 3) {
+      fn(p.getX(i), p.getY(i), p.getZ(i), c);
+      colors[o] = c.r;
+      colors[o + 1] = c.g;
+      colors[o + 2] = c.b;
+    }
   }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }

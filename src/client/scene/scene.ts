@@ -39,6 +39,7 @@ import {
   POST_PATIENCE, REACH_CLEAR, REDUCED_SPEED, REST_GAP, REST_HALF_X, REST_HALF_Z, REST_S_MIN, SCREEN_CENTRE,
   SEAT_BOARD, SEAT_KEPT_BASE, SLOT_X, SLOT_Z, SOY_R, STICK_HOP, STICK_TIP, STOOL_Z, TEA_R, TRAY_L,
   TRAY_PRIVATE, WASABI_BACK, WASABI_SINK, WASABI_SQUASH, domeHeight, gripSlices, materialId, pathAt, programLinked,
+  type PathPoint,
 } from './constants';
 import {
   computeLandingFit, computeLayout, computeLayoutDistance, geometryFootprint, portraitLandingBlend,
@@ -159,6 +160,7 @@ export class SushiScene {
   private readonly heroItems: THREE.Group[] = [];
   private readonly lanterns: THREE.Object3D[] = [];
   private readonly updateRain: (time: number) => void;
+  private readonly cullFront: (camera: THREE.Camera) => void;
   private readonly norenStrips: THREE.Object3D[] = [];
   private readonly beckoning: THREE.Object3D[] = [];
 
@@ -213,6 +215,7 @@ export class SushiScene {
     // its shadows and the faces turned away from the lanterns go black.
     const restore = (): void => {
       this.shadowsStale = true;
+      this.programCacheGen++;
       // Like a pause: the interval up to the next frame includes the rebuild, not a measure of the renderer.
       this.loopStarted = true;
       // The old map's GPU objects died with the old context: disposing it would delete handles the new one never made.
@@ -227,6 +230,7 @@ export class SushiScene {
     buildLighting(this.scene, this.quality);
     const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
     this.updateRain = room.updateRain;
+    this.cullFront = room.cullFront;
     this.lanterns.push(...room.lanterns);
     this.norenStrips.push(...room.norenStrips);
     this.beckoning.push(...room.beckoning);
@@ -431,6 +435,7 @@ export class SushiScene {
     }
     this.sizedAs = `${w}x${h}`;
     this.camera.aspect = w / h;
+    this.layoutDistDirty = true;
     // The layout is computed for the table as it is now: updateCamera then knows whether it still has to switch it.
     this.wasIdle = this.idle();
     this.layout = this.computeLayout();
@@ -630,13 +635,14 @@ export class SushiScene {
     this.updateAmbient(settle, motion);
     this.buddiesMoving = false;
     for (const seat of this.seats.values()) {
-      seat.buddy.setLook(this.buddyLook(seat));
+      this.applyBuddyLook(seat);
       if (seat.buddy.update(dt, this.time, motion)) this.buddiesMoving = true;
     }
     this.pointerInput.updateHover();
     // Shadows only change when something that casts one moved (ambient sway and camera parallax do not).
     this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale;
     this.shadowsStale = false;
+    this.cullFront(this.camera);
     if (this.post) {
       // A renderer that cannot hold POST_BUDGET for POST_PATIENCE refreshes sheds effects for good, costliest first (see
       // degrade() and timeRefresh).
@@ -666,15 +672,36 @@ export class SushiScene {
     return a.z !== b.z ? a.z - b.z : a.id - b.id;
   };
 
+  private programCacheGen = 1;
+
   /** Id of the program three last drew `material` with (untyped in @types/three); 0 before its first draw. */
   private programOf(material: THREE.Material): number {
-    return (this.renderer.properties.get(material) as { currentProgram?: { id: number } } | undefined)?.currentProgram?.id ?? 0;
+    const ud = material.userData;
+    if (ud._progGen === this.programCacheGen && typeof ud._progId === 'number' && ud._progId !== 0) {
+      return ud._progId;
+    }
+    const id = (this.renderer.properties.get(material) as { currentProgram?: { id: number } } | undefined)?.currentProgram?.id ?? 0;
+    if (id !== 0) {
+      ud._progId = id;
+      ud._progGen = this.programCacheGen;
+    }
+    return id;
   }
 
   /** A frame has been drawn (see updateAmbient: before it, the hero has nothing to fade from). */
   private drawn = false;
 
   private shadowsStale = true;
+
+  private pendingDuration(): number {
+    let sum = 0;
+    const steps = this.steps;
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i]!;
+      sum += s.expand ? s.estimate ?? 0 : s.duration;
+    }
+    return sum - (this.stepStarted ? this.stepT : 0);
+  }
 
   /**
    * Advance the beat queue by `dt` seconds. Reduced motion runs beats about ten times faster. A backlog (views arriving
@@ -683,14 +710,14 @@ export class SushiScene {
    * plan, from the state at that moment.
    */
   private runSteps(dt: number): void {
-    const pending = (): number => this.steps.reduce((sum, s) => sum + (s.expand ? s.estimate ?? 0 : s.duration), 0) - (this.stepStarted ? this.stepT : 0);
-    let backlog = pending();
+    if (this.steps.length === 0) return;
+    let backlog = this.pendingDuration();
     let guard = 0;
     if (backlog > MAX_LAG * 2) {
       sfx.quietly(() => {
         while (backlog > MAX_LAG && this.steps.length > 1 && guard++ < 200) {
           this.advance(Infinity);
-          backlog = pending();
+          backlog = this.pendingDuration();
         }
       });
     }
@@ -737,10 +764,11 @@ export class SushiScene {
    * Lighting and room
    * ------------------------------------------------------------------------------------------- */
 
+  private readonly textureLoader = new THREE.TextureLoader();
+
   private loadTexture(path: string, onLoad: (t: THREE.Texture) => void): void {
-    const loader = new THREE.TextureLoader();
     const url = new URL(path, document.baseURI).href;
-    loader.load(url, (t) => {
+    this.textureLoader.load(url, (t) => {
       if (this.disposed) {
         t.dispose();
         return;
@@ -987,6 +1015,7 @@ export class SushiScene {
     this.layoutKept(this.ownKept, { ...DESSERT_BOARD, depth: trayDepth }, OWN_KEPT_BASE);
     this.plateFront = plateFront;
     this.plateRight = plateRight;
+    this.layoutDistDirty = true;
   }
 
   /** World z of the own platter's front edge and x of its right end (camera framing). */
@@ -1087,9 +1116,13 @@ export class SushiScene {
     return -seat * (PERIMETER / n);
   }
 
+  private readonly pathScratch: PathPoint = { x: 0, z: 0, nx: 0, nz: 1, yaw: 0 };
+
   private placeTrays(): void {
+    const p = this.pathScratch;
+    const shift = this.trayShift + (this.idle() ? this.beltOffset : 0);
     for (const t of this.trays) {
-      const p = pathAt(this.seatS(t.seat) + this.trayShift + (this.idle() ? this.beltOffset : 0));
+      pathAt(this.seatS(t.seat) + shift, 0, p);
       t.root.position.set(p.x, 0, p.z);
       t.root.rotation.y = p.yaw;
     }
@@ -1172,9 +1205,6 @@ export class SushiScene {
   }
 
   private dropDish(d: Dish): void {
-    d.root.traverse((o) => {
-      if (o instanceof THREE.InstancedMesh) o.dispose();
-    });
     d.root.removeFromParent();
   }
 
@@ -2111,22 +2141,35 @@ export class SushiScene {
    * Per-frame updates
    * ------------------------------------------------------------------------------------------- */
 
-  private readonly tmpM = new THREE.Matrix4();
-  private readonly tmpQ = new THREE.Quaternion();
-  private readonly tmpV = new THREE.Vector3();
-  private readonly tmpS = new THREE.Vector3(1, 1, 1);
-
   private updateBelt(dt: number, ambient: number): void {
     const idle = this.idle();
+    const p = this.pathScratch;
     if (idle) this.beltOffset -= dt * 0.32 * ambient;
     if (this.beltOffset !== this.slatOffset) {
       this.slatOffset = this.beltOffset;
+      const step = PERIMETER / this.slatCount;
+      const arr = this.slats.instanceMatrix.array;
       for (let i = 0; i < this.slatCount; i++) {
-        const p = pathAt(i * (PERIMETER / this.slatCount) + this.beltOffset);
-        this.tmpQ.setFromAxisAngle(AXIS_Y, p.yaw);
-        this.tmpV.set(p.x, BELT_Y, p.z);
-        this.tmpM.compose(this.tmpV, this.tmpQ, this.tmpS);
-        this.slats.setMatrixAt(i, this.tmpM);
+        pathAt(i * step + this.beltOffset, 0, p);
+        const c = Math.cos(p.yaw);
+        const s = Math.sin(p.yaw);
+        const o = i * 16;
+        arr[o] = c;
+        arr[o + 1] = 0;
+        arr[o + 2] = -s;
+        arr[o + 3] = 0;
+        arr[o + 4] = 0;
+        arr[o + 5] = 1;
+        arr[o + 6] = 0;
+        arr[o + 7] = 0;
+        arr[o + 8] = s;
+        arr[o + 9] = 0;
+        arr[o + 10] = c;
+        arr[o + 11] = 0;
+        arr[o + 12] = p.x;
+        arr[o + 13] = BELT_Y;
+        arr[o + 14] = p.z;
+        arr[o + 15] = 1;
       }
       this.slats.instanceMatrix.needsUpdate = true;
       this.placeTrays();
@@ -2135,7 +2178,7 @@ export class SushiScene {
     for (const d of this.decor) {
       d.obj.visible = idle;
       if (!idle) continue;
-      const p = pathAt(d.s + this.beltOffset);
+      pathAt(d.s + this.beltOffset, 0, p);
       d.obj.position.set(p.x, BELT_Y, p.z);
       d.obj.rotation.y = p.yaw + Math.PI / 2;
     }
@@ -2214,27 +2257,30 @@ export class SushiScene {
     this.fx.steam(d.food, liquid, radius, alive);
   }
 
-  /** Landing response at `t` seconds: [vertical squash amount, vertical hop in model units]. */
-  private response(d: Dish, t: number): [number, number] {
-    if (!Number.isFinite(t) || t > 1.4) return [0, 0];
-    switch (d.traits.landing) {
-      case 'jiggle':
-        return [0.13 * Math.exp(-4.2 * t) * Math.sin(17 * t), 0];
-      case 'steam':
-      case 'settle':
-        return [0.05 * Math.exp(-9 * t) * Math.sin(19 * t), 0];
-      case 'clack':
-        return [0.025 * Math.exp(-10 * t) * Math.sin(24 * t), 0.06 * Math.exp(-9 * t) * Math.abs(Math.sin(15 * t))];
-      default: {
-        const _exhaustive: never = d.traits.landing;
-        return _exhaustive;
-      }
-    }
-  }
-
   /** Model transform inside its holder: resting by its lowest point, lifted, squashed about its base. */
   private poseFood(d: Dish): void {
-    const [a, hop] = this.response(d, d.impact);
+    const t = d.impact;
+    let a = 0;
+    let hop = 0;
+    if (Number.isFinite(t) && t <= 1.4) {
+      switch (d.traits.landing) {
+        case 'jiggle':
+          a = 0.13 * Math.exp(-4.2 * t) * Math.sin(17 * t);
+          break;
+        case 'steam':
+        case 'settle':
+          a = 0.05 * Math.exp(-9 * t) * Math.sin(19 * t);
+          break;
+        case 'clack':
+          a = 0.025 * Math.exp(-10 * t) * Math.sin(24 * t);
+          hop = 0.06 * Math.exp(-9 * t) * Math.abs(Math.sin(15 * t));
+          break;
+        default: {
+          const _exhaustive: never = d.traits.landing;
+          return _exhaustive;
+        }
+      }
+    }
     const sy = d.model * d.squash * (1 - a);
     const sxz = d.model * (1 + a * 0.5);
     d.food.scale.set(sxz, sy, sxz);
@@ -2651,15 +2697,22 @@ export class SushiScene {
     );
   }
 
+  private cachedLayoutDist = 0;
+  private layoutDistDirty = true;
+
   private layoutDistance(): number {
-    return computeLayoutDistance(
-      this.layout,
-      this.idle(),
-      this.camera.aspect,
-      () => this.renderer.domElement.clientHeight || window.innerHeight,
-      this.plateFront,
-      this.plateRight,
-    );
+    if (this.layoutDistDirty) {
+      this.cachedLayoutDist = computeLayoutDistance(
+        this.layout,
+        this.idle(),
+        this.camera.aspect,
+        () => this.renderer.domElement.clientHeight || window.innerHeight,
+        this.plateFront,
+        this.plateRight,
+      );
+      this.layoutDistDirty = false;
+    }
+    return this.cachedLayoutDist;
   }
 
   private applyCamera(blend: number): void {
@@ -2673,7 +2726,11 @@ export class SushiScene {
     }
     // A framing step rebuilds the projection (with the new lens too); a lens step alone rebuilds it here.
     if (!this.applyLandingView(blend) && lens) this.camera.updateProjectionMatrix();
-    const pos = new THREE.Vector3(L.target.x + this.parallax.x * 0.25, L.target.y + Math.sin(L.pitch) * dist + this.parallax.y * 0.12, L.target.z + Math.cos(L.pitch) * dist);
+    const pos = this.camTargetPos.set(
+      L.target.x + this.parallax.x * 0.25,
+      L.target.y + Math.sin(L.pitch) * dist + this.parallax.y * 0.12,
+      L.target.z + Math.cos(L.pitch) * dist,
+    );
     if (this.camPos.distanceToSquared(pos) > 1e-7 || this.camLook.distanceToSquared(L.target) > 1e-7) this.cameraMoving = true;
     this.camPos.lerp(pos, blend);
     this.camLook.lerp(L.target, blend);
@@ -2689,6 +2746,8 @@ export class SushiScene {
     }
   }
 
+  private readonly camTargetPos = new THREE.Vector3();
+  private readonly parallaxScratch = new THREE.Vector2();
   private wasIdle = true;
   /** The size (in CSS pixels) the table was last laid out for (see resize). */
   private sizedAs = '';
@@ -2699,6 +2758,7 @@ export class SushiScene {
     const idleNow = this.idle();
     if (idleNow !== this.wasIdle) {
       this.wasIdle = idleNow;
+      this.layoutDistDirty = true;
       // Its lens (fov) eases with the glide too (applyCamera), rather than switching in one frame.
       this.layout = this.computeLayout();
       this.placeOwnPlate();
@@ -2715,7 +2775,7 @@ export class SushiScene {
     // the sway is ambient motion: where that rests (see ambientRuns) the view holds still rather than easing after it,
     // except under reduced motion, which takes it back to the centre.
     if (!idleNow || ambient || !motion) {
-      const targetPx = this.pointerInput.parallaxTarget.clone().multiplyScalar(idleNow ? motion : 0);
+      const targetPx = this.parallaxScratch.copy(this.pointerInput.parallaxTarget).multiplyScalar(idleNow ? motion : 0);
       this.parallax.lerp(targetPx, 1 - Math.exp(-3 * dt));
     }
     if (idleNow) {
@@ -2845,7 +2905,7 @@ export class SushiScene {
     let onTray = false;
     if (tray) {
       tray.root.updateWorldMatrix(true, false);
-      onTray = this.lookRay.clone().applyMatrix4(this.lookM.copy(tray.root.matrixWorld).invert()).intersectsBox(TRAY_PRIVATE);
+      onTray = this.lookRay.applyMatrix4(this.lookM.copy(tray.root.matrixWorld).invert()).intersectsBox(TRAY_PRIVATE);
     }
     this.options.onLook?.(this.look, onTray ? null : at, onTray);
   }
@@ -2860,15 +2920,22 @@ export class SushiScene {
    * Where a seat's buddy turns: at the player its seat looks at (this camera, or that player's buddy) when the table
    * was told one, else by the seat's own turn.
    */
-  private buddyLook(seat: Seat): Look {
-    const look = this.seatLooks.get(seat.playerId) ?? { yaw: 0, pitch: 0 };
+  private applyBuddyLook(seat: Seat): void {
+    const look = this.seatLooks.get(seat.playerId);
+    if (!look) {
+      seat.buddy.setLook(0, 0);
+      return;
+    }
     const target = look.at === undefined ? null : look.at === this.selfId ? this.lookW.copy(this.camera.position) : (this.seats.get(look.at)?.buddy.head(this.lookW) ?? null);
-    if (!target) return look;
+    if (!target) {
+      seat.buddy.setLook(look.yaw, look.pitch);
+      return;
+    }
     const from = seat.buddy.head(this.lookV);
     seat.root.updateWorldMatrix(true, false);
     const m = this.lookM.copy(seat.root.matrixWorld).invert();
     const d = target.applyMatrix4(m).sub(from.applyMatrix4(m));
     // The buddy faces seat-local -z turned by yaw (see SeatAvatar).
-    return { yaw: Math.atan2(-d.x, -d.z), pitch: Math.atan2(d.y, Math.hypot(d.x, d.z)) };
+    seat.buddy.setLook(Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z)));
   }
 }

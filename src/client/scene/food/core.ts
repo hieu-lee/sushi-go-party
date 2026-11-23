@@ -174,12 +174,26 @@ export function deform(geometry: THREE.BufferGeometry, fn: (v: THREE.Vector3) =>
 
 export function paint(geometry: THREE.BufferGeometry, fn: (v: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
   const pos = geometry.getAttribute('position');
-  const colors = new Float32Array(pos.count * 3);
+  const count = pos.count;
+  const colors = new Float32Array(count * 3);
   const v = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i);
-    const c = fn(v);
-    colors.set([c.r, c.g, c.b], i * 3);
+  if (pos instanceof THREE.BufferAttribute && pos.itemSize === 3 && !pos.normalized) {
+    const arr = pos.array;
+    for (let i = 0, o = 0; i < count; i++, o += 3) {
+      v.set(arr[o]!, arr[o + 1]!, arr[o + 2]!);
+      const c = fn(v);
+      colors[o] = c.r;
+      colors[o + 1] = c.g;
+      colors[o + 2] = c.b;
+    }
+  } else {
+    for (let i = 0, o = 0; i < count; i++, o += 3) {
+      v.fromBufferAttribute(pos, i);
+      const c = fn(v);
+      colors[o] = c.r;
+      colors[o + 1] = c.g;
+      colors[o + 2] = c.b;
+    }
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return geometry;
@@ -188,12 +202,31 @@ export function paint(geometry: THREE.BufferGeometry, fn: (v: THREE.Vector3) => 
 export function paintBy(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3, n: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
   const pos = geometry.getAttribute('position');
   const nor = geometry.getAttribute('normal');
-  const colors = new Float32Array(pos.count * 3);
+  const count = pos.count;
+  const colors = new Float32Array(count * 3);
   const p = new THREE.Vector3(), n = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    p.fromBufferAttribute(pos, i);
-    if (nor) n.fromBufferAttribute(nor, i);
-    color(p, n).toArray(colors, i * 3);
+  const flatPos = pos instanceof THREE.BufferAttribute && pos.itemSize === 3 && !pos.normalized;
+  const flatNor = nor instanceof THREE.BufferAttribute && nor.itemSize === 3 && !nor.normalized;
+  if (flatPos && (!nor || flatNor)) {
+    const pArr = pos.array;
+    const nArr = flatNor ? nor.array : null;
+    for (let i = 0, o = 0; i < count; i++, o += 3) {
+      p.set(pArr[o]!, pArr[o + 1]!, pArr[o + 2]!);
+      if (nArr) n.set(nArr[o]!, nArr[o + 1]!, nArr[o + 2]!);
+      const c = color(p, n);
+      colors[o] = c.r;
+      colors[o + 1] = c.g;
+      colors[o + 2] = c.b;
+    }
+  } else {
+    for (let i = 0, o = 0; i < count; i++, o += 3) {
+      p.fromBufferAttribute(pos, i);
+      if (nor) n.fromBufferAttribute(nor, i);
+      const c = color(p, n);
+      colors[o] = c.r;
+      colors[o + 1] = c.g;
+      colors[o + 2] = c.b;
+    }
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return geometry;
@@ -214,19 +247,22 @@ export function ellipse(rx: number, ry: number): THREE.Shape {
   return shape;
 }
 
+function hash3(a: number, b: number, c: number): number {
+  const n = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+function fade(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
 export function noise3(x: number, y: number, z: number): number {
-  const h = (a: number, b: number, c: number): number => {
-    const n = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
-    return n - Math.floor(n);
-  };
   const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
-  const tx = x - fx, ty = y - fy, tz = z - fz;
-  const s = (t: number): number => t * t * (3 - 2 * t);
-  const ux = s(tx), uy = s(ty), uz = s(tz);
-  const c00 = lerp(h(fx, fy, fz), h(fx + 1, fy, fz), ux);
-  const c10 = lerp(h(fx, fy + 1, fz), h(fx + 1, fy + 1, fz), ux);
-  const c01 = lerp(h(fx, fy, fz + 1), h(fx + 1, fy, fz + 1), ux);
-  const c11 = lerp(h(fx, fy + 1, fz + 1), h(fx + 1, fy + 1, fz + 1), ux);
+  const ux = fade(x - fx), uy = fade(y - fy), uz = fade(z - fz);
+  const c00 = lerp(hash3(fx, fy, fz), hash3(fx + 1, fy, fz), ux);
+  const c10 = lerp(hash3(fx, fy + 1, fz), hash3(fx + 1, fy + 1, fz), ux);
+  const c01 = lerp(hash3(fx, fy, fz + 1), hash3(fx + 1, fy, fz + 1), ux);
+  const c11 = lerp(hash3(fx, fy + 1, fz + 1), hash3(fx + 1, fy + 1, fz + 1), ux);
   return lerp(lerp(c00, c10, uy), lerp(c01, c11, uy), uz);
 }
 
@@ -354,12 +390,14 @@ export class Builder {
 }
 
 const primitives = new Map<string, THREE.BufferGeometry>();
+const primitiveSet = new Set<THREE.BufferGeometry>();
 
 function primitive(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
   const hit = primitives.get(key);
   if (hit) return hit;
   const made = make();
   primitives.set(key, made);
+  primitiveSet.add(made);
   return made;
 }
 
@@ -378,42 +416,43 @@ function sharedGrainGeometry(): THREE.BufferGeometry {
   return grainGeometry;
 }
 
-function triangleArea(geometry: THREE.BufferGeometry): number {
-  const g = geometry.index ? geometry.toNonIndexed() : geometry;
-  const pos = g.getAttribute('position');
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  let area = 0;
-  for (let i = 0; i < pos.count; i += 3) {
-    a.fromBufferAttribute(pos, i);
-    b.fromBufferAttribute(pos, i + 1);
-    c.fromBufferAttribute(pos, i + 2);
-    area += b.sub(a).cross(c.sub(a)).length() / 2;
-  }
-  if (g !== geometry) g.dispose();
-  return area;
-}
-
-function surfaceSampler(geometry: THREE.BufferGeometry, random: () => number): (p: THREE.Vector3, n: THREE.Vector3) => void {
+function surfaceSampler(geometry: THREE.BufferGeometry, random: () => number): { draw: (p: THREE.Vector3, n: THREE.Vector3) => void; totalArea: number } {
   const pos = geometry.getAttribute('position');
   const nor = geometry.getAttribute('normal');
   const tris = pos.count / 3;
   const cumulative = new Float32Array(tris);
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const flatPos = pos instanceof THREE.BufferAttribute && pos.itemSize === 3 && !pos.normalized;
+  const flatNor = nor instanceof THREE.BufferAttribute && nor.itemSize === 3 && !nor.normalized;
+  const posArr = flatPos ? pos.array : null;
+  const norArr = flatNor ? nor.array : null;
   let total = 0;
-  for (let i = 0; i < tris; i++) {
-    a.fromBufferAttribute(pos, i * 3);
-    b.fromBufferAttribute(pos, i * 3 + 1);
-    c.fromBufferAttribute(pos, i * 3 + 2);
-    total += b.sub(a).cross(c.sub(a)).length() / 2;
-    cumulative[i] = total;
+  if (posArr) {
+    for (let i = 0, o = 0; i < tris; i++, o += 9) {
+      const ax = posArr[o]!, ay = posArr[o + 1]!, az = posArr[o + 2]!;
+      const bx = posArr[o + 3]! - ax, by = posArr[o + 4]! - ay, bz = posArr[o + 5]! - az;
+      const cx = posArr[o + 6]! - ax, cy = posArr[o + 7]! - ay, cz = posArr[o + 8]! - az;
+      const crx = by * cz - bz * cy, cry = bz * cx - bx * cz, crz = bx * cy - by * cx;
+      total += Math.sqrt(crx * crx + cry * cry + crz * crz) / 2;
+      cumulative[i] = total;
+    }
+  } else {
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < tris; i++) {
+      a.fromBufferAttribute(pos, i * 3);
+      b.fromBufferAttribute(pos, i * 3 + 1);
+      c.fromBufferAttribute(pos, i * 3 + 2);
+      total += b.sub(a).cross(c.sub(a)).length() / 2;
+      cumulative[i] = total;
+    }
   }
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const na = new THREE.Vector3(), nb = new THREE.Vector3(), nc = new THREE.Vector3();
-  return (p, n) => {
+  const draw = (p: THREE.Vector3, n: THREE.Vector3): void => {
     const x = random() * total;
     let lo = 0, hi = tris - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if ((cumulative[mid] ?? 0) < x) lo = mid + 1;
+      if (cumulative[mid]! < x) lo = mid + 1;
       else hi = mid;
     }
     let u = random(), v = random();
@@ -422,15 +461,30 @@ function surfaceSampler(geometry: THREE.BufferGeometry, random: () => number): (
       v = 1 - v;
     }
     const w = 1 - u - v;
-    a.fromBufferAttribute(pos, lo * 3);
-    b.fromBufferAttribute(pos, lo * 3 + 1);
-    c.fromBufferAttribute(pos, lo * 3 + 2);
-    p.set(0, 0, 0).addScaledVector(a, w).addScaledVector(b, u).addScaledVector(c, v);
-    na.fromBufferAttribute(nor, lo * 3);
-    nb.fromBufferAttribute(nor, lo * 3 + 1);
-    nc.fromBufferAttribute(nor, lo * 3 + 2);
-    n.set(0, 0, 0).addScaledVector(na, w).addScaledVector(nb, u).addScaledVector(nc, v).normalize();
+    if (posArr && norArr) {
+      const o = lo * 9;
+      p.set(
+        posArr[o]! * w + posArr[o + 3]! * u + posArr[o + 6]! * v,
+        posArr[o + 1]! * w + posArr[o + 4]! * u + posArr[o + 7]! * v,
+        posArr[o + 2]! * w + posArr[o + 5]! * u + posArr[o + 8]! * v,
+      );
+      n.set(
+        norArr[o]! * w + norArr[o + 3]! * u + norArr[o + 6]! * v,
+        norArr[o + 1]! * w + norArr[o + 4]! * u + norArr[o + 7]! * v,
+        norArr[o + 2]! * w + norArr[o + 5]! * u + norArr[o + 8]! * v,
+      ).normalize();
+    } else {
+      a.fromBufferAttribute(pos, lo * 3);
+      b.fromBufferAttribute(pos, lo * 3 + 1);
+      c.fromBufferAttribute(pos, lo * 3 + 2);
+      p.set(0, 0, 0).addScaledVector(a, w).addScaledVector(b, u).addScaledVector(c, v);
+      na.fromBufferAttribute(nor, lo * 3);
+      nb.fromBufferAttribute(nor, lo * 3 + 1);
+      nc.fromBufferAttribute(nor, lo * 3 + 2);
+      n.set(0, 0, 0).addScaledVector(na, w).addScaledVector(nb, u).addScaledVector(nc, v).normalize();
+    }
   };
+  return { draw, totalArea: total };
 }
 
 function grainLayout(key: string, geometry: THREE.BufferGeometry, density: number, skipBelow: number): Float32Array {
@@ -439,16 +493,18 @@ function grainLayout(key: string, geometry: THREE.BufferGeometry, density: numbe
   const sample = geometry.index ? geometry.toNonIndexed() : geometry.clone();
   if (!sample.getAttribute('normal')) sample.computeVertexNormals();
   const random = rng(hashString(key));
-  const draw = surfaceSampler(sample, random);
-  const target = Math.round(Math.min(900, triangleArea(sample) * density));
-  const out: number[] = [];
+  const { draw, totalArea } = surfaceSampler(sample, random);
+  const target = Math.round(Math.min(900, totalArea * density));
+  const out = new Float32Array(target * 16);
+  let written = 0;
   const p = new THREE.Vector3(), n = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3(), r = new THREE.Vector3();
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const tilt = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const basis = new THREE.Matrix4();
-  for (let tries = 0; out.length / 16 < target && tries < target * 3; tries++) {
+  const targetFloats = target * 16;
+  for (let tries = 0; written < targetFloats && tries < target * 3; tries++) {
     draw(p, n);
     if (n.y < skipBelow) continue;
     r.set(random() - 0.5, random() - 0.5, random() - 0.5);
@@ -463,10 +519,11 @@ function grainLayout(key: string, geometry: THREE.BufferGeometry, density: numbe
     s.set(k, 0.9 + random() * 0.3, k);
     p.addScaledVector(n, 0.004);
     m.compose(p, q, s);
-    out.push(...m.elements);
+    m.toArray(out, written);
+    written += 16;
   }
   sample.dispose();
-  const layout = new Float32Array(out);
+  const layout = written === out.length ? out : out.slice(0, written);
   grainLayouts.set(key, layout);
   return layout;
 }
@@ -506,6 +563,7 @@ export function compact(root: THREE.Group): THREE.Group {
       inst.applyMatrix4(object.matrixWorld);
       inst.castShadow = false;
       inst.receiveShadow = true;
+      inst.computeBoundingBox();
       inst.computeBoundingSphere();
       out.add(inst);
       object.dispose();
@@ -530,7 +588,7 @@ export function compact(root: THREE.Group): THREE.Group {
     mesh.receiveShadow = true;
     out.add(mesh);
   }
-  for (const g of sources) if (![...primitives.values()].includes(g)) g.dispose();
+  for (const g of sources) if (!primitiveSet.has(g)) g.dispose();
   return out;
 }
 
@@ -543,6 +601,7 @@ export function disposeCoreResources(): void {
   textures.clear();
   for (const geometry of primitives.values()) geometry.dispose();
   primitives.clear();
+  primitiveSet.clear();
   grainGeometry?.dispose();
   grainGeometry = null;
   grainLayouts.clear();

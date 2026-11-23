@@ -41,6 +41,10 @@ interface ScenePointerHost {
 export class ScenePointer {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2(-10, -10);
+  private readonly proxies: THREE.Object3D[] = [];
+  private readonly activeHandIds = new Set<string>();
+  private readonly heldInv = new THREE.Matrix4();
+  private readonly heldRay = new THREE.Ray();
   private readonly disposers: (() => void)[] = [];
   readonly parallaxTarget = new THREE.Vector2();
   private readonly dot = Object.assign(document.createElement('div'), { className: 'look-dot' });
@@ -318,17 +322,28 @@ export class ScenePointer {
     if (!this.host.isEnabled() || own.domeOpen < 0.8) return null;
     // Only cards of the latest hand: the tray may still show the previous one while its pass is queued.
     const hand = this.host.activeHand();
-    const proxies: THREE.Object3D[] = [];
+    this.activeHandIds.clear();
+    for (let i = 0; i < hand.length; i++) this.activeHandIds.add(hand[i]!.id);
+    const proxies = this.proxies;
+    proxies.length = 0;
     let held: Dish | null = null;
     const heldId = this.host.getHeldId();
     for (const d of this.host.trayDishes()) {
-      if (!d.proxy || this.host.isTransferring(d.id) || d.flight || !hand.some((c) => c.id === d.id)) continue;
+      if (!d.proxy || this.host.isTransferring(d.id) || d.flight || !this.activeHandIds.has(d.id)) continue;
       proxies.push(d.proxy);
       if (d.id === heldId) held = d;
     }
     const hit = this.raycaster.intersectObjects(proxies, false)[0];
     // The held dish rises above its proxy: aiming at the model in the sticks takes it (to play), not the dish behind.
-    const lifted = held ? this.raycaster.intersectObject(held.food, true)[0] : undefined;
+    // Broadphase against held.bounds first so missing rays skip the expensive 20k-43k triangle mesh intersection.
+    let lifted: THREE.Intersection | undefined;
+    if (held) {
+      held.food.updateWorldMatrix(true, true);
+      this.heldRay.copy(this.raycaster.ray).applyMatrix4(this.heldInv.copy(held.food.matrixWorld).invert());
+      if (this.heldRay.intersectsBox(held.bounds)) {
+        lifted = this.raycaster.intersectObject(held.food, true)[0];
+      }
+    }
     if (held && lifted && (!hit || lifted.distance < hit.distance)) return held.id;
     const id = hit?.object.userData.dishId;
     return typeof id === 'string' ? id : null;

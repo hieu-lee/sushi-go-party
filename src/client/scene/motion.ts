@@ -209,6 +209,8 @@ export class FoodFx {
   private readonly ripples: Ripple[] = [];
   private readonly owned: { dispose(): void }[] = [];
   private readonly v = new THREE.Vector3();
+  private readonly scaleV = new THREE.Vector3();
+  private rippleGeo: THREE.RingGeometry | null = null;
 
   constructor(private readonly scene: THREE.Scene, private readonly camera: THREE.Camera) {}
 
@@ -287,9 +289,12 @@ export class FoodFx {
       if (!r) {
         if (this.ripples.length >= RIPPLES) return;
         const mat = new THREE.MeshBasicMaterial({ color: '#fff2d8', transparent: true, depthWrite: false, opacity: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-        const geo = new THREE.RingGeometry(0.9, 1, 40).rotateX(-Math.PI / 2);
-        this.owned.push(mat, geo);
-        r = { mesh: new THREE.Mesh(geo, mat), age: 0, delay: 0, radius: 1, alive };
+        if (!this.rippleGeo) {
+          this.rippleGeo = new THREE.RingGeometry(0.9, 1, 40).rotateX(-Math.PI / 2);
+          this.owned.push(this.rippleGeo);
+        }
+        this.owned.push(mat);
+        r = { mesh: new THREE.Mesh(this.rippleGeo, mat), age: 0, delay: 0, radius: 1, alive };
         this.ripples.push(r);
       }
       r.mesh.position.set(0, y, 0);
@@ -323,7 +328,7 @@ export class FoodFx {
       w.anchor.updateWorldMatrix(true, false);
       this.v.copy(w.offset);
       w.anchor.localToWorld(this.v);
-      const s = w.anchor.getWorldScale(new THREE.Vector3()).y * w.size;
+      const s = w.anchor.getWorldScale(this.scaleV).y * w.size;
       w.mesh.position.set(this.v.x + Math.sin(w.phase + k * 3) * 0.04 * s, this.v.y + k * 0.32 * s, this.v.z);
       w.mesh.quaternion.copy(this.camera.quaternion);
       w.mesh.scale.set(s * (0.6 + k * 0.7), s * (0.5 + k * 0.6), 1);

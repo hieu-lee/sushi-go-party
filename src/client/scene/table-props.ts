@@ -16,8 +16,7 @@ import {
 import type { Tray } from './types';
 
 interface TrayGeometries {
-  base: THREE.BufferGeometry;
-  rim: THREE.BufferGeometry;
+  body: THREE.BufferGeometry;
   inner: THREE.BufferGeometry;
   trim: THREE.BufferGeometry;
   dome: THREE.BufferGeometry;
@@ -165,10 +164,14 @@ export class TablePropKit {
       frame.holes.push(hole);
       const rimDepth = 0.12;
       const rimBevel = 0.015;
-      const rim = new THREE.ExtrudeGeometry(frame, { depth: rimDepth, bevelEnabled: true, bevelSize: rimBevel, bevelThickness: rimBevel, bevelSegments: 2 }).rotateX(-Math.PI / 2);
+      const rim = new THREE.ExtrudeGeometry(frame, { depth: rimDepth, bevelEnabled: true, bevelSize: rimBevel, bevelThickness: rimBevel, bevelSegments: 2 }).rotateX(-Math.PI / 2).translate(0, baseDepth, 0);
       const baseShape = new THREE.Shape();
       rounded(baseShape, w, d, r);
       const base = new THREE.ExtrudeGeometry(baseShape, { depth: baseDepth, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 }).rotateX(-Math.PI / 2);
+      const body = mergeGeometries([base, rim]);
+      base.dispose();
+      rim.dispose();
+      if (!body) throw new Error('tray body merge failed');
       const inner = new THREE.PlaneGeometry(TRAY_L - 0.16, TRAY_D - 0.16).rotateX(-Math.PI / 2);
       // Brass corner fittings (kanagu) wrapping each rim corner, plus two small carrying grips on the short ends.
       const trimParts: THREE.BufferGeometry[] = [];
@@ -222,7 +225,7 @@ export class TablePropKit {
       ].map(([offset, y]) => new THREE.Vector2(skirtRadius + offset, y)));
       const proxy = new THREE.BoxGeometry(TRAY_L, 0.7, TRAY_D).translate(0, 0.35, 0);
       if (!trim) throw new Error('tray trim merge failed');
-      this.trayGeometries = { base, rim, inner, trim, dome, band, proxy };
+      this.trayGeometries = { body, inner, trim, dome, band, proxy };
       for (const g of Object.values(this.trayGeometries)) this.kit.own(g);
       const innerTex = canvasTex(512, 256, (ctx, cw, ch) => {
         woodGrain('#e6c89c', '#c39b6a', '#f6e2c2', 31)(ctx, cw, ch);
@@ -243,16 +246,14 @@ export class TablePropKit {
     const Mt = this.trayMaterials;
     if (!Mt) throw new Error('tray materials missing');
     const root = new THREE.Group();
-    const base = new THREE.Mesh(G.base, Mt.lacquer);
-    base.position.y = BELT_Y;
-    const rim = new THREE.Mesh(G.rim, Mt.lacquer);
-    rim.position.y = BELT_Y + baseDepth;
+    const body = new THREE.Mesh(G.body, Mt.lacquer);
+    body.position.y = BELT_Y;
+    body.castShadow = body.receiveShadow = true;
     const inner = new THREE.Mesh(G.inner, Mt.inner);
     inner.position.y = BELT_Y + TRAY_FLOOR;
     const trim = new THREE.Mesh(G.trim, this.kit.mat('brass'));
     trim.position.y = BELT_Y;
     trim.castShadow = true;
-    for (const m of [base, rim]) m.castShadow = m.receiveShadow = true;
     inner.receiveShadow = true;
     const content = new THREE.Group();
     content.position.y = BELT_Y + TRAY_FLOOR;
@@ -267,7 +268,7 @@ export class TablePropKit {
     proxy.userData.dome = true;
     dome.add(shell, footRing, knob, proxy);
     dome.position.y = DOME_Y;
-    root.add(base, rim, inner, trim, content, dome);
+    root.add(body, inner, trim, content, dome);
     scene.add(root);
     return { root, content, dome, domeOpen: 0, domeTarget: 0, domeFrom: 0, domeT: 1, hover: 0, steamed: false, seat: 0 };
   }
@@ -281,7 +282,7 @@ export class TablePropKit {
     ].map(([r, y]) => new THREE.Vector2(r, y)), 36));
     let mat = this.smallPlateMats.get(color);
     if (!mat) {
-      const tex = this.kit.own(canvasTex(64, 32, (ctx, w, h) => {
+      const tex = this.kit.own(canvasTex(1, 32, (ctx, w, h) => {
         ctx.fillStyle = '#f3ebd8';
         ctx.fillRect(0, 0, w, h);
         ctx.fillStyle = '#bd966d';
@@ -384,7 +385,7 @@ export class TablePropKit {
   specialFlag(): THREE.Group {
     if (this.flagTemplate) return this.flagTemplate.clone(true);
     this.flagMat ??= new THREE.MeshStandardMaterial({
-      map: canvasTex(128, 64, (ctx, w, h) => {
+      map: canvasTex(1, 64, (ctx, w, h) => {
         ['#ff5d5d', '#ff9f43', '#ffd84d', '#62c46b', '#4fa3ff', '#9b6bff'].forEach((c, i) => {
           ctx.fillStyle = c;
           ctx.fillRect(0, (i * h) / 6, w, h / 6 + 1);

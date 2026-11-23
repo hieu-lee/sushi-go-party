@@ -128,7 +128,10 @@ function browserEnvironment(container: HTMLElement | undefined): VoiceEnvironmen
         level: () => {
           analyser.getFloatTimeDomainData(samples);
           let sum = 0;
-          for (const v of samples) sum += v * v;
+          for (let i = 0; i < samples.length; i += 1) {
+            const v = samples[i];
+            sum += v * v;
+          }
           return Math.sqrt(sum / samples.length);
         },
         close: () => {
@@ -183,6 +186,9 @@ export class VoiceChat {
   private meterTimer: ReturnType<typeof setInterval> | null = null;
   /** When each seat heard talking was last above SPEAK_OFF. */
   private readonly lastLoud = new Map<string, number>();
+  /** Membership mirror of `current.speaking`, plus a scratch set reused across `measure()` ticks. */
+  private readonly speakingSet = new Set<string>();
+  private readonly nextSpeaking = new Set<string>();
 
   constructor(
     private readonly channel: SignalChannel,
@@ -243,6 +249,8 @@ export class VoiceChat {
     this.stopMeters();
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = null;
+    this.speakingSet.clear();
+    this.nextSpeaking.clear();
     this.patch({ status: 'off', peers: {}, message: null, speaking: [] });
   }
 
@@ -442,8 +450,9 @@ export class VoiceChat {
     peer.audio.srcObject = null;
     peer.audio.remove();
     this.lastLoud.delete(id);
+    const wasSpeaking = this.speakingSet.delete(id);
     const { [id]: _removed, ...rest } = this.current.peers;
-    this.patch({ peers: rest, speaking: this.current.speaking.filter((s) => s !== id) });
+    this.patch(wasSpeaking ? { peers: rest, speaking: this.current.speaking.filter((s) => s !== id) } : { peers: rest });
   }
 
   private startMeters(): void {
@@ -456,20 +465,37 @@ export class VoiceChat {
     this.lastLoud.clear();
   }
 
+  private sampleSeat(id: string, meter: LevelMeter | null, now: number): boolean {
+    const level = meter?.level() ?? 0;
+    const was = this.speakingSet.has(id);
+    if (level > (was ? SPEAK_OFF : SPEAK_ON)) this.lastLoud.set(id, now);
+    const last = this.lastLoud.get(id);
+    if (last !== undefined && now - last < (was ? SPEAK_HOLD_MS : 1)) {
+      this.nextSpeaking.add(id);
+      return !was;
+    }
+    return was;
+  }
+
   /** Who is talking: each meter's seat, with a short hold so the speaker icon does not flicker between words. */
   private measure(): void {
     const now = Date.now();
-    const meters: [string, LevelMeter | null][] = [...this.peers.values()].map((p) => [p.id, p.meter]);
-    if (this.selfId) meters.push([this.selfId, this.current.micEnabled ? this.ownMeter : null]);
-    const speaking: string[] = [];
-    for (const [id, meter] of meters) {
-      const level = meter?.level() ?? 0;
-      const was = this.current.speaking.includes(id);
-      if (level > (was ? SPEAK_OFF : SPEAK_ON)) this.lastLoud.set(id, now);
-      const last = this.lastLoud.get(id);
-      if (last !== undefined && now - last < (was ? SPEAK_HOLD_MS : 1)) speaking.push(id);
+    this.nextSpeaking.clear();
+    let changed = false;
+    for (const peer of this.peers.values()) {
+      if (this.sampleSeat(peer.id, peer.meter, now)) changed = true;
     }
-    if (speaking.join() !== this.current.speaking.join()) this.patch({ speaking });
+    if (this.selfId && this.sampleSeat(this.selfId, this.current.micEnabled ? this.ownMeter : null, now)) {
+      changed = true;
+    }
+    if (!changed && this.nextSpeaking.size === this.speakingSet.size) return;
+    this.speakingSet.clear();
+    const speaking: string[] = [];
+    for (const id of this.nextSpeaking) {
+      this.speakingSet.add(id);
+      speaking.push(id);
+    }
+    this.patch({ speaking });
   }
 
   private patch(change: Partial<VoiceState>): void {

@@ -152,13 +152,34 @@ function sameGeometry(a: THREE.BufferGeometry, b: THREE.BufferGeometry): boolean
 }
 
 /**
+ * Clone a cached food template while sharing immutable `InstancedMesh` buffers (`instanceMatrix`, `instanceColor`,
+ * bounding volumes) instead of allocating and uploading a fresh 35–58 KB matrix VBO per dish copy.
+ */
+function cloneFoodObject(source: THREE.Object3D): THREE.Object3D {
+  if (source instanceof THREE.InstancedMesh) {
+    const copy = new THREE.InstancedMesh(source.geometry, source.material, 0);
+    THREE.Mesh.prototype.copy.call(copy, source, false);
+    copy.count = source.count;
+    copy.instanceMatrix = source.instanceMatrix;
+    copy.instanceColor = source.instanceColor;
+    copy.boundingBox = source.boundingBox;
+    copy.boundingSphere = source.boundingSphere;
+    for (let i = 0; i < source.children.length; i++) copy.add(cloneFoodObject(source.children[i]!));
+    return copy;
+  }
+  const copy = source.clone(false);
+  for (let i = 0; i < source.children.length; i++) copy.add(cloneFoodObject(source.children[i]!));
+  return copy;
+}
+
+/**
  * Build (or clone from cache) the model for a dish. `type` is a catalog key such as 'nigiri' or 'maki-roll';
  * `variant` follows the rules lane (nigiri 1/2/3, maki 1-3, uramaki 3-5, onigiri 0-3, fruit 0-5).
  * Unknown keys return a generic rice ball so the table never shows a hole.
  */
 export function createFood(type: string, variant?: number, options: FoodOptions = {}): THREE.Group {
   const source = template(type, variant, options);
-  const copy = source.clone(true);
+  const copy = cloneFoodObject(source) as THREE.Group;
   copy.userData.foodKey = source.userData.foodKey;
   return copy;
 }
@@ -172,39 +193,110 @@ export function foodBounds(type: string, variant?: number, options: FoodOptions 
   const source = template(type, variant, options);
   let box = bounds.get(source.name);
   if (!box) {
-    const measured = new THREE.Box3();
-    eachVertex(source, (v) => measured.expandByPoint(v));
-    box = measured;
+    box = measureBounds(source);
     bounds.set(source.name, box);
   }
   return box;
 }
 
-/** Calls `visit` with each mesh geometry of a model and its model-space matrix (once per instance of instanced meshes). */
-function eachPart(source: THREE.Group, visit: (geometry: THREE.BufferGeometry, matrix: THREE.Matrix4) => void): void {
-  const world = new THREE.Matrix4(), instance = new THREE.Matrix4();
+function expandPartBounds(
+  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  posArr: THREE.TypedArray | null,
+  vCount: number,
+  m0: number, m1: number, m2: number,
+  m4: number, m5: number, m6: number,
+  m8: number, m9: number, m10: number,
+  m12: number, m13: number, m14: number,
+  boundsOut: Float64Array,
+): void {
+  let minX = boundsOut[0]!, minY = boundsOut[1]!, minZ = boundsOut[2]!;
+  let maxX = boundsOut[3]!, maxY = boundsOut[4]!, maxZ = boundsOut[5]!;
+  if (posArr) {
+    const len = vCount * 3;
+    for (let i = 0; i < len; i += 3) {
+      const vx = posArr[i]!, vy = posArr[i + 1]!, vz = posArr[i + 2]!;
+      const x = m0 * vx + m4 * vy + m8 * vz + m12;
+      const y = m1 * vx + m5 * vy + m9 * vz + m13;
+      const z = m2 * vx + m6 * vy + m10 * vz + m14;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+  } else {
+    for (let i = 0; i < vCount; i++) {
+      const vx = position.getX(i), vy = position.getY(i), vz = position.getZ(i);
+      const x = m0 * vx + m4 * vy + m8 * vz + m12;
+      const y = m1 * vx + m5 * vy + m9 * vz + m13;
+      const z = m2 * vx + m6 * vy + m10 * vz + m14;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+  }
+  boundsOut[0] = minX; boundsOut[1] = minY; boundsOut[2] = minZ;
+  boundsOut[3] = maxX; boundsOut[4] = maxY; boundsOut[5] = maxZ;
+}
+
+const scratchBounds = new Float64Array(6);
+
+/** Exact model-space AABB over every vertex of every mesh and instanced mesh in `source`. */
+function measureBounds(source: THREE.Group): THREE.Box3 {
+  scratchBounds[0] = Infinity; scratchBounds[1] = Infinity; scratchBounds[2] = Infinity;
+  scratchBounds[3] = -Infinity; scratchBounds[4] = -Infinity; scratchBounds[5] = -Infinity;
   source.updateMatrixWorld(true);
   source.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
-    const count = object instanceof THREE.InstancedMesh ? object.count : 1;
-    for (let k = 0; k < count; k++) {
-      world.copy(object.matrixWorld);
-      if (object instanceof THREE.InstancedMesh) {
-        object.getMatrixAt(k, instance);
-        world.multiply(instance);
+    const position = object.geometry.getAttribute('position');
+    if (!position || position.count === 0) return;
+    const vCount = position.count;
+    const flatPos = position instanceof THREE.BufferAttribute && position.itemSize === 3 && !position.normalized;
+    const posArr = flatPos ? position.array : null;
+    const we = object.matrixWorld.elements;
+    const w0 = we[0]!, w1 = we[1]!, w2 = we[2]!;
+    const w4 = we[4]!, w5 = we[5]!, w6 = we[6]!;
+    const w8 = we[8]!, w9 = we[9]!, w10 = we[10]!;
+    const w12 = we[12]!, w13 = we[13]!, w14 = we[14]!;
+
+    if (object instanceof THREE.InstancedMesh) {
+      const im = object.instanceMatrix.array;
+      const count = object.count;
+      for (let k = 0; k < count; k++) {
+        const o = k * 16;
+        const i0 = im[o]!, i1 = im[o + 1]!, i2 = im[o + 2]!;
+        const i4 = im[o + 4]!, i5 = im[o + 5]!, i6 = im[o + 6]!;
+        const i8 = im[o + 8]!, i9 = im[o + 9]!, i10 = im[o + 10]!;
+        const i12 = im[o + 12]!, i13 = im[o + 13]!, i14 = im[o + 14]!;
+        expandPartBounds(
+          position, posArr, vCount,
+          w0 * i0 + w4 * i1 + w8 * i2,
+          w1 * i0 + w5 * i1 + w9 * i2,
+          w2 * i0 + w6 * i1 + w10 * i2,
+          w0 * i4 + w4 * i5 + w8 * i6,
+          w1 * i4 + w5 * i5 + w9 * i6,
+          w2 * i4 + w6 * i5 + w10 * i6,
+          w0 * i8 + w4 * i9 + w8 * i10,
+          w1 * i8 + w5 * i9 + w9 * i10,
+          w2 * i8 + w6 * i9 + w10 * i10,
+          w0 * i12 + w4 * i13 + w8 * i14 + w12,
+          w1 * i12 + w5 * i13 + w9 * i14 + w13,
+          w2 * i12 + w6 * i13 + w10 * i14 + w14,
+          scratchBounds,
+        );
       }
-      visit(object.geometry, world);
+    } else {
+      expandPartBounds(position, posArr, vCount, w0, w1, w2, w4, w5, w6, w8, w9, w10, w12, w13, w14, scratchBounds);
     }
   });
-}
-
-/** Calls `visit` with every vertex of a model in model space (every mesh, and every instance of instanced meshes). */
-function eachVertex(source: THREE.Group, visit: (v: THREE.Vector3) => void): void {
-  const v = new THREE.Vector3();
-  eachPart(source, (geometry, matrix) => {
-    const position = geometry.getAttribute('position');
-    for (let i = 0; i < position.count; i++) visit(v.fromBufferAttribute(position, i).applyMatrix4(matrix));
-  });
+  return new THREE.Box3(
+    new THREE.Vector3(scratchBounds[0]!, scratchBounds[1]!, scratchBounds[2]!),
+    new THREE.Vector3(scratchBounds[3]!, scratchBounds[4]!, scratchBounds[5]!),
+  );
 }
 
 /** Directions sampled by `foodOutlines`: sector k is centred on (cos θk, 0, sin θk), θk = k · 360° / OUTLINE_STEPS. */
@@ -252,71 +344,221 @@ const EMPTY_OUTLINE: Readonly<FoodOutline> = {
   x: 0, z: 0, y: 0, radius: new Float32Array(OUTLINE_STEPS), points: new Float32Array(OUTLINE_STEPS * 2).fill(NaN), inner: new Float32Array(OUTLINE_STEPS * 2).fill(NaN),
 };
 
+/** Where edge p-q crosses height y (p, q index xyz): push x, z. */
+function cutEdge(xyz: Float32Array, p: number, q: number, y: number, out: number[]): void {
+  const yp = xyz[p + 1]!, yq = xyz[q + 1]!;
+  if ((yp < y) === (yq < y)) return;
+  const t = (y - yp) / (yq - yp);
+  const xp = xyz[p]!, zp = xyz[p + 2]!;
+  out.push(xp + (xyz[q]! - xp) * t, zp + (xyz[q + 2]! - zp) * t);
+}
+
+/** Transform vertices of one mesh/instance and intersect its triangles with slice planes `[sliceStart, sliceEnd)`. */
+function slicePartTriangles(
+  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  posArr: THREE.TypedArray | null,
+  vCount: number,
+  indexArr: THREE.TypedArray | null,
+  corners: number,
+  xyz: Float32Array,
+  m0: number, m1: number, m2: number,
+  m4: number, m5: number, m6: number,
+  m8: number, m9: number, m10: number,
+  m12: number, m13: number, m14: number,
+  sortedY: Float64Array,
+  sortedIdx: Int32Array,
+  sliceStart: number,
+  sliceEnd: number,
+  step: number,
+  cuts: number[][],
+): void {
+  if (posArr) {
+    const len = vCount * 3;
+    for (let i = 0; i < len; i += 3) {
+      const vx = posArr[i]!, vy = posArr[i + 1]!, vz = posArr[i + 2]!;
+      xyz[i] = m0 * vx + m4 * vy + m8 * vz + m12;
+      xyz[i + 1] = m1 * vx + m5 * vy + m9 * vz + m13;
+      xyz[i + 2] = m2 * vx + m6 * vy + m10 * vz + m14;
+    }
+  } else {
+    for (let i = 0, o = 0; i < vCount; i++, o += 3) {
+      const vx = position.getX(i), vy = position.getY(i), vz = position.getZ(i);
+      xyz[o] = m0 * vx + m4 * vy + m8 * vz + m12;
+      xyz[o + 1] = m1 * vx + m5 * vy + m9 * vz + m13;
+      xyz[o + 2] = m2 * vx + m6 * vy + m10 * vz + m14;
+    }
+  }
+  const rangeMinY = sortedY[sliceStart]!, rangeMaxY = sortedY[sliceEnd - 1]!;
+  for (let i = 0; i + 2 < corners; i += 3) {
+    const a = 3 * (indexArr ? indexArr[i]! : i);
+    const b = 3 * (indexArr ? indexArr[i + 1]! : i + 1);
+    const c = 3 * (indexArr ? indexArr[i + 2]! : i + 2);
+    const ya = xyz[a + 1]!, yb = xyz[b + 1]!, yc = xyz[c + 1]!;
+    let lo = ya < yb ? ya : yb;
+    if (yc < lo) lo = yc;
+    let hi = ya > yb ? ya : yb;
+    if (yc > hi) hi = yc;
+    if (lo === hi || hi < rangeMinY || lo > rangeMaxY) continue;
+    let first = sliceStart, last = sliceEnd;
+    while (first < last) {
+      const mid = (first + last) >> 1;
+      if (sortedY[mid]! < lo) first = mid + 1;
+      else last = mid;
+    }
+    for (let h = first; h < sliceEnd; h++) {
+      const py = sortedY[h]!;
+      if (py > hi) break;
+      const out = cuts[sortedIdx[h]!]!;
+      const from = out.length;
+      cutEdge(xyz, a, b, py, out);
+      cutEdge(xyz, b, c, py, out);
+      cutEdge(xyz, c, a, py, out);
+      if (out.length - from !== 4) continue;
+      const x0 = out[from]!, z0 = out[from + 1]!, x1 = out[from + 2]!, z1 = out[from + 3]!;
+      const parts = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step);
+      for (let s = 1; s < parts; s++) out.push(x0 + ((x1 - x0) * s) / parts, z0 + ((z1 - z0) * s) / parts);
+    }
+  }
+}
+
 function sliceModel(source: THREE.Group, box: Readonly<THREE.Box3>, ats: readonly number[]): FoodOutline[] {
-  const ys = ats.map((at) => box.min.y + at * (box.max.y - box.min.y));
-  // Heights in ascending order, so each triangle only visits the planes within its own height range.
-  const byHeight = ys.map((y, j) => ({ y, j })).sort((a, b) => a.y - b.y);
+  const nSlices = ats.length;
+  if (nSlices === 0) return [];
+  const ys = new Float64Array(nSlices);
+  // Heights in ascending order in flat arrays, so each triangle only visits the planes within its own height range.
+  const sortedY = new Float64Array(nSlices);
+  const sortedIdx = new Int32Array(nSlices);
+  const boxMinY = box.min.y, boxSpanY = box.max.y - boxMinY;
+  for (let j = 0; j < nSlices; j++) {
+    const y = boxMinY + ats[j]! * boxSpanY;
+    ys[j] = y;
+    let pos = j;
+    while (pos > 0 && sortedY[pos - 1]! > y) {
+      sortedY[pos] = sortedY[pos - 1]!;
+      sortedIdx[pos] = sortedIdx[pos - 1]!;
+      pos--;
+    }
+    sortedY[pos] = y;
+    sortedIdx[pos] = j;
+  }
+  const minSliceY = sortedY[0]!, maxSliceY = sortedY[nSlices - 1]!;
   // Cut segments are sampled this finely, so a long straight edge lands in every sector it crosses.
   const step = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 256;
-  const cuts = ys.map((): number[] => []);
-  const v = new THREE.Vector3();
+  const cuts: number[][] = Array.from({ length: nSlices }, () => []);
   let xyz = new Float32Array(0);
-  // Where edge p-q crosses height y (p, q index xyz): push x, z.
-  const cut = (p: number, q: number, y: number, out: number[]): void => {
-    const yp = xyz[p + 1] ?? 0, yq = xyz[q + 1] ?? 0;
-    if ((yp < y) === (yq < y)) return;
-    const t = (y - yp) / (yq - yp);
-    const xp = xyz[p] ?? 0, zp = xyz[p + 2] ?? 0;
-    out.push(xp + ((xyz[q] ?? 0) - xp) * t, zp + ((xyz[q + 2] ?? 0) - zp) * t);
-  };
-  eachPart(source, (geometry, matrix) => {
+
+  source.updateMatrixWorld(true);
+  source.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const geometry: THREE.BufferGeometry = object.geometry;
     const position = geometry.getAttribute('position');
-    if (xyz.length < position.count * 3) xyz = new Float32Array(position.count * 3);
-    for (let i = 0; i < position.count; i++) v.fromBufferAttribute(position, i).applyMatrix4(matrix).toArray(xyz, i * 3);
+    if (!position || position.count === 0) return;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const bb = geometry.boundingBox;
+    if (!bb || bb.isEmpty()) return;
+    const cx = (bb.min.x + bb.max.x) * 0.5;
+    const cy = (bb.min.y + bb.max.y) * 0.5;
+    const cz = (bb.min.z + bb.max.z) * 0.5;
+    const hx = (bb.max.x - bb.min.x) * 0.5;
+    const hy = (bb.max.y - bb.min.y) * 0.5;
+    const hz = (bb.max.z - bb.min.z) * 0.5;
+
+    const vCount = position.count;
+    const flatPos = position instanceof THREE.BufferAttribute && position.itemSize === 3 && !position.normalized;
+    const posArr = flatPos ? position.array : null;
     const index = geometry.getIndex();
-    const corners = index ? index.count : position.count;
-    for (let i = 0; i + 2 < corners; i += 3) {
-      const a = 3 * (index ? index.getX(i) : i), b = 3 * (index ? index.getX(i + 1) : i + 1), c = 3 * (index ? index.getX(i + 2) : i + 2);
-      const ya = xyz[a + 1] ?? 0, yb = xyz[b + 1] ?? 0, yc = xyz[c + 1] ?? 0;
-      const lo = Math.min(ya, yb, yc), hi = Math.max(ya, yb, yc);
-      if (lo === hi) continue;
-      let first = 0, last = byHeight.length;
-      while (first < last) {
-        const mid = (first + last) >> 1;
-        if ((byHeight[mid]?.y ?? 0) < lo) first = mid + 1;
-        else last = mid;
+    const indexArr = index ? index.array : null;
+    const corners = index ? index.count : vCount;
+    const we = object.matrixWorld.elements;
+    const w0 = we[0]!, w1 = we[1]!, w2 = we[2]!;
+    const w4 = we[4]!, w5 = we[5]!, w6 = we[6]!;
+    const w8 = we[8]!, w9 = we[9]!, w10 = we[10]!;
+    const w12 = we[12]!, w13 = we[13]!, w14 = we[14]!;
+
+    if (object instanceof THREE.InstancedMesh) {
+      const im = object.instanceMatrix.array;
+      const count = object.count;
+      for (let k = 0; k < count; k++) {
+        const o = k * 16;
+        const i0 = im[o]!, i1 = im[o + 1]!, i2 = im[o + 2]!;
+        const i4 = im[o + 4]!, i5 = im[o + 5]!, i6 = im[o + 6]!;
+        const i8 = im[o + 8]!, i9 = im[o + 9]!, i10 = im[o + 10]!;
+        const i12 = im[o + 12]!, i13 = im[o + 13]!, i14 = im[o + 14]!;
+        const m1 = w1 * i0 + w5 * i1 + w9 * i2;
+        const m5 = w1 * i4 + w5 * i5 + w9 * i6;
+        const m9 = w1 * i8 + w5 * i9 + w9 * i10;
+        const m13 = w1 * i12 + w5 * i13 + w9 * i14 + w13;
+        const centerY = m1 * cx + m5 * cy + m9 * cz + m13;
+        const halfY = Math.abs(m1) * hx + Math.abs(m5) * hy + Math.abs(m9) * hz;
+        const instMinY = centerY - halfY - 1e-6;
+        const instMaxY = centerY + halfY + 1e-6;
+        if (instMaxY < minSliceY || instMinY > maxSliceY) continue;
+        // Skip instances that sit entirely in a gap between adjacent slice planes.
+        let sStart = 0, sHi = nSlices;
+        while (sStart < sHi) {
+          const mid = (sStart + sHi) >> 1;
+          if (sortedY[mid]! < instMinY) sStart = mid + 1;
+          else sHi = mid;
+        }
+        if (sStart >= nSlices || sortedY[sStart]! > instMaxY) continue;
+        let sEnd = sStart + 1;
+        while (sEnd < nSlices && sortedY[sEnd]! <= instMaxY) sEnd++;
+        if (xyz.length < vCount * 3) xyz = new Float32Array(vCount * 3);
+        slicePartTriangles(
+          position, posArr, vCount, indexArr, corners, xyz,
+          w0 * i0 + w4 * i1 + w8 * i2,
+          m1,
+          w2 * i0 + w6 * i1 + w10 * i2,
+          w0 * i4 + w4 * i5 + w8 * i6,
+          m5,
+          w2 * i4 + w6 * i5 + w10 * i6,
+          w0 * i8 + w4 * i9 + w8 * i10,
+          m9,
+          w2 * i8 + w6 * i9 + w10 * i10,
+          w0 * i12 + w4 * i13 + w8 * i14 + w12,
+          m13,
+          w2 * i12 + w6 * i13 + w10 * i14 + w14,
+          sortedY, sortedIdx, sStart, sEnd, step, cuts,
+        );
       }
-      for (let h = first; h < byHeight.length; h++) {
-        const plane = byHeight[h];
-        if (!plane || plane.y > hi) break;
-        const out = cuts[plane.j];
-        if (!out) continue;
-        const from = out.length;
-        cut(a, b, plane.y, out);
-        cut(b, c, plane.y, out);
-        cut(c, a, plane.y, out);
-        if (out.length - from !== 4) continue;
-        const x0 = out[from] ?? 0, z0 = out[from + 1] ?? 0, x1 = out[from + 2] ?? 0, z1 = out[from + 3] ?? 0;
-        const parts = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step);
-        for (let s = 1; s < parts; s++) out.push(x0 + ((x1 - x0) * s) / parts, z0 + ((z1 - z0) * s) / parts);
+    } else {
+      const centerY = w1 * cx + w5 * cy + w9 * cz + w13;
+      const halfY = Math.abs(w1) * hx + Math.abs(w5) * hy + Math.abs(w9) * hz;
+      const meshMinY = centerY - halfY - 1e-6;
+      const meshMaxY = centerY + halfY + 1e-6;
+      if (meshMaxY < minSliceY || meshMinY > maxSliceY) return;
+      let sStart = 0, sHi = nSlices;
+      while (sStart < sHi) {
+        const mid = (sStart + sHi) >> 1;
+        if (sortedY[mid]! < meshMinY) sStart = mid + 1;
+        else sHi = mid;
       }
+      if (sStart >= nSlices || sortedY[sStart]! > meshMaxY) return;
+      let sEnd = sStart + 1;
+      while (sEnd < nSlices && sortedY[sEnd]! <= meshMaxY) sEnd++;
+      if (xyz.length < vCount * 3) xyz = new Float32Array(vCount * 3);
+      slicePartTriangles(
+        position, posArr, vCount, indexArr, corners, xyz,
+        w0, w1, w2, w4, w5, w6, w8, w9, w10, w12, w13, w14,
+        sortedY, sortedIdx, sStart, sEnd, step, cuts,
+      );
     }
   });
   return cuts.map((pts, j) => {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < pts.length; i += 2) {
-      const x = pts[i] ?? 0, z = pts[i + 1] ?? 0;
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minZ = Math.min(minZ, z);
-      maxZ = Math.max(maxZ, z);
+      const x = pts[i]!, z = pts[i + 1]!;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
     }
     const empty = pts.length === 0;
     const cx = empty ? (box.min.x + box.max.x) / 2 : (minX + maxX) / 2, cz = empty ? (box.min.z + box.max.z) / 2 : (minZ + maxZ) / 2;
     const radius = new Float32Array(OUTLINE_STEPS).fill(-1), nearest = new Float32Array(OUTLINE_STEPS).fill(Infinity);
     const points = new Float32Array(OUTLINE_STEPS * 2).fill(NaN), inner = new Float32Array(OUTLINE_STEPS * 2).fill(NaN);
     for (let i = 0; i < pts.length; i += 2) {
-      const x = pts[i] ?? 0, z = pts[i + 1] ?? 0;
+      const x = pts[i]!, z = pts[i + 1]!;
       const d = Math.hypot(x - cx, z - cz);
       const k = ((Math.round((Math.atan2(z - cz, x - cx) / (Math.PI * 2)) * OUTLINE_STEPS) % OUTLINE_STEPS) + OUTLINE_STEPS) % OUTLINE_STEPS;
       if (d > (radius[k] ?? -1)) {
@@ -341,15 +583,12 @@ function sliceModel(source: THREE.Group, box: Readonly<THREE.Box3>, ats: readonl
       }
       filled[k] = Math.max(0, value);
     }
-    return { x: cx, z: cz, y: ys[j] ?? 0, radius: filled, points, inner };
+    return { x: cx, z: cz, y: ys[j]!, radius: filled, points, inner };
   });
 }
 
-/** Free per-copy GPU buffers of a food clone (instanced grain matrices). Shared geometry stays cached. */
+/** Detach a food clone from the scene graph. Shared geometry and instanced grain matrices stay cached on the template. */
 export function releaseFood(food: THREE.Object3D): void {
-  food.traverse((object) => {
-    if (object instanceof THREE.InstancedMesh) object.dispose();
-  });
   food.removeFromParent();
 }
 

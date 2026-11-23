@@ -387,24 +387,37 @@ export function tallyMarkup(
   return { style, settled, head, board };
 }
 
-/** Paints running totals and progress washes into rendered rows. */
-function paintTally(root: ParentNode, plan: TallyPlan, elapsed: number): void {
-  for (const el of root.querySelectorAll<HTMLElement>("[data-tally-row]")) {
-    const row = plan.rows.find((r) => r.id === el.dataset.player);
-    const totalEl = el.querySelector<HTMLElement>(".tally-total");
-    if (!row || !totalEl) continue;
-    const value = tallyValue(plan, row, elapsed);
+interface BoundRow {
+  readonly row: TallyRow;
+  readonly scoreEl: HTMLElement;
+  readonly fillEl: HTMLElement | null;
+  lastScoreText: string;
+  lastFill: string;
+}
+
+/** Paints running totals and progress washes into cached row elements. */
+function paintTally(rows: readonly BoundRow[], plan: TallyPlan, elapsed: number): void {
+  for (let i = 0; i < rows.length; i += 1) {
+    const bound = rows[i]!;
+    const value = tallyValue(plan, bound.row, elapsed);
     const text = total(value);
-    if (totalEl.textContent !== text) {
-      totalEl.textContent = text;
-      if (totalEl.getAnimations().length === 0)
-        totalEl.animate(
+    if (bound.lastScoreText !== text) {
+      bound.lastScoreText = text;
+      bound.scoreEl.textContent = text;
+      if (bound.scoreEl.getAnimations().length === 0)
+        bound.scoreEl.animate(
           [{ transform: "scale(1.16)" }, { transform: "scale(1)" }],
           { duration: 260, easing: "cubic-bezier(.2,.8,.3,1)" },
         );
     }
-    // On the wash itself, its only reader: set on the row it would restyle the row's animated tokens too.
-    el.querySelector<HTMLElement>(".tally-fill")?.style.setProperty("--fill", fill(plan, value));
+    if (bound.fillEl) {
+      const nextFill = fill(plan, value);
+      if (bound.lastFill !== nextFill) {
+        bound.lastFill = nextFill;
+        // On the wash itself, its only reader: set on the row it would restyle the row's animated tokens too.
+        bound.fillEl.style.setProperty("--fill", nextFill);
+      }
+    }
   }
 }
 
@@ -425,6 +438,9 @@ export class ScoreShow {
   private startedAt: number | null = null;
   private current: TallyPlan | null = null;
   private root: ParentNode | null = null;
+  private boundBoard: Element | null = null;
+  private boundPlan: TallyPlan | null = null;
+  private boundRows: BoundRow[] = [];
   private frame = 0;
   private timer: number | undefined;
   private celebrated = false;
@@ -484,20 +500,63 @@ export class ScoreShow {
   /** Call after each render: keeps the paint loop running only while a live tally is on screen. */
   attach(root: ParentNode): void {
     this.root = root;
-    if (root.querySelector("[data-tally]") === null) this.clearSounds();
-    const live =
-      this.current !== null &&
-      this.elapsed() < this.current.end &&
-      root.querySelector("[data-tally]") !== null;
-    if (live && this.frame === 0)
-      this.frame = requestAnimationFrame(this.tick);
-    else if (!live) this.stopFrames();
+    const board = root.querySelector("[data-tally]");
+    if (board === null) {
+      this.clearSounds();
+      this.clearBound();
+      this.stopFrames();
+      return;
+    }
+    const plan = this.current;
+    const live = plan !== null && this.elapsed() < plan.end;
+    if (live) {
+      if (board !== this.boundBoard || plan !== this.boundPlan) {
+        this.bindRows(board, plan);
+      }
+      if (this.frame === 0) this.frame = requestAnimationFrame(this.tick);
+    } else {
+      this.clearBound();
+      this.stopFrames();
+    }
   }
 
   dispose(): void {
     this.stop();
+    this.clearBound();
     this.root = null;
     this.current = null;
+  }
+
+  private bindRows(board: Element, plan: TallyPlan): void {
+    const byId = new Map<string, TallyRow>();
+    for (let i = 0; i < plan.rows.length; i += 1) {
+      const r = plan.rows[i]!;
+      byId.set(r.id, r);
+    }
+    const bound: BoundRow[] = [];
+    for (const el of board.querySelectorAll<HTMLElement>("[data-tally-row]")) {
+      const id = el.dataset.player;
+      const row = id !== undefined ? byId.get(id) : undefined;
+      const scoreEl = el.querySelector<HTMLElement>(".tally-total");
+      if (!row || !scoreEl) continue;
+      const fillEl = el.querySelector<HTMLElement>(".tally-fill");
+      bound.push({
+        row,
+        scoreEl,
+        fillEl,
+        lastScoreText: scoreEl.textContent ?? "",
+        lastFill: fillEl?.style.getPropertyValue("--fill") || el.style.getPropertyValue("--fill") || "",
+      });
+    }
+    this.boundBoard = board;
+    this.boundPlan = plan;
+    this.boundRows = bound;
+  }
+
+  private clearBound(): void {
+    this.boundBoard = null;
+    this.boundPlan = null;
+    this.boundRows = [];
   }
 
   private readonly tick = (): void => {
@@ -510,7 +569,9 @@ export class ScoreShow {
       this.hooks.settle();
       return;
     }
-    paintTally(root, plan, elapsed);
+    if (this.boundBoard && this.boundPlan === plan) {
+      paintTally(this.boundRows, plan, elapsed);
+    }
     this.frame = requestAnimationFrame(this.tick);
   };
 
@@ -632,7 +693,13 @@ export class TableFx {
     // Every seat is measured before the first badge goes in: a measure after one would lay the page out again.
     const at = badges.map((badge) => {
       const rect = badge.anchor.getBoundingClientRect();
-      return { rect, score: rect.width !== 0 && badge.points !== 0 ? (badge.score ?? badge.anchor).getBoundingClientRect() : null };
+      const score =
+        rect.width !== 0 && badge.points !== 0
+          ? badge.score && badge.score !== badge.anchor
+            ? badge.score.getBoundingClientRect()
+            : rect
+          : null;
+      return { rect, score };
     });
     badges.forEach((badge, index) => {
       const delay = index * 70;

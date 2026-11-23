@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import * as THREE from "three";
+import { createFood, disposeFoodResources, releaseFood } from "./food";
+import { buildRoom, RestaurantKit } from "./restaurant";
+
+function withMockCanvas<T>(fn: () => T): T {
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  const stubCtx = new Proxy(
+    {},
+    {
+      get(_, prop) {
+        if (prop === "createLinearGradient" || prop === "createRadialGradient") {
+          return () => ({ addColorStop() {} });
+        }
+        if (prop === "measureText") return () => ({ width: 50 });
+        return () => {};
+      },
+      set() {
+        return true;
+      },
+    },
+  );
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({ width: 0, height: 0, getContext: () => stubCtx }),
+  };
+  try {
+    return fn();
+  } finally {
+    if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = prevDoc;
+  }
+}
+
+describe("scene performance invariants", () => {
+  it("shares immutable InstancedMesh buffers across food clones without disposing them on releaseFood", () => {
+    withMockCanvas(() => {
+      disposeFoodResources();
+      const first = createFood("nigiri", 2, { detail: "high" });
+      const second = createFood("nigiri", 2, { detail: "high" });
+      const instFirst: THREE.InstancedMesh[] = [];
+      const instSecond: THREE.InstancedMesh[] = [];
+      first.traverse((o) => {
+        if (o instanceof THREE.InstancedMesh) instFirst.push(o);
+      });
+      second.traverse((o) => {
+        if (o instanceof THREE.InstancedMesh) instSecond.push(o);
+      });
+      assert.ok(instFirst.length > 0, "nigiri high detail should have instanced rice grains");
+      assert.equal(instFirst.length, instSecond.length);
+      for (let i = 0; i < instFirst.length; i++) {
+        assert.equal(instFirst[i]!.instanceMatrix, instSecond[i]!.instanceMatrix);
+        assert.ok(instFirst[i]!.boundingBox !== null, "template InstancedMesh must precompute boundingBox");
+        assert.ok(instFirst[i]!.boundingSphere !== null, "template InstancedMesh must precompute boundingSphere");
+      }
+
+      const parent = new THREE.Group();
+      parent.add(first, second);
+      let cloneDisposeEvents = 0;
+      instFirst[0]!.addEventListener("dispose", () => {
+        cloneDisposeEvents += 1;
+      });
+
+      releaseFood(first);
+      assert.equal(first.parent, null, "releaseFood detaches the clone from its parent");
+      assert.equal(second.parent, parent, "releasing one clone leaves sibling clones attached");
+      assert.equal(cloneDisposeEvents, 0, "releaseFood must not dispose shared InstancedMesh buffers");
+
+      disposeFoodResources();
+    });
+  });
+
+  it("culls front-of-house meshes behind a forward-facing camera and shows them when looking back", () => {
+    withMockCanvas(() => {
+      const scene = new THREE.Scene();
+      const kit = new RestaurantKit();
+      const { cullFront } = buildRoom(scene, kit, () => {});
+      scene.updateMatrixWorld(true);
+
+      const cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 80);
+      cam.position.set(0, 2.35, 6.15);
+      cam.lookAt(0, 0.3, 1.3);
+      cam.updateMatrixWorld();
+      cullFront(cam);
+
+      let hiddenForward = 0;
+      scene.traverse((o) => {
+        if (o instanceof THREE.Mesh && !o.visible) hiddenForward += 1;
+      });
+      assert.ok(hiddenForward >= 15, `expected >= 15 rear front-of-house meshes culled facing forward, got ${hiddenForward}`);
+
+      // Turn 180 degrees to face the front wall behind the guests.
+      cam.lookAt(0, 2.35, 17);
+      cam.updateMatrixWorld();
+      cullFront(cam);
+
+      let hiddenBackward = 0;
+      scene.traverse((o) => {
+        if (o instanceof THREE.Mesh && !o.visible) hiddenBackward += 1;
+      });
+      assert.ok(hiddenBackward < hiddenForward, "front-of-house meshes must become visible when turning around");
+      kit.dispose();
+    });
+  });
+});

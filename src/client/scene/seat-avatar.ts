@@ -3,7 +3,7 @@
  * look, their name over its head and a speaker that pops up while they talk.
  */
 import * as THREE from 'three';
-import type { Avatar, Look } from '../../shared/avatars';
+import type { Avatar } from '../../shared/avatars';
 import { AVATAR_LOOKS } from '../avatars';
 import { createFood, foodBounds, releaseFood } from './food';
 import { keepSharp } from './post';
@@ -65,7 +65,7 @@ function contactTexture(): THREE.Texture {
 const shadowGeometry = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
 
 // Lettering: FXAA would smear it (see keepSharp).
-const spriteMaterial = (map: THREE.Texture): THREE.SpriteMaterial =>
+const spriteMaterial = (map: THREE.Texture | null): THREE.SpriteMaterial =>
   keepSharp(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
 // Opacity is animated per buddy (its hop), so each has its own.
 const shadowMaterial = (): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false, fog: false });
@@ -97,7 +97,8 @@ export class SeatAvatar {
   private readonly height: number;
   private readonly phase: number;
   private name = '';
-  private goal: Look = { yaw: 0, pitch: 0 };
+  private goalYaw = 0;
+  private goalPitch = 0;
   private yaw = 0;
   private pitch = 0;
   private talking = false;
@@ -136,7 +137,7 @@ export class SeatAvatar {
     this.root.add(this.turn);
     this.phase = seed * 6.283;
 
-    this.tag = new THREE.Sprite(spriteMaterial(new THREE.Texture()));
+    this.tag = new THREE.Sprite(spriteMaterial(null));
     this.tag.center.set(0.5, 0);
     this.tag.position.y = this.height + TAG_GAP;
     this.tag.renderOrder = 2;
@@ -182,8 +183,9 @@ export class SeatAvatar {
   }
 
   /** Where the seat now looks (its camera turn): the buddy turns to face the same way. */
-  setLook(look: Look): void {
-    this.goal = { yaw: look.yaw, pitch: look.pitch };
+  setLook(yaw: number, pitch: number): void {
+    this.goalYaw = yaw;
+    this.goalPitch = pitch;
   }
 
   /** World point between the buddy's eyes (roughly): where other buddies and gaze checks aim. */
@@ -202,9 +204,9 @@ export class SeatAvatar {
    */
   update(dt: number, time: number, motion: number): boolean {
     const rate = motion ? 7 : 60;
-    const dYaw = turnTo(this.yaw, this.goal.yaw);
+    const dYaw = turnTo(this.yaw, this.goalYaw);
     this.yaw += dYaw * (1 - Math.exp(-rate * dt));
-    this.pitch = THREE.MathUtils.damp(this.pitch, this.goal.pitch, rate, dt);
+    this.pitch = THREE.MathUtils.damp(this.pitch, this.goalPitch, rate, dt);
     this.turn.rotation.y = Math.PI + this.yaw;
     const lean = THREE.MathUtils.clamp(REST_LEAN - this.pitch * LEAN_FOLLOW, -LEAN_MAX, LEAN_MAX);
     const t = time + this.phase;
@@ -222,7 +224,7 @@ export class SeatAvatar {
     this.speaker.visible = this.talk > 0.02;
     const pop = this.talk * (1 + Math.sin(t * 9) * 0.06 * motion);
     this.speaker.scale.set(SPEAKER_H * pop, SPEAKER_H * pop, 1);
-    return Math.abs(dYaw) > 1e-3 || Math.abs(this.goal.pitch - this.pitch) > 1e-3 || Math.abs(this.talk - (this.talking ? 1 : 0)) > 0.01;
+    return Math.abs(dYaw) > 1e-3 || Math.abs(this.goalPitch - this.pitch) > 1e-3 || Math.abs(this.talk - (this.talking ? 1 : 0)) > 0.01;
   }
 
   dispose(): void {

@@ -136,8 +136,9 @@ export class GripSolver {
       let plan = d.gripPlan?.mode === 'rim' ? d.gripPlan : null;
       if (!plan) {
         let best = Infinity;
-        for (const room of RIM_ROOMS) {
-          for (const side of [1, -1]) {
+        for (let ri = 0; ri < RIM_ROOMS.length; ri++) {
+          const room = RIM_ROOMS[ri]!;
+          for (let side = 1; side >= -1; side -= 2) {
             const at = wallAt(side, room);
             const rise = this.rimRise(profile, hand, this.gripN, ex, ez, s, at, TIP_R1 + (wall + room) / 2, 0);
             if (rise < best - 1e-6) {
@@ -183,11 +184,13 @@ export class GripSolver {
     const base = profile[0];
     if (!base) return 0;
     let rise = 0;
-    for (const o of profile) {
+    for (let oi = 0; oi < profile.length; oi++) {
+      const o = profile[oi]!;
       // Below the grip is the wall the tips straddle.
       if (o.y < base.y) continue;
       const above = (o.y - base.y) * s - raise;
-      for (const pts of [o.points, o.inner]) {
+      for (let pass = 0; pass < 2; pass++) {
+        const pts = pass === 0 ? o.points : o.inner;
         for (let k = 0; k < OUTLINE_STEPS; k++) {
           const px = pts[k * 2] - base.x;
           const pz = pts[k * 2 + 1] - base.z;

@@ -55,7 +55,13 @@ export function createEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRen
   // The guests' side of the room, lit by the lanterns over their places: soft fill on whatever faces the guest.
   add(new THREE.PlaneGeometry(26, 9), glow('#a08060', ENV_WALLS * 6), 0, 2.9, 12);
   const lantern = glow(LANTERN_LIGHT, 12);
-  for (const [x, y, z] of LANTERNS) add(new THREE.SphereGeometry(0.46, 12, 8), lantern, x, y, z);
+  const lanternGeo = new THREE.SphereGeometry(0.46, 12, 8);
+  owned.push(lanternGeo);
+  for (const [x, y, z] of LANTERNS) {
+    const mesh = new THREE.Mesh(lanternGeo, lantern);
+    mesh.position.set(x, y, z);
+    env.add(mesh);
+  }
   const pmrem = new THREE.PMREMGenerator(renderer);
   const target = pmrem.fromScene(env, 0.035);
   pmrem.dispose();

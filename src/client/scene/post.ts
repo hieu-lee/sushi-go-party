@@ -85,6 +85,7 @@ const OutputShader = {
     tAO: { value: null as THREE.Texture | null },
     aoIntensity: { value: 0 },
     tBloom: { value: null as THREE.Texture | null },
+    encodeSharp: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -95,13 +96,16 @@ const OutputShader = {
     uniform sampler2D tAO;
     uniform float aoIntensity;
     uniform sampler2D tBloom;
+    uniform float encodeSharp;
     varying vec2 vUv;
     void main() {
       vec4 color = texture2D(tDiffuse, vUv);
       // Added as three's additive blending adds it, weighted by its alpha: the glow falls off faster than its colour.
       vec4 bloom = texture2D(tBloom, vUv);
       vec3 lit = color.rgb * mix(vec3(1.0), texture2D(tAO, vUv).rgb, aoIntensity) + bloom.rgb * bloom.a;
-      gl_FragColor = sRGBTransferOETF(vec4(${TONE_CURVE.glsl}(lit), color.a));
+      // Encode keepSharp's excess alpha (1..2 -> 0..1) only into the RGBA8 FXAA spare target; keep canvas output opaque.
+      float alpha = mix(1.0, clamp(color.a - 1.0, 0.0, 1.0), encodeSharp);
+      gl_FragColor = vec4(sRGBTransferOETF(vec4(${TONE_CURVE.glsl}(lit), 1.0)).rgb, alpha);
     }`,
 };
 
@@ -148,7 +152,11 @@ function sharpAwareFxaa(): FXAAPass {
   pass.material.fragmentShader = shader.replace(
     call,
     `vec4 sharp = texture2D( tDiffuse, vUv );
-    gl_FragColor = vec4( mix( ApplyFXAA( tDiffuse, resolution.xy, vUv ).rgb, sharp.rgb, clamp( sharp.a - 1.0, 0.0, 1.0 ) ), 1.0 );`,
+    if ( sharp.a >= 0.999 ) {
+      gl_FragColor = vec4( sharp.rgb, 1.0 );
+    } else {
+      gl_FragColor = vec4( mix( ApplyFXAA( tDiffuse, resolution.xy, vUv ).rgb, sharp.rgb, sharp.a ), 1.0 );
+    }`,
   );
   return pass;
 }
@@ -165,8 +173,8 @@ const BLUR_Y = new THREE.Vector2(0, 1);
 export class PostChain {
   /** Render target the scene draws into: materials must be compiled against it (see `compile`). */
   readonly target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1, 1) });
-  /** The output under FXAA: allocated on first use, so not at all while the scene draw is multisampled. */
-  private readonly spare = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  /** The output under FXAA: display-referred RGBA8 with sharpness mask in alpha, allocated only when FXAA is active. */
+  private readonly spare = new THREE.WebGLRenderTarget(1, 1, { type: THREE.UnsignedByteType, depthBuffer: false });
   private readonly ao: GTAOPass;
   private readonly bloom: UnrealBloomPass;
   private readonly quad = new FullScreenQuad();
@@ -220,6 +228,9 @@ export class PostChain {
     // UnrealBloomPass sets the radius on each of its own renders, which renderBloom replaces.
     this.bloom.compositeMaterial.uniforms.bloomRadius.value = this.bloom.radius;
     // Their full-screen passes never test depth, but three gives every render target a depth buffer by default.
+    // AO output is a smooth grayscale scalar in [0, 1], so UnsignedByteType halves GTAO/denoise VRAM & bandwidth.
+    this.ao.gtaoRenderTarget.texture.type = THREE.UnsignedByteType;
+    this.ao.pdRenderTarget.texture.type = THREE.UnsignedByteType;
     const flat = [this.ao.gtaoRenderTarget, this.ao.pdRenderTarget, this.bloom.renderTargetBright, ...this.bloom.renderTargetsHorizontal, ...this.bloom.renderTargetsVertical];
     for (const t of flat) t.depthBuffer = false;
     this.output.material.toneMapped = false;
@@ -327,6 +338,7 @@ export class PostChain {
     uniforms.aoIntensity.value = this.ao.enabled ? AO_INTENSITY : 0;
     if (this.bloom.enabled) this.renderBloom();
     uniforms.tBloom.value = this.bloom.enabled ? this.bloom.renderTargetsHorizontal[0].texture : this.nothing;
+    uniforms.encodeSharp.value = this.smooth.enabled ? 1 : 0;
     this.output.renderToScreen = !this.smooth.enabled;
     this.output.render(renderer, this.spare, this.target, dt, false);
     if (this.smooth.enabled) {
@@ -336,30 +348,33 @@ export class PostChain {
     renderer.setRenderTarget(null);
   }
 
+  private drawQuad(material: THREE.Material, target: THREE.WebGLRenderTarget): void {
+    this.quad.material = material;
+    this.renderer.setRenderTarget(target);
+    this.quad.render(this.renderer);
+  }
+
   /**
    * UnrealBloomPass's render without its last step, which adds the bloom onto a full-size copy of the image (the output
    * pass adds it instead): the bright parts at half size, blurred at five sizes and composed into its first buffer.
    */
   private renderBloom(): void {
-    const { renderer, bloom, quad } = this;
-    const draw = (material: THREE.Material, target: THREE.WebGLRenderTarget): void => {
-      quad.material = material;
-      renderer.setRenderTarget(target);
-      quad.render(renderer);
-    };
+    const { bloom } = this;
     bloom.materialHighPassFilter.uniforms.tDiffuse.value = this.target.texture;
     let input = bloom.renderTargetBright;
-    draw(bloom.materialHighPassFilter, input);
-    bloom.separableBlurMaterials.forEach((blur, i) => {
+    this.drawQuad(bloom.materialHighPassFilter, input);
+    const blurs = bloom.separableBlurMaterials;
+    for (let i = 0; i < blurs.length; i++) {
+      const blur = blurs[i]!;
       blur.uniforms.colorTexture.value = input.texture;
       blur.uniforms.direction.value = BLUR_X;
-      draw(blur, bloom.renderTargetsHorizontal[i]);
-      blur.uniforms.colorTexture.value = bloom.renderTargetsHorizontal[i].texture;
+      this.drawQuad(blur, bloom.renderTargetsHorizontal[i]!);
+      blur.uniforms.colorTexture.value = bloom.renderTargetsHorizontal[i]!.texture;
       blur.uniforms.direction.value = BLUR_Y;
-      input = bloom.renderTargetsVertical[i];
-      draw(blur, input);
-    });
-    draw(bloom.compositeMaterial, bloom.renderTargetsHorizontal[0]);
+      input = bloom.renderTargetsVertical[i]!;
+      this.drawQuad(blur, input);
+    }
+    this.drawQuad(bloom.compositeMaterial, bloom.renderTargetsHorizontal[0]!);
   }
 
   /**
