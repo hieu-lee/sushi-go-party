@@ -518,6 +518,7 @@ export class SushiScene {
   private heroAmount = 1;
   private readonly heroItems: THREE.Group[] = [];
   private readonly lanterns: THREE.Object3D[] = [];
+  private readonly updateRain: (time: number) => void;
   private readonly norenStrips: THREE.Object3D[] = [];
   private readonly beckoning: THREE.Object3D[] = [];
 
@@ -585,6 +586,7 @@ export class SushiScene {
 
     buildLighting(this.scene, this.quality);
     const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
+    this.updateRain = room.updateRain;
     this.lanterns.push(...room.lanterns);
     this.norenStrips.push(...room.norenStrips);
     this.beckoning.push(...room.beckoning);
@@ -3488,6 +3490,7 @@ export class SushiScene {
   }
 
   private updateAmbient(dt: number, motion: number): void {
+    this.updateRain(this.time);
     for (const l of this.lanterns) {
       const ph = Number(l.userData.phase ?? 0);
       l.rotation.z = Math.sin(this.time * 0.7 + ph) * 0.025 * motion;

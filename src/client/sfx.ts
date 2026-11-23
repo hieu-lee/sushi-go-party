@@ -1,12 +1,12 @@
 /**
- * Table sound effects, synthesized with Web Audio: no audio files (the background music in music.ts is the only one).
+ * Table sound effects and outdoor rain, synthesized with Web Audio.
  *
  * ```ts
  * sfx.play('select');            // fire and forget; silent until the first user gesture, or while muted
- * sfx.play('coin', { pitch: 3 }); // `pitch` is semitones, `delay` seconds, `gain` a multiplier
+ * sfx.play('tally', { pitch: 3 }); // `pitch` is semitones, `delay` seconds, `gain` a multiplier
  * ```
  *
- * Every sound is a short recipe of tones, bells and filtered noise (wood, ceramic, paper, steam). `renderSound`
+ * Each table cue is a short recipe of tones, bells and filtered noise (wood, ceramic, paper, steam). `renderSound`
  * draws a recipe into any AudioContext, so a test or an OfflineAudioContext can inspect the result.
  */
 
@@ -402,6 +402,36 @@ function makeNoise(ctx: AudioLike): AudioBuffer {
   return buffer;
 }
 
+/** Distant, muffled rain with scattered closer drops striking the eaves, mixed into one seamless loop. */
+function makeRain(ctx: AudioContext): AudioBuffer {
+  const rate = 16000;
+  const buffer = ctx.createBuffer(2, rate * 11, rate);
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    const samples = buffer.getChannelData(channel);
+    let wash = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const noise = Math.random() * 2 - 1;
+      wash += 0.22 * (noise - wash);
+      samples[i] = wash * 0.055 + noise * 0.005;
+    }
+    // Scatter a few different impacts across the bed; tails wrap into the start of the loop.
+    for (let timbre = 0; timbre < 12; timbre++) {
+      const tap = new Float32Array(120 + timbre * 50);
+      const frequency = 650 + Math.random() * 1900;
+      for (let j = 0; j < tap.length; j++) {
+        const hit = Math.sin(j * frequency * 2 * Math.PI / rate) * 0.55 + Math.random() - 0.5;
+        tap[j] = hit * Math.exp(-6 * j / tap.length);
+      }
+      for (let drop = 0; drop < 60; drop++) {
+        const start = Math.floor(Math.random() * samples.length);
+        const level = 0.012 + Math.random() ** 3 * 0.074;
+        for (let j = 0; j < tap.length; j++) samples[(start + j) % samples.length] += tap[j] * level;
+      }
+    }
+  }
+  return buffer;
+}
+
 interface Engine {
   ctx: AudioContext;
   /** Mute switch: everything passes through it. */
@@ -417,6 +447,8 @@ const STORAGE_KEY = 'sushi-go-sfx-muted';
 /** Browser audio engine: created on the first user gesture, shared by every sound, mutable. */
 export class Sfx {
   private engine: Engine | null = null;
+  private rainBuffer: AudioBuffer | null = null;
+  private rain: AudioBufferSourceNode | null = null;
   private lastPlayed = new Map<SfxName, number>();
   private voices = 0;
   private quiet = 0;
@@ -449,7 +481,8 @@ export class Sfx {
       this.engine.master.gain.cancelScheduledValues(0);
       this.engine.master.gain.value = muted ? 0 : MASTER_GAIN;
     }
-    if (!muted) this.unlock();
+    if (muted) this.syncRain();
+    else this.unlock();
   }
 
   /** Call from a user gesture: browsers only let audio start from one. */
@@ -466,7 +499,34 @@ export class Sfx {
       limiter.connect(ctx.destination);
       this.engine = { ctx, master, noise: makeNoise(ctx) };
     }
-    if (this.engine.ctx.state === 'suspended') void this.engine.ctx.resume().catch(() => undefined);
+    this.syncRain();
+  }
+
+  syncRain(): void {
+    const engine = this.engine;
+    if (!engine) return;
+    if (this.mutedFlag || this.host.hidden()) {
+      this.rain?.stop();
+      this.rain = null;
+      return;
+    }
+    // A mobile browser may leave the context suspended or interrupted after the tab comes back.
+    if (engine.ctx.state !== 'running' && engine.ctx.state !== 'closed') void engine.ctx.resume().catch(() => undefined);
+    if (this.rain) return;
+    const source = engine.ctx.createBufferSource();
+    source.buffer = this.rainBuffer ??= makeRain(engine.ctx);
+    source.loop = true;
+    source.connect(engine.master);
+    source.start();
+    this.rain = source;
+  }
+
+  dispose(): void {
+    this.rain?.stop();
+    this.rain = null;
+    this.rainBuffer = null;
+    if (this.engine) void this.engine.ctx.close().catch(() => undefined);
+    this.engine = null;
   }
 
   /** Silences every `play` made while `fn` runs (a state jump replays many beats at once). */
@@ -560,14 +620,18 @@ export const sfx = new Sfx(browserHost());
  * Browsers refuse audio until an activating gesture. Some (touch `pointerdown` on Safari) do not count, so the
  * listeners stay until the context is really running, not just until the first event.
  */
-export function unlockOnFirstGesture(target: EventTarget = document, engine: Pick<Sfx, 'running' | 'unlock'> = sfx): void {
+export function unlockOnFirstGesture(
+  target: EventTarget = document,
+  engine: Pick<Sfx, 'running' | 'unlock'> = sfx,
+  skip: (event: Event) => boolean = () => false,
+): void {
   const events = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
-  const unlock = (): void => {
+  const unlock = (event: Event): void => {
     if (engine.running) {
       for (const type of events) target.removeEventListener(type, unlock, true);
       return;
     }
-    engine.unlock();
+    if (!skip(event)) engine.unlock();
   };
   for (const type of events) target.addEventListener(type, unlock, { capture: true });
 }

@@ -276,7 +276,9 @@ const uiEl = requireEl("ui");
 const toastEl = requireEl("toast");
 const announcerEl = requireEl("announcer");
 const loadingEl = requireEl("loading");
-unlockOnFirstGesture();
+unlockOnFirstGesture(document, sfx, (event) =>
+  event.target instanceof Element && event.target.closest('[data-action="toggle-sound"]') !== null,
+);
 // The music toggles, Table options that hold one at the table, and the sound-effects toggle decide on their own: a
 // player going to turn music or sound off does not hear music start on the way.
 startMusicOnGesture(
@@ -3317,6 +3319,7 @@ window.addEventListener("storage", (event) => {
 // Back on this tab: music follows a choice made in another tab meanwhile at once (startMusicOnGesture's listener, added
 // first, runs before this one), even before that tab's storage event arrives; the toggle shows it in the same task.
 document.addEventListener("visibilitychange", () => {
+  sfx.syncRain();
   if (!document.hidden) showMusicChange();
 });
 window.addEventListener("resize", () => {
@@ -3328,6 +3331,7 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
 window.addEventListener("pagehide", () => {
+  sfx.dispose();
   music.dispose();
   voice.dispose();
   landingObserver.disconnect();

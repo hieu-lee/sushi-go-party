@@ -39,8 +39,8 @@ class FakeAudio {
     this.sources.push(entry);
     const node = this.node({
       ...extra,
-      start: (t: number) => (entry.start = t),
-      stop: (t: number) => (entry.stop = t),
+      start: (t = this.currentTime) => (entry.start = t),
+      stop: (t = 0) => (entry.stop = t),
       addEventListener: () => undefined,
     });
     Object.assign(entry, { node });
@@ -65,12 +65,20 @@ class FakeAudio {
   createDynamicsCompressor() {
     return this.node({ threshold: { value: 0 }, ratio: { value: 0 } });
   }
-  createBuffer(_channels: number, length: number) {
-    const data = new Float32Array(length);
-    return { getChannelData: () => data };
+  createBuffer(channels: number, length: number) {
+    const data = Array.from({ length: channels }, () => new Float32Array(length));
+    return { numberOfChannels: channels, getChannelData: (channel: number) => data[channel] };
   }
   resume() {
+    this.state = 'running';
     return Promise.resolve();
+  }
+  close() {
+    this.state = 'closed';
+    return Promise.resolve();
+  }
+  get playingLoops(): number {
+    return this.sources.filter(s => s.node?.loop && Number.isFinite(s.start) && !Number.isFinite(s.stop)).length;
   }
   masterGain(): number {
     return this.gains[0]?.value ?? NaN;
@@ -79,9 +87,9 @@ class FakeAudio {
 
 const asAudio = (fake: FakeAudio): AudioLike => fake as unknown as AudioLike;
 
-function engine(fake: FakeAudio, stored: Record<string, string> = {}, clock = { now: 1000 }) {
+function engine(fake: FakeAudio, stored: Record<string, string> = {}, clock = { now: 1000 }, hidden = () => false) {
   const storage = { getItem: (k: string) => stored[k] ?? null, setItem: (k: string, v: string) => void (stored[k] = v) };
-  const sfx = new Sfx({ createContext: () => fake as unknown as AudioContext, now: () => clock.now, hidden: () => false, storage });
+  const sfx = new Sfx({ createContext: () => fake as unknown as AudioContext, now: () => clock.now, hidden, storage });
   return { sfx, clock, stored };
 }
 
@@ -128,13 +136,42 @@ describe('engine', () => {
     sfx.play('click');
     assert.equal(fake.sources.length, 0);
     sfx.unlock();
+    const ambient = fake.sources.length;
     sfx.play('click');
-    assert.ok(fake.sources.length > 0);
+    assert.ok(fake.sources.length > ambient);
     const before = fake.sources.length;
     sfx.setMuted(true);
     assert.equal(fake.masterGain(), 0, 'scheduled sounds must go silent too');
     sfx.play('confirm');
     assert.equal(fake.sources.length, before);
+  });
+
+  it('plays one rain loop only while unlocked, visible and unmuted, including across recovery', () => {
+    const fake = new FakeAudio();
+    let hidden = false;
+    const { sfx } = engine(fake, { 'sushi-go-sfx-muted': '1' }, undefined, () => hidden);
+    sfx.syncRain();
+    sfx.unlock();
+    assert.equal(fake.playingLoops, 0);
+    sfx.setMuted(false);
+    sfx.unlock();
+    sfx.hush(5000);
+    assert.equal(fake.playingLoops, 1);
+    hidden = true;
+    sfx.syncRain();
+    assert.equal(fake.playingLoops, 0);
+    fake.state = 'suspended';
+    hidden = false;
+    sfx.syncRain();
+    assert.equal(sfx.running, true);
+    assert.equal(fake.playingLoops, 1);
+    sfx.setMuted(true);
+    assert.equal(fake.playingLoops, 0);
+    sfx.setMuted(false);
+    sfx.dispose();
+    sfx.syncRain();
+    assert.equal(fake.playingLoops, 0);
+    assert.equal(fake.state, 'closed');
   });
 
   it('remembers the mute choice', () => {
@@ -163,10 +200,11 @@ describe('engine', () => {
     const fake = new FakeAudio();
     const { sfx } = engine(fake);
     sfx.unlock();
+    const before = fake.sources.length;
     sfx.quietly(() => sfx.play('settle'));
-    assert.equal(fake.sources.length, 0);
+    assert.equal(fake.sources.length, before);
     sfx.play('settle');
-    assert.ok(fake.sources.length > 0);
+    assert.ok(fake.sources.length > before);
   });
 
   it('hush retires queued table sounds and drops new ones until it expires', () => {
@@ -194,9 +232,10 @@ describe('engine', () => {
     const fake = new FakeAudio();
     const { sfx } = engine(fake);
     sfx.unlock();
+    const beforeReveal = fake.sources.length;
     sfx.play('reveal', { delay: 0.5 });
     const revealSources = fake.sources.length;
-    assert.ok(revealSources > 0);
+    assert.ok(revealSources > beforeReveal);
     for (const name of ['micOn', 'voiceOff', 'paper', 'click'] as const) {
       const before = fake.sources.length;
       sfx.play(name, { delay: 0.5 });
@@ -204,7 +243,7 @@ describe('engine', () => {
     }
     sfx.hush(0);
     const stopped = fake.sources.map((s, i) => ({ i, stopped: s.stop === 0 }));
-    assert.ok(stopped.slice(0, revealSources).every((s) => s.stopped), 'the reveal is cut');
+    assert.ok(stopped.slice(beforeReveal, revealSources).every((s) => s.stopped), 'the reveal is cut');
     assert.ok(stopped.slice(revealSources).every((s) => !s.stopped), 'microphone, voice, menu paper and click cues play on');
   });
 
@@ -222,13 +261,29 @@ describe('engine', () => {
     const fake = new FakeAudio();
     const { sfx } = engine(fake);
     sfx.unlock();
+    const before = fake.sources.length;
     fake.state = 'suspended';
     sfx.play('click');
-    assert.equal(fake.sources.length, 0);
+    assert.equal(fake.sources.length, before);
   });
 });
 
 describe('unlockOnFirstGesture', () => {
+  it('lets the sound toggle mute on first press without starting rain before release', () => {
+    const toggle = new EventTarget();
+    const fake = new FakeAudio();
+    const { sfx } = engine(fake);
+    unlockOnFirstGesture(toggle, sfx, (event) => event.target === toggle);
+    toggle.addEventListener('click', () => sfx.setMuted(!sfx.muted));
+    for (const type of ['pointerdown', 'keydown', 'pointerup', 'touchend', 'click']) {
+      toggle.dispatchEvent(new Event(type));
+      assert.equal(fake.sources.length, 0, type);
+    }
+    assert.equal(sfx.muted, true);
+    toggle.dispatchEvent(new Event('click'));
+    assert.equal(fake.playingLoops, 1, 'turning sound back on unlocks the rain');
+  });
+
   it('keeps listening until the context is really running (touch pointerdown may not activate)', () => {
     const target = new EventTarget();
     let running = false;

@@ -590,7 +590,6 @@ const MATERIALS = {
   runner: () => new THREE.MeshStandardMaterial({ map: canvasTex(192, 512, runnerDraw), roughness: 0.95 }),
   tatami: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, tatamiDraw), roughness: 0.85 }),
   tataki: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, tatakiDraw), roughness: 0.9 }),
-  street: () => new THREE.MeshBasicMaterial({ map: canvasTex(512, 256, streetDraw), toneMapped: false, fog: false }),
   fuda: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, fudaDraw), roughness: 0.75 }),
   kanban: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, kanbanDraw), roughness: 0.55 }),
   norenFront: () => new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, norenDraw), roughness: 0.9, side: THREE.DoubleSide }),
@@ -915,55 +914,6 @@ function tatakiDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   for (let i = 0; i < 900; i++) {
     ctx.fillStyle = r() > 0.5 ? 'rgba(40,36,32,0.25)' : 'rgba(255,250,240,0.18)';
     ctx.fillRect(r() * w, r() * h, 1.5, 1.5);
-  }
-}
-
-/**
- * The lane outside at night, as one picture plane behind every front opening: world x in [-8, 8] maps to
- * u = (8 - x) / 16 (the view faces +z) and world y in [FLOOR_Y, FLOOR_Y + 8] to v. Deep blue-black: rooflines against
- * a faintly moonlit sky, shuttered houses across the lane with a few distant warm specks, a dim sheen on the paving.
- */
-function streetDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.3);
-  sky.addColorStop(0, '#060912');
-  sky.addColorStop(1, '#111a2b');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, w, h * 0.3);
-  const r = rng(163);
-  for (let i = 0; i < 18; i++) {
-    ctx.fillStyle = `rgba(170,185,215,${0.15 + r() * 0.25})`;
-    ctx.fillRect(r() * w, r() * h * 0.16, 1, 1);
-  }
-  const base = h * 0.8;
-  for (let x = -24; x < w; ) {
-    const bw = 104 + r() * 64;
-    const roof = h * (0.12 + r() * 0.09);
-    ctx.fillStyle = r() > 0.5 ? '#0b0d15' : '#0e1019';
-    ctx.fillRect(x, roof, bw, base - roof);
-    ctx.fillStyle = '#05060b';
-    ctx.fillRect(x - 6, roof - 5, bw + 12, 9);
-    ctx.fillRect(x - 4, h * 0.45, bw + 8, 6);
-    ctx.fillStyle = 'rgba(120,140,175,0.12)';
-    ctx.fillRect(x - 6, roof - 6, bw + 12, 1.5);
-    // Shuttered lattice fronts: just a hint of slats.
-    ctx.fillStyle = 'rgba(70,80,105,0.18)';
-    for (let lx = x + bw * 0.1; lx < x + bw * 0.6; lx += 4) ctx.fillRect(lx, h * 0.52, 1.5, h * 0.2);
-    if (r() > 0.55) {
-      ctx.fillStyle = 'rgba(200,140,70,0.55)';
-      ctx.fillRect(x + bw * (0.25 + r() * 0.5), roof + 14 + r() * 20, 3, 2);
-    }
-    x += bw;
-  }
-  const lane = ctx.createLinearGradient(0, base, 0, h);
-  lane.addColorStop(0, '#07080e');
-  lane.addColorStop(1, '#10131c');
-  ctx.fillStyle = lane;
-  ctx.fillRect(0, base, w, h - base);
-  ctx.fillStyle = 'rgba(120,140,180,0.06)';
-  for (let i = 0; i < 10; i++) {
-    ctx.beginPath();
-    ctx.ellipse(r() * w, base + 8 + r() * (h - base - 16), 16 + r() * 24, 3, 0, 0, Math.PI * 2);
-    ctx.fill();
   }
 }
 
@@ -1369,6 +1319,7 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
 // Room: walls, joinery, window, alcove, back bar, shelves, doorway, lanterns
 
 interface RoomHandles {
+  updateRain: (time: number) => void;
   lanterns: THREE.Object3D[];
   norenStrips: THREE.Object3D[];
   /** The beckoning cat's raised paw, pivoting at the shoulder about x. */
@@ -1383,6 +1334,57 @@ const rbox = (w: number, h: number, d: number, r = 0.02): THREE.BufferGeometry =
 /** Back-wall posts. The corners stay open so the plaster behind the DOM wordmark (top left) remains light. */
 const BACK_POSTS = [-11, -7.6, -4.75, 4.75, 7.6, 11];
 const DOOR_X = -9.3, DOOR_W = 2.8, DOOR_H = 6.6;
+
+/** Blender's two cameras share a 48-frame weather atlas: red for the garden, green for the lane. */
+function buildExteriors(kit: RestaurantKit, loadTexture: LoadTexture) {
+  const atlas: { value: THREE.Texture | null } = { value: null };
+  const tile = new THREE.Vector2(0, 5);
+  loadTexture('assets/textures/rain-motion.webp', (texture) => {
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.format = THREE.RGFormat;
+    texture.anisotropy = 1;
+    atlas.value = kit.own(texture);
+  });
+
+  function pane(path: string, lane: boolean): THREE.ShaderMaterial {
+    const backdrop: { value: THREE.Texture | null } = { value: null };
+    const view = kit.own(new THREE.ShaderMaterial({
+      uniforms: { backdrop, atlas, tile: { value: tile }, lane: { value: Number(lane) } },
+      toneMapped: false,
+      vertexShader: `
+        varying vec2 viewUv;
+        void main() {
+          viewUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform sampler2D backdrop, atlas;
+        uniform vec2 tile;
+        uniform float lane;
+        varying vec2 viewUv;
+        void main() {
+          vec3 outside = max(texture2D(backdrop, viewUv).rgb, vec3(0.002, 0.004, 0.008));
+          const vec2 inset = 0.5 / vec2(512.0, 256.0);
+          vec2 uv = clamp(viewUv, inset, 1.0 - inset);
+          vec2 rain = texture2D(atlas, (tile + uv) / vec2(8.0, 6.0)).rg;
+          vec3 glint = mix(vec3(0.23, 0.32, 0.40), vec3(0.60, 0.45, 0.28), smoothstep(0.02, 0.3, outside.r - outside.b));
+          gl_FragColor = vec4(mix(outside, glint, mix(rain.r, rain.g, lane) * 0.63), 1.0);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    loadTexture(path, (texture) => { backdrop.value = kit.own(texture); });
+    return view;
+  }
+
+  return {
+    garden: pane('assets/textures/rainy-garden.webp', false),
+    street: pane('assets/textures/rainy-street.webp', true),
+    updateRain(time: number) {
+      const frame = Math.floor(time * 24) % 48;
+      tile.set(frame % 8, 5 - Math.floor(frame / 8));
+    },
+  };
+}
 
 export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: LoadTexture): RoomHandles {
   const b = new Batch(false);
@@ -1429,7 +1431,8 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
     const x0 = BACK_POSTS[i] + 0.16, x1 = BACK_POSTS[i + 1] - 0.16;
     ranma(b, kit, x0, x1, 6.28, 7.02, BACK_Z + 0.12);
   }
-  buildWindow(b, kit, loadTexture);
+  const exterior = buildExteriors(kit, loadTexture);
+  buildWindow(b, kit, exterior.garden);
   buildBackBar(b, kit);
   buildAlcove(b, kit, loadTexture);
   buildShelves(b, kit);
@@ -1437,9 +1440,9 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   buildScreen(b, kit);
   // No planter in the back-left corner: that part of the room sits behind the DOM wordmark and must stay light.
   for (const [x, z] of [[12.1, -10.3], [-11.6, 5.5]] as const) bamboo(b, kit, x, z);
-  const beckoning = buildFrontOfHouse(scene, b, kit);
+  const beckoning = buildFrontOfHouse(scene, b, kit, exterior.street);
   b.flush(scene);
-  return { lanterns: buildLanterns(scene, kit), norenStrips, beckoning };
+  return { lanterns: buildLanterns(scene, kit), norenStrips, beckoning, updateRain: exterior.updateRain };
 }
 
 function shoji(b: Batch, kit: RestaurantKit, w: number, h: number, m: THREE.Matrix4, sidelight = false): void {
@@ -1483,13 +1486,13 @@ function ranma(b: Batch, kit: RestaurantKit, x0: number, x1: number, y0: number,
   if (merged) b.add(merged, kit.mat('walnut'), tf((x0 + x1) / 2, (y0 + y1) / 2, z), { uv: { scale: 2, grain: 0 } });
 }
 
-function loadArtwork(map: THREE.CanvasTexture, path: string, loadTexture: LoadTexture, draw: (ctx: CanvasRenderingContext2D, image: HTMLImageElement, w: number, h: number) => void): void {
+function loadArtwork(map: THREE.CanvasTexture, path: string, loadTexture: LoadTexture): void {
   loadTexture(path, (loaded) => {
     const canvas = map.image, image = loaded.image;
     if (canvas instanceof HTMLCanvasElement && image instanceof HTMLImageElement) {
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        draw(ctx, image, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
         map.needsUpdate = true;
       }
     }
@@ -1497,30 +1500,9 @@ function loadArtwork(map: THREE.CanvasTexture, path: string, loadTexture: LoadTe
   });
 }
 
-/** Reframe the pond below the sunset and grade it to cool night colours. */
-function gardenAtNight(ctx: CanvasRenderingContext2D, source: HTMLImageElement, w: number, h: number): void {
-  const sw = source.naturalWidth * 0.82, sh = sw * h / w;
-  ctx.drawImage(source, source.naturalWidth * 0.17, source.naturalHeight * 0.183, sw, sh, 0, 0, w, h);
-  const pixels = ctx.getImageData(0, 0, w, h);
-  for (let i = 0; i < pixels.data.length; i += 4) {
-    const r = pixels.data[i], g = pixels.data[i + 1], b = pixels.data[i + 2];
-    const value = (r * 0.24 + g * 0.62 + b * 0.14) / 255;
-    const blue = Math.max(0, (b - r + 48) / 255);
-    const dark = value ** 1.24;
-    pixels.data[i] = 8 + 47 * dark + r * 0.038;
-    pixels.data[i + 1] = 15 + 64 * dark + g * 0.064;
-    pixels.data[i + 2] = 23 + (68 + blue * 28) * dark + b * 0.038;
-  }
-  ctx.putImageData(pixels, 0, 0);
-}
-
-function buildWindow(b: Batch, kit: RestaurantKit, loadTexture: LoadTexture): void {
+function buildWindow(b: Batch, kit: RestaurantKit, garden: THREE.Material): void {
   const w = 8.6, h = 4.4, cy = 3.9;
-  const map = kit.own(canvasTex(1024, 512, sideWindowDraw));
-  map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
-  const view = kit.own(new THREE.MeshBasicMaterial({ map, fog: false }));
-  b.add(new THREE.PlaneGeometry(w, h), view, tf(0, cy, BACK_Z + 0.025), { receive: false });
-  loadArtwork(map, 'assets/textures/window-garden.jpeg', loadTexture, gardenAtNight);
+  b.add(new THREE.PlaneGeometry(w, h), garden, tf(0, cy, BACK_Z + 0.025), { receive: false });
   const frame = kit.mat('walnut');
   const add = (bw: number, bh: number, x: number, y: number, depth: number, z: number, grain: Axis): void => {
     b.add(box(bw, bh, depth), frame, tf(x, cy + y, BACK_Z + z), { uv: { scale: 2.4, grain } });
@@ -1639,9 +1621,7 @@ function buildAlcove(b: Batch, kit: RestaurantKit, loadTexture: LoadTexture): vo
   const map = kit.own(canvasTex(256, 512, washiDraw));
   map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
   const art = kit.own(new THREE.MeshStandardMaterial({ map, color: '#f4ede0', roughness: 0.95 }));
-  loadArtwork(map, 'assets/textures/scroll-wave.jpeg', loadTexture, (ctx, image, width, height) => {
-    ctx.drawImage(image, 0, 0, width, height);
-  });
+  loadArtwork(map, 'assets/textures/scroll-wave.jpeg', loadTexture);
   b.add(new THREE.PlaneGeometry(1.45, 3.05), K('cushion'), tf(cx, scrollY, scrollZ), { uv: { scale: 0.75, grain: 0 } });
   b.add(new THREE.PlaneGeometry(1.18, 2.42), art, tf(cx, scrollY + 0.025, scrollZ + 0.012));
   const scrollRod = new THREE.CylinderGeometry(0.036, 0.036, 1.61, 12).rotateZ(Math.PI / 2);
@@ -1997,11 +1977,18 @@ const DOOR_TOP = FLOOR_Y + 4.2;
 /** A front-wall piece facing into the room (-z). */
 const facing = (x: number, y: number, z: number): THREE.Matrix4 => tf(x, y, z, 0, Math.PI);
 
-/** Street picture pane facing into the room, its UVs taken from its world position (see streetDraw). */
+/** The near strip of the street render lies flat outside the threshold. Its far edge meets the upright panorama. */
+const PAVING_FRACTION = 0.08;
+const LANE_Y = FLOOR_Y + 0.035;
+
+/** All front openings sample the same view across the 16-unit frontage. */
 function streetPane(w: number, h: number, cx: number, cy: number): THREE.BufferGeometry {
   const g = new THREE.PlaneGeometry(w, h);
   const p = g.getAttribute('position'), uv = g.getAttribute('uv');
-  for (let i = 0; i < p.count; i++) uv.setXY(i, (8 - cx + p.getX(i)) / 16, (cy + p.getY(i) - FLOOR_Y) / 8);
+  for (let i = 0; i < p.count; i++) {
+    const height = (cy + p.getY(i) - LANE_Y) / 8;
+    uv.setXY(i, (8 - cx + p.getX(i)) / 16, PAVING_FRACTION + height * (1 - PAVING_FRACTION));
+  }
   return g;
 }
 
@@ -2010,7 +1997,7 @@ function streetPane(w: number, h: number, cx: number, cy: number): THREE.BufferG
  * a register with a beckoning cat, a waiting bench, a raised tatami room, tables, menu tags and lanterns. Returns the
  * cat's swinging paw.
  */
-function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.Object3D[] {
+function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit, street: THREE.Material): THREE.Object3D[] {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const wallH = CEILING_Y - FLOOR_Y, midY = (CEILING_Y + FLOOR_Y) / 2;
   // The plaster stops at the outer edges of the door jambs and above the lintel: their front faces lie in its plane.
@@ -2023,7 +2010,7 @@ function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): TH
     // Corner posts, and the side walls' posts and shoji carried on to the front.
     for (const z of [FRONT_Z - 6, FRONT_Z - 0.16]) b.add(rbox(0.3, wallH, 0.32, 0.03), K('cedar'), tf(s * 12.85, midY, z), { uv: { scale: 3, grain: 1 } });
     for (const dz of [10, 7.4, 4.6, 2]) shoji(b, kit, 2.45, 3.6, tf(s * 12.93, 2.4, FRONT_Z - dz, 0, -s * Math.PI / 2), true);
-    frontWindow(b, kit, s * 4.83);
+    frontWindow(b, kit, s * 4.83, street);
   }
   b.add(new THREE.PlaneGeometry(jambX * 2, CEILING_Y - lintelTop), K('plaster'), facing(0, (CEILING_Y + lintelTop) / 2, FRONT_Z), { uv: { scale: 5, grain: 0 } });
   // Posts, head rail with wedged joints and kumiko transoms, as on the back wall.
@@ -2036,7 +2023,7 @@ function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): TH
   }
   b.add(new THREE.PlaneGeometry(26, 1.08), K('shade'), facing(0, 6.82, FRONT_Z - 0.04));
   for (let i = 0; i < FRONT_POSTS.length - 1; i++) ranma(b, kit, FRONT_POSTS[i] + 0.16, FRONT_POSTS[i + 1] - 0.16, 6.28, 7.02, FRONT_Z - 0.12);
-  buildEntrance(b, kit);
+  buildEntrance(b, kit, street);
   const paw = buildRegister(scene, b, kit, 3.7, FRONT_Z - 0.65);
   niwaki(b, kit, 6.65, FRONT_Z - 0.75, 13);
   umbrellaStand(b, kit, -2.95, FRONT_Z - 0.6);
@@ -2052,7 +2039,7 @@ function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit): TH
 }
 
 /** Entrance: cedar reveals through the wall, lintel and threshold, two koshi doors (one slid open onto the lane), noren and sign. */
-function buildEntrance(b: Batch, kit: RestaurantKit): void {
+function buildEntrance(b: Batch, kit: RestaurantKit, street: THREE.Material): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const doorH = DOOR_TOP - FLOOR_Y;
   for (const s of [-1, 1]) b.add(box(0.22, doorH + 0.2, 0.64), K('cedar'), tf(s * (DOOR_HALF + 0.11), FLOOR_Y + (doorH + 0.2) / 2, FRONT_Z + 0.32), { uv: { scale: 3, grain: 1 } });
@@ -2063,8 +2050,11 @@ function buildEntrance(b: Batch, kit: RestaurantKit): void {
   slidingDoor(b, kit, DOOR_HALF + 0.04 - LEAF_W / 2, FRONT_Z + 0.44);
   slidingDoor(b, kit, -(DOOR_HALF + 0.05), FRONT_Z + 0.22);
   // The lane beyond: paving through the doorway and the night picture plane.
-  b.add(box(7.4, 0.06, 1.5), K('tataki'), tf(0, FLOOR_Y + 0.01, FRONT_Z + 0.75), { uv: { scale: 1.6, grain: 0 } });
-  b.add(streetPane(7.4, 6.4, 0, FLOOR_Y + 3.2), K('street'), facing(0, FLOOR_Y + 3.2, FRONT_Z + 1.5));
+  const paving = new THREE.PlaneGeometry(7.4, 1.5);
+  const p = paving.getAttribute('position'), uv = paving.getAttribute('uv');
+  for (let i = 0; i < p.count; i++) uv.setXY(i, (8 - p.getX(i)) / 16, (0.5 - p.getY(i) / 1.5) * PAVING_FRACTION);
+  b.add(paving, street, tf(0, LANE_Y, FRONT_Z + 0.75, -Math.PI / 2), { receive: false });
+  b.add(streetPane(7.4, 6.4, 0, FLOOR_Y + 3.2), street, facing(0, FLOOR_Y + 3.2, FRONT_Z + 1.5), { receive: false });
   b.add(box(DOOR_HALF * 2 + 0.4, 0.05, 1.7), K('tataki'), tf(0, FLOOR_Y + 0.015, FRONT_Z - 0.85), { uv: { scale: 1.6, grain: 0 } });
   b.add(rbox(2.0, 0.026, 5.2, 0.012), K('runner'), tf(0, FLOOR_Y + 0.012, FRONT_Z - 4.4));
   // Noren on a lacquered rod just inside the lintel, its ends set into the door posts (front faces at FRONT_Z - 0.28).
@@ -2100,9 +2090,9 @@ function slidingDoor(b: Batch, kit: RestaurantKit, x: number, z: number): void {
 }
 
 /** Front window onto the night lane: walnut frame and koshi lattice over the street picture. */
-function frontWindow(b: Batch, kit: RestaurantKit, cx: number): void {
+function frontWindow(b: Batch, kit: RestaurantKit, cx: number, street: THREE.Material): void {
   const w = 4.4, y0 = FLOOR_Y + 2.62, y1 = FLOOR_Y + 6.4, h = y1 - y0, cy = (y0 + y1) / 2;
-  b.add(streetPane(w, h, cx, cy), kit.mat('street'), facing(cx, cy, FRONT_Z - 0.02));
+  b.add(streetPane(w, h, cx, cy), street, facing(cx, cy, FRONT_Z - 0.02), { receive: false });
   const wood = kit.mat('walnut');
   const at = (x: number, y: number, depth: number): THREE.Matrix4 => tf(cx + x, cy + y, FRONT_Z - depth);
   const stile = rbox(0.26, h + 0.29, 0.22, 0.018);
