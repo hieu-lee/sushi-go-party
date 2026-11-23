@@ -1,6 +1,7 @@
 import { io, type Socket } from 'socket.io-client';
 import type { Menu } from '../../game/catalog';
-import type { Ack, Avatar, ClientToServerEvents, ErrorCode, IceServer, Joined, RoomView, SeatLook, ServerToClientEvents, VoiceSignal } from '../../shared/protocol';
+import { EMOTE_DURATION_MS } from '../../shared/emotes';
+import type { Ack, Avatar, ClientToServerEvents, EmoteId, ErrorCode, IceServer, Joined, RoomView, SeatLook, ServerToClientEvents, VoiceSignal } from '../../shared/protocol';
 
 /**
  * Client side of the table protocol. One instance per browser tab.
@@ -63,6 +64,7 @@ interface StoredSession {
 type Listener = (state: Readonly<ConnectionState>) => void;
 type SignalHandler = (from: string, signal: VoiceSignal) => void;
 type LookHandler = (from: string, look: SeatLook) => void;
+type EmoteHandler = (from: string, emote: EmoteId) => void;
 type TableSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 const SESSION_PREFIX = 'sushi:session:';
@@ -91,6 +93,7 @@ export class RoomConnection {
   private readonly listeners = new Set<Listener>();
   private readonly signalHandlers = new Set<SignalHandler>();
   private readonly lookHandlers = new Set<LookHandler>();
+  private readonly emoteHandlers = new Set<EmoteHandler>();
   /** The seat this tab owns; drives automatic reclaiming after a reconnect. */
   private session: { code: string; token: string; name: string } | null = null;
   private everConnected = false;
@@ -125,6 +128,8 @@ export class RoomConnection {
       this.seated = false;
       this.lookInFlight = false;
       this.lookNext = null;
+      this.emoteInFlight = false;
+      this.emoteNext = null;
       this.patch({ link: 'offline' });
     });
     this.socket.io.on('reconnect_attempt', () => this.patch({ link: 'connecting' }));
@@ -136,6 +141,7 @@ export class RoomConnection {
     });
     this.socket.on('voice:signal', ({ from, signal }) => this.signalHandlers.forEach((handler) => handler(from, signal)));
     this.socket.on('seat:look', ({ from, look }) => this.lookHandlers.forEach((handler) => handler(from, look)));
+    this.socket.on('seat:emote', ({ from, emote }) => this.emoteHandlers.forEach((handler) => handler(from, emote)));
     this.socket.on('room:replaced', () => this.endSession('replaced'));
     this.socket.on('room:closed', () => this.endSession('closed'));
   }
@@ -166,6 +172,40 @@ export class RoomConnection {
   onLook(handler: LookHandler): () => void {
     this.lookHandlers.add(handler);
     return () => void this.lookHandlers.delete(handler);
+  }
+
+  /** Receives a reaction emote relayed from another seat of this table. */
+  onEmote(handler: EmoteHandler): () => void {
+    this.emoteHandlers.add(handler);
+    return () => void this.emoteHandlers.delete(handler);
+  }
+
+  private emoteNext: { emote: EmoteId; at: number } | null = null;
+  private emoteInFlight = false;
+
+  /**
+   * Sends a reaction emote to every other seat at this table. One emote is in flight at a time and only the latest
+   * still-fresh emote waits behind it, so high-latency links never drop a valid second emote while stalled transports
+   * never queue a burst into Engine.IO's write buffer.
+   */
+  sendEmote(emote: EmoteId): void {
+    if (!this.seated || !this.socket.connected) return;
+    this.emoteNext = { emote, at: performance.now() };
+    this.flushEmote();
+  }
+
+  private flushEmote(): void {
+    const next = this.emoteNext;
+    if (this.emoteInFlight || !next || !this.seated || !this.socket.connected) return;
+    this.emoteNext = null;
+    if (performance.now() - next.at > EMOTE_DURATION_MS) return;
+    this.emoteInFlight = true;
+    const sentOn = this.epoch;
+    this.socket.emit('seat:emote', { emote: next.emote }, () => {
+      if (sentOn !== this.epoch) return;
+      this.emoteInFlight = false;
+      this.flushEmote();
+    });
   }
 
   /**
@@ -333,6 +373,8 @@ export class RoomConnection {
     this.epoch += 1;
     this.lookInFlight = false;
     this.lookNext = null;
+    this.emoteInFlight = false;
+    this.emoteNext = null;
     const engine = this.socket.io.engine;
     this.socket.disconnect();
     this.socket.sendBuffer.length = 0;
@@ -385,6 +427,7 @@ export class RoomConnection {
       this.hangUp();
     }
     this.seated = false;
+    this.emoteNext = null;
     this.abortReclaims();
     if (code && !seatKept) this.storage.removeItem(SESSION_PREFIX + code);
     this.session = null;
@@ -408,6 +451,9 @@ export class RoomConnection {
     this.listeners.clear();
     this.signalHandlers.clear();
     this.lookHandlers.clear();
+    this.emoteHandlers.clear();
+    this.emoteNext = null;
+    this.emoteInFlight = false;
     this.socket.removeAllListeners();
     this.socket.disconnect();
   }
@@ -545,6 +591,7 @@ export class RoomConnection {
     }
     this.session = null;
     this.seated = false;
+    this.emoteNext = null;
     this.patch({ view: null, resuming: false, ended: reason });
   }
 

@@ -10,6 +10,7 @@ import { RoomConnection } from "./net/connection";
 import { VoiceChat, type VoiceState } from "./net/voice";
 import { SushiScene } from "./scene/scene";
 import { ActionController, SOUND_OWNED } from "./ui/actions";
+import { EmoteController } from "./ui/emote-controller";
 import { FeedbackController, errorMessage } from "./ui/feedback";
 import { choiceIdentity, reconcileGameState } from "./ui/game-view";
 import { LandingOverlayWatcher, MenuHeaderWatcher } from "./ui/layout-watchers";
@@ -39,7 +40,7 @@ import { lobby } from "./ui/views/lobby";
 
 const appRoot = document.getElementById("app");
 if (!appRoot) throw new Error("Missing #app root.");
-appRoot.innerHTML = `<div id="stage"></div><div id="ui"></div><div id="overlay" style="position:fixed;inset:0;pointer-events:none;z-index:60"><div class="toast" role="status" id="toast"></div><div class="sr-only" id="announcer" aria-live="polite"></div></div><div class="loading-state" id="loading"><span>Setting the table…</span></div>`;
+appRoot.innerHTML = `<div id="stage"></div><div id="ui"></div><div id="emote-layer" class="emote-layer"></div><div id="overlay" style="position:fixed;inset:0;pointer-events:none;z-index:60"><div class="toast" role="status" id="toast"></div><div class="sr-only" id="announcer" aria-live="polite"></div></div><div class="loading-state" id="loading"><span>Setting the table…</span></div>`;
 
 function requireEl(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -49,6 +50,7 @@ function requireEl(id: string): HTMLElement {
 
 const stageEl = requireEl("stage");
 const uiEl = requireEl("ui");
+const emoteLayerEl = requireEl("emote-layer");
 const loadingEl = requireEl("loading");
 
 unlockOnFirstGesture(
@@ -96,7 +98,42 @@ const look = new LookController({
   connection,
   feedback,
   currentGame,
+  isEmoteWheelOpen: () => emotes.isWheelOpen,
   render: () => render(),
+});
+
+const emotes = new EmoteController({
+  layer: emoteLayerEl,
+  uiRoot: uiEl,
+  canEmote: () => connection.state.view !== null && connection.isSeated,
+  isDialogOpen: () => lastDialog !== null,
+  isPointerLocked: () => scene?.pointerLocked === true,
+  onTrigger: (emote) => {
+    const room = connection.state.view;
+    if (!room || !connection.isSeated) return;
+    const selfName = room.players.find((p) => p.id === room.selfId)?.name ?? "You";
+    // During a 3D match, emotes render immersively in front of each player's face in-world (no top-left 2D cards).
+    const show2d = scene === null || !room.game;
+    emotes.showReaction(room.selfId, emote, selfName, true, show2d);
+    if (room.game) scene?.showSeatEmote(room.selfId, emote);
+    connection.sendEmote(emote);
+  },
+  onWheelOpen: () => {
+    look.snapshotDialogReturnFocus();
+    if (ui.moreOpen) {
+      ui.moreOpen = false;
+      render();
+    }
+    scene?.cancelCanvasDrag(true);
+    scene?.releasePointer();
+    look.syncLook(connection.state.view?.game ?? null, true);
+    look.syncShiftBlocked();
+  },
+  onWheelClose: (restoredFid) => {
+    if (restoredFid) look.restoreDialogReturnFocus(restoredFid);
+    look.syncLook(connection.state.view?.game ?? null, lastDialog !== null);
+    look.syncShiftBlocked();
+  },
 });
 
 const actions = new ActionController({
@@ -107,6 +144,7 @@ const actions = new ActionController({
   scoreShow,
   feedback,
   look,
+  onToggleEmotes: () => emotes.toggleFromButton(),
   render: () => render(),
 });
 
@@ -136,6 +174,7 @@ actions.setScene(scene);
  * ---------------------------------------------------------------------------------------------- */
 
 let lastDialog: DialogId | null = null;
+let lastRosterLayout = "";
 /** The pending choice the last render showed (see render): a different one gets its own focus start. */
 let lastChoiceShown: string | null = null;
 /** The music choice the toggles show (see showMusicChange). */
@@ -316,6 +355,12 @@ function render(): void {
   if (ui.customOpen && !(room && !game && room.hostId === room.selfId)) ui.customOpen = false;
   const dialog = activeDialog(room, ui, actions.leavingTable);
   if (dialog) ui.moreOpen = false;
+  // Close the emote wheel BEFORE captureFocus(uiEl) so an incoming modal dialog snapshots the wheel's opener as its
+  // return focus (skipping onWheelClose pointer re-lock when a modal is opening).
+  const closedWheelFromControl =
+    emotes.isWheelOpen && (dialog !== null || !room || !connection.isSeated)
+      ? emotes.closeWheel(true, dialog === null)
+      : false;
   const focus = captureFocus(uiEl);
   const railBefore = uiEl.querySelector(".seatbar");
   // Only with focus in the rail: focus given back to a seat pans the rail to it (see revealControlFocus). Read at
@@ -350,6 +395,10 @@ function render(): void {
   const screenClassName = `${screenClass}${ui.busy ? " connecting" : ""}`;
   if (uiEl.className !== screenClassName) uiEl.className = screenClassName;
   const avatarsBefore = uiEl.querySelector('[data-scroll-key="landing-avatars"]');
+  if (room) emotes.preloadWheel();
+  const rosterLayout = room ? `${game ? "game" : "lobby"}:${room.players.map((p) => p.id).join(",")}` : "";
+  if (dialog !== null || !room || rosterLayout !== lastRosterLayout) emotes.clearReactions();
+  lastRosterLayout = rosterLayout;
   const morePanelBefore = uiEl.querySelector("#more-panel");
   const scrolls = patcher.patch([
     ...screen,
@@ -409,11 +458,17 @@ function render(): void {
   ) {
     ui.focusAfterReveal = false;
   }
+  // If render() closed a control-opened emote wheel because a disconnect disabled its opener, keep focus on an enabled control.
+  if (closedWheelFromControl && dialog === null && document.activeElement === document.body) {
+    uiEl.querySelector<HTMLElement>(".topbar button:not(:disabled), button:not(:disabled)")?.focus({
+      preventScroll: true,
+    });
+  }
   lastDialog = dialog;
 
   landingOverlayWatcher.watch(!room);
   syncScene(room, game, dialog !== null);
-  look.syncLook(game, dialog !== null);
+  look.syncLook(game, dialog !== null || emotes.isWheelOpen);
   look.syncShiftBlocked();
   scene?.setMenuOpen(paper !== null && !ui.menuClosing);
   scoreShow.attach(uiEl);
@@ -585,6 +640,15 @@ document.addEventListener("keydown", (event) => {
  * ---------------------------------------------------------------------------------------------- */
 
 connection.onLook((from, seatLook) => scene?.setSeatLook(from, seatLook));
+connection.onEmote((from, emote) => {
+  const room = connection.state.view;
+  if (!room) return;
+  const sender = room.players.find((p) => p.id === from);
+  if (!sender) return;
+  const show2d = scene === null || !room.game;
+  if (room.game) scene?.showSeatEmote(from, emote);
+  emotes.showReaction(from, emote, sender.name, false, show2d);
+});
 
 connection.subscribe((state) => {
   look.syncPeerLooks(state.view);
@@ -697,6 +761,7 @@ window.addEventListener("pagehide", () => {
   menuHeaderWatcher.dispose();
   landingOverlayWatcher.dispose();
   look.dispose();
+  emotes.dispose();
   actions.dispose();
   feedback.dispose();
   scene?.dispose();

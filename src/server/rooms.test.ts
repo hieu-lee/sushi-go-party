@@ -6,6 +6,7 @@ import { Server as SocketServer } from 'socket.io';
 import { RequestError, RoomConnection, type KeyValueStorage } from '../client/net/connection';
 import { DEFAULT_MENU } from '../game/catalog';
 import type { Card } from '../game/types';
+import { EMOTE_DURATION_MS } from '../shared/emotes';
 import type { VoiceSignal } from '../shared/protocol';
 import { iceConfigFromEnv, iceServersFor } from './ice';
 import { Client, closeAll, connect, startServer, table, takeClients, until } from './net-testkit';
@@ -515,6 +516,33 @@ describe('rooms over real sockets', () => {
     assert.deepEqual(await unseated.ask('seat:look', { yaw: 0, pitch: 0 }), { ok: false, error: 'You are not seated at a table.', code: 'not-found' });
   });
 
+  it('relays emotes only inside a table, validates payloads, and rate-limits floods', async () => {
+    const { url } = await startServer({ rate: { emote: { capacity: 3, perSecond: 0.01 } } });
+    const [a, b] = await table(url, ['A', 'B']);
+    const [elsewhere] = await table(url, ['C']);
+    const unseated = await connect(url);
+
+    assert.deepEqual(await a!.ask('seat:emote', { emote: 'rage' }), { ok: true });
+    await until(() => b!.emotes.length === 1, 'emote relayed to peer');
+    assert.deepEqual(b!.emotes, [{ from: a!.selfId, emote: 'rage' }]);
+    assert.equal(a!.emotes.length, 0, 'sender does not receive its own emote back');
+    assert.equal(elsewhere!.emotes.length, 0, 'other tables do not receive emotes');
+
+    // Invalid payloads and unseated sockets are rejected.
+    assert.equal((await a!.ask('seat:emote', { emote: 'not-an-emote' })).ok, false);
+    assert.equal((await a!.ask('seat:emote', { emote: 'smug', extra: true })).ok, false);
+    assert.deepEqual(await unseated.ask('seat:emote', { emote: 'smug' }), {
+      ok: false,
+      error: 'You are not seated at a table.',
+      code: 'not-found',
+    });
+
+    // Dedicated emote rate bucket stops floods cleanly.
+    const limited = await a!.ask('seat:emote', { emote: 'laugh' });
+    assert.equal(limited.ok, false);
+    assert.equal(!limited.ok && limited.code, 'rate-limited');
+  });
+
   it('plays a full game to the end, then returns to the lobby for a rematch', async () => {
     const { url } = await startServer({ rate: { events: { capacity: 10_000, perSecond: 10_000 } } });
     const clients = await table(url, ['Host', 'Guest']);
@@ -671,6 +699,47 @@ describe('RoomConnection client', () => {
     assert.deepEqual(guest.looks.map((l) => l.look.yaw), [0.02, 2.4], 'only the first and the latest were sent');
     assert.equal(host.state.link, 'online');
     assert.ok(host.state.view, 'still seated');
+  });
+
+  it('keeps one emote in flight, delivers a fresh queued emote after a delayed ack, and drops stale queued emotes', async () => {
+    const { url } = await startServer();
+    const host = new RoomConnection({ url, storage: memoryStorage(), requestTimeoutMs: 120 });
+    connections.push(host);
+    const view = await host.create('Host');
+    const guest = await connect(url);
+    assert.equal((await guest.join(view.code, 'Guest')).ok, true);
+    await until(() => host.state.view?.players.length === 2, 'guest seated');
+
+    const wire = wireOf(host);
+    const acceptAck = wire.onack.bind(wire);
+    const held: unknown[] = [];
+    wire.onack = (packet) => void held.push(packet);
+
+    // Hold ack past requestTimeoutMs: must NOT prematurely release the slot and burst a second packet.
+    host.sendEmote('smug');
+    host.sendEmote('cry');
+    host.sendEmote('rage');
+    await until(() => guest.emotes.length === 1, 'first emote');
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    assert.deepEqual(guest.emotes.map((e) => e.emote), ['smug'], 'no second emote goes out while the first is unanswered');
+
+    // Releasing the ack while the latest queued emote is still fresh delivers only the latest ('rage').
+    wire.onack = acceptAck;
+    held.splice(0).forEach((packet) => acceptAck(packet));
+    await until(() => guest.emotes.length === 2, 'fresh queued emote');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.deepEqual(guest.emotes.map((e) => e.emote), ['smug', 'rage']);
+
+    // If a queued emote ages past EMOTE_DURATION_MS during a stall, it is discarded instead of replayed stale.
+    wire.onack = (packet) => void held.push(packet);
+    host.sendEmote('laugh');
+    host.sendEmote('shock');
+    await until(() => guest.emotes.length === 3, 'third emote');
+    await new Promise((resolve) => setTimeout(resolve, EMOTE_DURATION_MS + 60));
+    wire.onack = acceptAck;
+    held.splice(0).forEach((packet) => acceptAck(packet));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(guest.emotes.map((e) => e.emote), ['smug', 'rage', 'laugh'], 'expired queued emote is dropped');
   });
 
   it('can retry seat creation after its initial acknowledgement is lost', async () => {

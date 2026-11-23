@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { io, type Socket } from 'socket.io-client';
 import type { GameState } from '../game/types';
-import type { Ack, Avatar, Joined, RoomView, SeatLook, VoiceSignal } from '../shared/protocol';
+import type { Ack, Avatar, EmoteId, Joined, RoomView, SeatLook, VoiceSignal } from '../shared/protocol';
 import { createSushiServer, type ServerOptions, type SushiServer } from './app';
 import type { Menu } from '../game/catalog';
 import { iceConfigFromEnv } from './ice';
@@ -58,7 +58,7 @@ export async function startServer(options: ServerOptions = {}, port = 0): Promis
   return { server, url, port: bound };
 }
 
-const SERVER_EVENT_ARITY: Record<string, number> = { 'room:view': 1, 'room:replaced': 0, 'room:closed': 1, 'voice:signal': 1, 'seat:look': 1 };
+const SERVER_EVENT_ARITY: Record<string, number> = { 'room:view': 1, 'room:replaced': 0, 'room:closed': 1, 'voice:signal': 1, 'seat:look': 1, 'seat:emote': 1 };
 
 /** A raw protocol client that records every event it receives. */
 export class Client {
@@ -71,6 +71,7 @@ export class Client {
   readonly joined: Joined[] = [];
   readonly signals: { from: string; signal: VoiceSignal }[] = [];
   readonly looks: { from: string; look: SeatLook }[] = [];
+  readonly emotes: { from: string; emote: EmoteId }[] = [];
   replaced = false;
   /** Every room:closed notice received. */
   readonly closedReasons: string[] = [];
@@ -86,6 +87,7 @@ export class Client {
     socket.on('room:view', (view: RoomView) => this.views.push(view));
     socket.on('voice:signal', (msg: { from: string; signal: VoiceSignal }) => this.signals.push(msg));
     socket.on('seat:look', (msg: { from: string; look: SeatLook }) => this.looks.push(msg));
+    socket.on('seat:emote', (msg: { from: string; emote: EmoteId }) => this.emotes.push(msg));
     socket.on('room:replaced', () => (this.replaced = true));
     socket.on('room:closed', (reason: string) => this.closedReasons.push(reason));
     socket.onAny((event: string, ...args: unknown[]) => {

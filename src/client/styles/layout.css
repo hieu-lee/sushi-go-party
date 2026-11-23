@@ -1,6 +1,12 @@
 #stage {
   position: fixed;
   inset: 0;
+  z-index: 0;
+}
+/* Prevent mobile browsers from cancelling touch holds/swipes while seated (including fallback mode with no canvas),
+   without blocking pinch-zoom on the landing screen. */
+#stage:has(~ #ui:is(.game-screen, .lobby-screen)) {
+  touch-action: none;
 }
 #stage canvas {
   display: block;
@@ -53,6 +59,9 @@
 .look-hint.words {
   gap: 0.3em;
 }
+.look-hint.words .hint-sep {
+  margin-left: 7px;
+}
 /* A dialog, or keyboard focus on a control, keeps Shift from looking around (see lookBlocked), so it is not offered. */
 #ui[data-shift-blocked] .look-hint .shift-way {
   display: none;
@@ -73,6 +82,7 @@
 #ui {
   position: fixed;
   inset: 0;
+  z-index: 10;
   pointer-events: none;
 }
 #ui button,

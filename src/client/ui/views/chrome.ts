@@ -86,6 +86,17 @@ function moreMenu(
   return `<div class="more">${toggle}${panel}</div>`;
 }
 
+function emoteButton(isSeated: boolean): string {
+  return button({
+    action: "open-emotes",
+    label: "Emotes (E)",
+    cls: "round-button tip",
+    body: icon("emote"),
+    shortcut: "E",
+    disabled: !isSeated,
+  });
+}
+
 /** Landing and lobby: brand on the left. In a match the left corner shows the round instead. */
 export function topbar(
   left: string,
@@ -107,5 +118,5 @@ export function topbar(
         body: `${icon("menu")}<span>MENU</span>`,
       });
   // `with-fullscreen`: a fourth button, which the landing header makes room for at its narrowest (see styles/landing.css).
-  return `<header class="topbar${canFullscreen ? " with-fullscreen" : ""}">${left}<div class="top-actions">${inTable ? "" : `${soundToggle("round-button tip")}${musicToggle("round-button tip")}`}${fullscreenToggle()}${menu}${inTable ? `${micButton(voiceState)}${moreMenu(voiceState, { moreOpen: opts.moreOpen ?? false, canEnd: opts.canEnd ?? false, isSeated: opts.isSeated ?? false })}` : ""}</div></header>`;
+  return `<header class="topbar${canFullscreen ? " with-fullscreen" : ""}">${left}<div class="top-actions">${inTable ? "" : `${soundToggle("round-button tip")}${musicToggle("round-button tip")}`}${fullscreenToggle()}${menu}${inTable ? `${emoteButton(opts.isSeated ?? false)}${micButton(voiceState)}${moreMenu(voiceState, { moreOpen: opts.moreOpen ?? false, canEnd: opts.canEnd ?? false, isSeated: opts.isSeated ?? false })}` : ""}</div></header>`;
 }

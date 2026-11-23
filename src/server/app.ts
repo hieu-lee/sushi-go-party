@@ -16,6 +16,7 @@ import {
   roomCreateSchema,
   roomJoinSchema,
   roomMenuSchema,
+  seatEmoteSchema,
   seatLookSchema,
   voiceRequestSchema,
 } from '../shared/schemas';
@@ -35,6 +36,8 @@ export interface RateLimits {
   voice: BucketSpec;
   /** Per socket, look updates (the client sends at most about ten a second while its view turns). */
   look: BucketSpec;
+  /** Per socket, reaction emotes (allows playful bursts while stopping floods). */
+  emote: BucketSpec;
   /** Per client address, table creation. */
   create: BucketSpec;
   /** Per client address, failed joins (table code guessing). */
@@ -49,6 +52,7 @@ export const DEFAULT_RATE_LIMITS: RateLimits = {
   events: { capacity: 40, perSecond: 20 },
   voice: { capacity: 200, perSecond: 100 },
   look: { capacity: 30, perSecond: 15 },
+  emote: { capacity: 8, perSecond: 2.5 },
   create: { capacity: 5, perSecond: 1 / 12 },
   joinFailure: { capacity: 20, perSecond: 1 / 3 },
   maxViolations: 200,
@@ -114,6 +118,7 @@ interface SocketData {
   events: TokenBucket;
   voice: TokenBucket;
   look: TokenBucket;
+  emote: TokenBucket;
   violations: number;
 }
 
@@ -310,7 +315,14 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
         if (typeof ack === 'function') ack(res);
       };
       const now = Date.now();
-      const bucket = event === 'voice:signal' ? socket.data.voice : event === 'seat:look' ? socket.data.look : socket.data.events;
+      const bucket =
+        event === 'voice:signal'
+          ? socket.data.voice
+          : event === 'seat:look'
+            ? socket.data.look
+            : event === 'seat:emote'
+              ? socket.data.emote
+              : socket.data.events;
       if (!bucket.take(now)) {
         socket.data.violations += 1;
         if (socket.data.violations >= rate.maxViolations) socket.disconnect(true);
@@ -351,6 +363,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
     socket.data.events = new TokenBucket(rate.events, now);
     socket.data.voice = new TokenBucket(rate.voice, now);
     socket.data.look = new TokenBucket(rate.look, now);
+    socket.data.emote = new TokenBucket(rate.emote, now);
     socket.data.violations = 0;
 
     socket.on('disconnect', () => {
@@ -487,6 +500,16 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
       owned.seat.look = at === undefined ? { yaw: req.yaw, pitch: req.pitch } : { yaw: req.yaw, pitch: req.pitch, at };
       for (const seat of owned.room.seats) {
         if (seat !== owned.seat && seat.socketId !== null) socketById(seat.socketId)?.emit('seat:look', { from: owned.seat.id, look: owned.seat.look });
+      }
+      return done;
+    });
+
+    // Not table activity: a table where people only spam emotes still closes when idle.
+    handle(socket, 'seat:emote', seatEmoteSchema, (req) => {
+      const owned = seatOf(socket);
+      if (!owned) return notSeated();
+      for (const seat of owned.room.seats) {
+        if (seat !== owned.seat && seat.socketId !== null) socketById(seat.socketId)?.emit('seat:emote', { from: owned.seat.id, emote: req.emote });
       }
       return done;
     });

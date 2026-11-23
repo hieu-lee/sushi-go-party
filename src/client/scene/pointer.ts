@@ -58,6 +58,8 @@ export class ScenePointer {
   private releasing = false;
   /** A press on the table that may become a swipe (touch, pen, or a mouse while not locked). */
   private drag: { id: number; x: number; y: number; moved: boolean } | null = null;
+  /** Pointer id whose drag was handed off (e.g. to the touch emote wheel): suppress hover until it lifts. */
+  private suppressedPointerId: number | null = null;
   /** The press that just ended was a swipe: its click is not a pick. */
   private swiped = false;
   private pressType = '';
@@ -105,8 +107,25 @@ export class ScenePointer {
     document.exitPointerLock();
   }
 
-  cancelDrag(): void {
+  cancelDrag(suppressClick = false): void {
+    const prev = this.drag;
     this.drag = null;
+    if (prev) {
+      this.suppressedPointerId = prev.id;
+      try {
+        this.host.domElement.releasePointerCapture(prev.id);
+      } catch {
+        /* Capture was never acquired or already released. */
+      }
+    }
+    if (suppressClick) this.swiped = true;
+    if (this.pointerInside || this.hovered !== null || this.domeHover) {
+      this.pointerInside = false;
+      this.hovered = null;
+      this.domeHover = false;
+      this.updateCursor();
+      this.host.onRequestFrame();
+    }
   }
 
   updateHover(): void {
@@ -170,6 +189,7 @@ export class ScenePointer {
       this.host.onRequestFrame();
     };
     listen(el, 'pointerdown', (e) => {
+      if (this.suppressedPointerId === e.pointerId) this.suppressedPointerId = null;
       this.pressType = e.pointerType;
       this.swiped = false;
       if (this.locked || this.host.isIdle() || !e.isPrimary || e.button !== 0) return;
@@ -190,6 +210,7 @@ export class ScenePointer {
         }
         return;
       }
+      if (this.suppressedPointerId === e.pointerId) return;
       const d = this.drag;
       if (d?.id === e.pointerId) {
         const dx = e.clientX - d.x;
@@ -211,13 +232,23 @@ export class ScenePointer {
       this.pointerInside = true;
       this.host.onRequestFrame();
     });
+    const clearSuppressed = (e: PointerEvent): void => {
+      if (this.suppressedPointerId === e.pointerId) this.suppressedPointerId = null;
+    };
     const endDrag = (e: PointerEvent): void => {
+      clearSuppressed(e);
       if (this.drag?.id !== e.pointerId) return;
       this.swiped = this.drag.moved;
       this.drag = null;
     };
     listen(el, 'pointerup', endDrag);
     listen(el, 'pointercancel', endDrag);
+    window.addEventListener('pointerup', clearSuppressed);
+    window.addEventListener('pointercancel', clearSuppressed);
+    this.disposers.push(() => {
+      window.removeEventListener('pointerup', clearSuppressed);
+      window.removeEventListener('pointercancel', clearSuppressed);
+    });
     listen(el, 'pointerleave', () => {
       if (!this.locked) clearHover();
     });

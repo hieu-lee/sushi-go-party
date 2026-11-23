@@ -78,7 +78,7 @@ function freePort(): Promise<number> {
 }
 
 const CHROMIUM = findChromium();
-const CDP_TIMEOUT_MS = 15_000;
+const CDP_TIMEOUT_MS = 45_000;
 
 interface CdpSession {
   send: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -284,11 +284,66 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
           let boundFb = null;
           let canvasDraws = 0;
           window.__firstFrame = null;
+          window.__emoteSpritesDrawn = 0;
+          window.__contextLost = false;
           const origGetCtx = HTMLCanvasElement.prototype.getContext;
           HTMLCanvasElement.prototype.getContext = function(...args) {
             const ctx = origGetCtx.apply(this, args);
             if (ctx && (args[0] === 'webgl2' || args[0] === 'webgl')) {
               glCtx = ctx;
+              let activeUnit = 0;
+              let currentProgram = null;
+              const unitTex = new Map();
+              const mapProgs = new Set();
+              const mapLocToProg = new Map();
+              const progMapUnit = new Map();
+              const emoteTexIds = new Set();
+              const drawnEmoteTexIds = new Set();
+              const origUse = ctx.useProgram.bind(ctx);
+              ctx.useProgram = (p) => {
+                currentProgram = p;
+                return origUse(p);
+              };
+              const origGetLoc = ctx.getUniformLocation.bind(ctx);
+              ctx.getUniformLocation = (p, name) => {
+                const loc = origGetLoc(p, name);
+                if (loc && name === 'map') {
+                  mapProgs.add(p);
+                  mapLocToProg.set(loc, p);
+                }
+                return loc;
+              };
+              const origUniform1i = ctx.uniform1i.bind(ctx);
+              ctx.uniform1i = (loc, v) => {
+                const p = mapLocToProg.get(loc);
+                if (p) progMapUnit.set(p, v);
+                return origUniform1i(loc, v);
+              };
+              const origActive = ctx.activeTexture.bind(ctx);
+              ctx.activeTexture = (u) => {
+                activeUnit = u - ctx.TEXTURE0;
+                return origActive(u);
+              };
+              const origBindTex = ctx.bindTexture.bind(ctx);
+              ctx.bindTexture = (target, tex) => {
+                if (target === ctx.TEXTURE_2D) unitTex.set(activeUnit, tex);
+                return origBindTex(target, tex);
+              };
+              const trackUpload = (a) => {
+                const src = a[a.length - 1];
+                const tex = unitTex.get(activeUnit);
+                if (src instanceof HTMLCanvasElement && src.width === 320 && src.height === 360 && src.dataset.stickerLoaded && tex) {
+                  emoteTexIds.add(tex);
+                }
+              };
+              for (const fn of ['texImage2D', 'texSubImage2D']) {
+                if (typeof ctx[fn] !== 'function') continue;
+                const orig = ctx[fn].bind(ctx);
+                ctx[fn] = (...a) => {
+                  trackUpload(a);
+                  return orig(...a);
+                };
+              }
               const origBind = ctx.bindFramebuffer.bind(ctx);
               ctx.bindFramebuffer = (target, fb) => {
                 if (target === ctx.FRAMEBUFFER || target === ctx.DRAW_FRAMEBUFFER) boundFb = fb;
@@ -298,8 +353,19 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
                 if (typeof ctx[fn] !== 'function') continue;
                 const orig = ctx[fn].bind(ctx);
                 ctx[fn] = (...a) => {
-                  if (boundFb === null) canvasDraws += 1;
-                  return orig(...a);
+                  const res = orig(...a);
+                  if (boundFb === null) {
+                    canvasDraws += 1;
+                    if (currentProgram && mapProgs.has(currentProgram)) {
+                      const mapUnit = progMapUnit.get(currentProgram) ?? 0;
+                      const sampled = unitTex.get(mapUnit);
+                      if (sampled && emoteTexIds.has(sampled)) {
+                        drawnEmoteTexIds.add(sampled);
+                        window.__emoteSpritesDrawn = drawnEmoteTexIds.size;
+                      }
+                    }
+                  }
+                  return res;
                 };
               }
             }
@@ -309,14 +375,17 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
           window.requestAnimationFrame = (cb) => origRaf((ts) => {
             canvasDraws = 0;
             cb(ts);
-            if (!window.__firstFrame && glCtx) {
-              window.__firstFrame = {
-                canvasDraws,
-                glError: glCtx.getError(),
-                contextLost: glCtx.isContextLost(),
-                width: glCtx.drawingBufferWidth,
-                height: glCtx.drawingBufferHeight,
-              };
+            if (glCtx) {
+              window.__contextLost = glCtx.isContextLost();
+              if (!window.__firstFrame) {
+                window.__firstFrame = {
+                  canvasDraws,
+                  glError: glCtx.getError(),
+                  contextLost: window.__contextLost,
+                  width: glCtx.drawingBufferWidth,
+                  height: glCtx.drawingBufferHeight,
+                };
+              }
             }
           });
         })();`,
@@ -353,6 +422,76 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       assert.ok(state.frame.canvasDraws >= 50, `Expected >=50 default-framebuffer draw calls on first frame, got ${state.frame.canvasDraws}`);
       assert.equal(state.frame.glError, 0, `Expected GL_NO_ERROR (0), got ${state.frame.glError}`);
       assert.equal(state.frame.contextLost, false, "WebGL context must not be lost");
+
+      // Verify wheel sticker PNGs are NOT eagerly fetched on landing, then verify live 3D WebGL match emotes:
+      // self-emote + relayed peer emote render in-world with 0 WebGL errors and 0 top-left 2D HUD cards.
+      const landingImgs = await page.evalJs<number>(`document.querySelectorAll('.emote-slot img[src]').length`);
+      assert.equal(landingImgs, 0, "Emote wheel stickers must not download eagerly on the landing page");
+
+      const storage = () => ({ getItem: () => null, setItem: () => {}, removeItem: () => {} });
+      const bob = new RoomConnection({ url, storage: storage() });
+      const bobEmotes: string[] = [];
+      bob.onEmote((_from, emote) => bobEmotes.push(emote));
+      try {
+        const created = await bob.create("Bob", "miso");
+        await page.evalJs(`(() => {
+          const name = document.querySelector('#player-name');
+          name.value = 'Alice';
+          name.dispatchEvent(new Event('input', { bubbles: true }));
+          const code = document.querySelector('#room-code');
+          code.value = ${JSON.stringify(created.code)};
+          code.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector('[data-action="join"]').click();
+        })()`);
+        for (let i = 0; i < 40; i++) {
+          if ((bob.state.view?.players.length ?? 0) >= 2) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await bob.start();
+        await page.evalJs(`(async () => {
+          for (let i = 0; i < 50; i++) {
+            if (document.querySelector('.game-screen')) return;
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          throw new Error('WebGL match did not enter game-screen');
+        })()`);
+        // Fire both local self-emote (Ctrl+2) and peer emote (Bob -> laugh) while 3D WebGL scene is active.
+        await page.evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', code: 'Digit2', ctrlKey: true, bubbles: true, cancelable: true }))`);
+        bob.sendEmote("laugh");
+        for (let i = 0; i < 20 && bobEmotes.length < 1; i++) await new Promise((r) => setTimeout(r, 50));
+        // Wait for BOTH decoded 3D emote sprites (Alice's self-emote + Bob's avatar emote) to sample on the default framebuffer
+        // and all 5 prefetched wheel sticker PNGs to finish decoding.
+        for (let i = 0; i < 40; i++) {
+          const done = await page.evalJs<boolean>(
+            `window.__emoteSpritesDrawn >= 2 && [...document.querySelectorAll('.emote-slot img')].filter((img) => img.complete && img.naturalWidth > 0).length === 5`,
+          );
+          if (done) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+
+        const webglEmoteState = await page.evalJs<{
+          cardsIn3dMatch: number;
+          emoteSpritesDrawn: number;
+          contextLost: boolean;
+          wheelImgsDecoded: number;
+        }>(`(() => ({
+          cardsIn3dMatch: document.querySelectorAll('.emote-card').length,
+          emoteSpritesDrawn: window.__emoteSpritesDrawn,
+          contextLost: window.__contextLost,
+          wheelImgsDecoded: [...document.querySelectorAll('.emote-slot img')].filter((img) => img.complete && img.naturalWidth > 0).length,
+        }))()`);
+        assert.deepEqual(bobEmotes, ["rage"], "Bob must receive Alice's relayed emote in a WebGL match");
+        assert.equal(webglEmoteState.cardsIn3dMatch, 0, "3D WebGL match must not render top-left 2D HUD cards");
+        assert.equal(
+          webglEmoteState.emoteSpritesDrawn,
+          2,
+          `Expected 2 distinct decoded 3D emote sprites sampled by map uniform on default framebuffer (self rage + peer laugh), got ${webglEmoteState.emoteSpritesDrawn}`,
+        );
+        assert.equal(webglEmoteState.contextLost, false, "WebGL context must not be lost after rendering 3D emotes");
+        assert.equal(webglEmoteState.wheelImgsDecoded, 5, "All 5 prefetched wheel sticker PNGs must decode cleanly once seated");
+      } finally {
+        bob.dispose();
+      }
       assert.deepEqual(page.errors, []);
     } finally {
       await page.close();
@@ -742,6 +881,8 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       })()`);
 
       await bob.start();
+      const bobEmotes: { from: string; emote: string }[] = [];
+      bob.onEmote((from, emote) => bobEmotes.push({ from, emote }));
       await page.evalJs(`(async () => {
         for (let i = 0; i < 40; i++) {
           if (document.querySelector('.game-screen')) return true;
@@ -749,6 +890,208 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
         }
         throw new Error('Alice did not enter game screen');
       })()`);
+
+      // 3a. Emotes on PC (E opens wheel with "1–5 or click" hint, repeat E stays open, blocks M behind wheel,
+      //     hub/corner clicks cancel, 2 triggers Miso Mad, Ctrl+1 triggers Chef's Kiss) and Phone (edge-clamped hold
+      //     stays canceled on tremor AND selects visible LMAO sticker when dragged onto it).
+      const emoteCheck = await page.evalJs<
+        {
+          wheelOpenedByE: boolean;
+          wheelClosedByE: boolean;
+          closedToOpener: string | null;
+          mouseDismissKeptKeyboardFocus: boolean;
+          closedFromTableBody: boolean;
+          wheelHintText: string | null;
+          wheelStayedOpenOnRepeat: boolean;
+          wheelHasFocus: boolean;
+          menuBlockedWhileWheelOpen: boolean;
+          hubClickCanceled: boolean;
+          cornerClickCanceled: boolean;
+          rageCallout: string | null;
+          smugCallout: string | null;
+        }
+      >(`(async () => {
+        // Focus an underlying control first, then press E -> wheel opens, shows "1–5 or click", steals focus, blocks M
+        document.querySelector('[data-action="open-menu"]')?.focus();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
+        const wheel = document.querySelector('.emote-wheel');
+        const wheelOpenedByE = !!wheel && !wheel.hidden && wheel.classList.contains('click-mode');
+        const wheelHintText = document.querySelector('.emote-hub-hint')?.textContent ?? null;
+        const wheelHasFocus = document.activeElement === wheel;
+
+        // Auto-repeated E keydown must NOT close the wheel; M dispatched on document.body must NOT open the menu behind it
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', repeat: true, bubbles: true, cancelable: true }));
+        const wheelStayedOpenOnRepeat = !!wheel && !wheel.hidden;
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true, cancelable: true }));
+        const menuBlockedWhileWheelOpen = !document.querySelector('.paper-menu');
+
+        // Pressing E again (non-repeat) must close the wheel and return focus to the opener;
+        // clicking the hub with a real mouse (detail: 1) after keyboard Tab+E must also preserve data-shift-blocked;
+        // opening & closing from document.body (the table) must preserve body focus so Shift-to-look stays unblocked.
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
+        const wheelClosedByE = !!wheel && wheel.hidden;
+        const closedToOpener = document.activeElement?.getAttribute('data-action') ?? null;
+
+        // Reopen with E while open-menu has keyboard focus, then dismiss via mouse click (detail: 1) on the hub.
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true }));
+        document.querySelector('[data-action="open-menu"]')?.focus();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
+        const mr = wheel.getBoundingClientRect();
+        document.querySelector('.emote-hub')?.dispatchEvent(
+          new MouseEvent('click', { detail: 1, clientX: mr.left + mr.width / 2, clientY: mr.top + mr.height / 2, bubbles: true }),
+        );
+        const mouseDismissKeptKeyboardFocus =
+          wheel.hidden &&
+          document.activeElement?.getAttribute('data-action') === 'open-menu' &&
+          (document.querySelector('#ui')?.hasAttribute('data-shift-blocked') ?? false);
+
+        document.activeElement?.blur?.();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
+        const closedFromTableBody = document.activeElement === document.body;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
+
+        // Clicking inside the visible center hub (35px from center) must cancel without sending an emote
+        const wr = wheel.getBoundingClientRect();
+        const wcx = wr.left + wr.width / 2, wcy = wr.top + wr.height / 2;
+        wheel.dispatchEvent(new MouseEvent('click', { clientX: wcx + 35, clientY: wcy, bubbles: true }));
+        const hubClickCanceled = wheel.hidden && !document.querySelector('.emote-card.is-self');
+
+        // Reopen with E and click a transparent outer corner outside the circular ring -> cancels cleanly
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
+        wheel.dispatchEvent(new MouseEvent('click', { clientX: wr.left + 2, clientY: wr.top + 2, bubbles: true }));
+        const cornerClickCanceled = wheel.hidden && !document.querySelector('.emote-card.is-self');
+
+        // Reopen with E and press 2 -> picks Miso Mad (rage)
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', code: 'Digit2', bubbles: true, cancelable: true }));
+        const rageCallout = document.querySelector('.emote-card.is-self .emote-callout')?.textContent ?? null;
+
+        // Wait past client cooldown, then press Ctrl+1 -> Chef's Kiss (smug)
+        await new Promise((r) => setTimeout(r, 500));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', ctrlKey: true, bubbles: true, cancelable: true }));
+        const smugCallout = document.querySelector('.emote-card.is-self .emote-callout')?.textContent ?? null;
+
+        return {
+          wheelOpenedByE,
+          wheelClosedByE,
+          closedToOpener,
+          mouseDismissKeptKeyboardFocus,
+          closedFromTableBody,
+          wheelHintText,
+          wheelStayedOpenOnRepeat,
+          wheelHasFocus,
+          menuBlockedWhileWheelOpen,
+          hubClickCanceled,
+          cornerClickCanceled,
+          rageCallout,
+          smugCallout,
+        };
+      })()`);
+      assert.deepEqual(emoteCheck, {
+        wheelOpenedByE: true,
+        wheelClosedByE: true,
+        closedToOpener: "open-menu",
+        mouseDismissKeptKeyboardFocus: true,
+        closedFromTableBody: true,
+        wheelHintText: "1–5 or click",
+        wheelStayedOpenOnRepeat: true,
+        wheelHasFocus: true,
+        menuBlockedWhileWheelOpen: true,
+        hubClickCanceled: true,
+        cornerClickCanceled: true,
+        rageCallout: "MISO MAD!!",
+        smugCallout: "CHEF'S KISS!",
+      });
+
+      // Real browser-level touch input via CDP Input.dispatchTouchEvent (exercises Chromium's real touch -> PointerEvent -> click pipeline):
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      // 1) Edge-clamped hold at x=16, dragged 15px straight down outside the visible ring -> stays canceled (no Nani?!)
+      await new Promise((r) => setTimeout(r, 500));
+      await page.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: 16, y: 360, id: 1 }],
+      });
+      await new Promise((r) => setTimeout(r, 340));
+      const wheelOpenedByTouch = await page.evalJs<boolean>(`!document.querySelector('.emote-wheel')?.hidden`);
+      assert.equal(wheelOpenedByTouch, true, "Press-and-hold touch on stage must open the radial emote wheel");
+      await page.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: 16, y: 375, id: 1 }],
+      });
+      const edgeDownActive = await page.evalJs<boolean>(`!!document.querySelector('.emote-wedge.active')`);
+      await page.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      const edgeDownCallout = await page.evalJs<string | null>(
+        `document.querySelector('.emote-card.is-self .emote-callout')?.textContent ?? null`,
+      );
+      assert.equal(edgeDownActive, false, "Dragging straight down outside a clamped wheel must not select a wedge");
+      assert.equal(edgeDownCallout, "CHEF'S KISS!", "Releasing outside a clamped wheel must not fire an emote");
+
+      // 2) Edge-clamped hold dragged into the displayed LMAO wedge (sector 3) -> fires LMAO cleanly
+      await page.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: 16, y: 360, id: 2 }],
+      });
+      await new Promise((r) => setTimeout(r, 340));
+      const clampedCenter = await page.evalJs<{ x: number; y: number }>(
+        `(() => { const r = document.querySelector('.emote-wheel').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+      );
+      await page.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: Math.round(clampedCenter.x - 56), y: Math.round(clampedCenter.y + 78), id: 2 }],
+      });
+      const edgeDragPickedLaugh = await page.evalJs<boolean>(
+        `!!document.querySelector('.emote-wedge[data-sector="3"].active')`,
+      );
+      await page.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      const laughCallout = await page.evalJs<string | null>(
+        `document.querySelector('.emote-card.is-self .emote-callout')?.textContent ?? null`,
+      );
+      assert.equal(edgeDragPickedLaugh, true, "Dragging into the clamped wheel's LMAO wedge must highlight sector 3");
+      assert.equal(laughCallout, "HAHAHA!!", "Releasing over the LMAO wedge must fire LMAO");
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      for (let i = 0; i < 20 && bobEmotes.length < 3; i++) await new Promise((r) => setTimeout(r, 50));
+      assert.deepEqual(
+        bobEmotes.map((e) => e.emote),
+        ["rage", "smug", "laugh"],
+        "Bob must receive all 3 emotes relayed over the room socket",
+      );
+
+      // Bob sends an emote back -> Alice sees labeled reaction card for Bob!
+      bob.sendEmote("shock");
+      const bobShockVisible = await page.evalJs<boolean>(`(async () => {
+        for (let i = 0; i < 30; i++) {
+          const pop = document.querySelector('.emote-card[data-emote="shock"]');
+          if (pop && pop.textContent?.includes('Bob') && pop.textContent?.includes('NANI?!')) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        return false;
+      })()`);
+      assert.equal(bobShockVisible, true, "Alice must see Bob's labeled NANI?! emote card");
+      const stacking = await page.evalJs<{
+        layerDisplay: string;
+        stageZ: string;
+        stackZ: string;
+        uiZ: string;
+        wheelZ: string;
+      }>(`(() => ({
+        layerDisplay: getComputedStyle(document.querySelector('.emote-layer')).display,
+        stageZ: getComputedStyle(document.querySelector('#stage')).zIndex,
+        stackZ: getComputedStyle(document.querySelector('.emote-fallback-stack')).zIndex,
+        uiZ: getComputedStyle(document.querySelector('#ui')).zIndex,
+        wheelZ: getComputedStyle(document.querySelector('.emote-wheel')).zIndex,
+      }))()`);
+      assert.deepEqual(
+        stacking,
+        { layerDisplay: "contents", stageZ: "0", stackZ: "5", uiZ: "10", wheelZ: "55" },
+        "Reaction cards must paint above #stage and strictly below #ui, while the wheel paints above #ui",
+      );
 
       await page.evalJs(`(() => {
         document.querySelector('[data-action="reveal-tray"]')?.click();

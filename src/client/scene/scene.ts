@@ -17,9 +17,10 @@ import { DISHES, isDishKey } from '../../game/catalog';
 import { createFood, disposeFoodResources, foodBounds, foodOutlines, hashString, normalizeFoodKey, OUTLINE_STEPS, releaseFood, type FoodOptions } from './food';
 import { AVATAR_LOOKS } from '../avatars';
 import { DEFAULT_AVATAR, type SeatLook } from '../../shared/avatars';
+import { EMOTE_DURATION_MS, type EmoteId } from '../../shared/emotes';
 import type { Look } from './look';
-import { buddyProgramKeepers, SeatAvatar, speakerTexture } from './seat-avatar';
-import { createRenderer, halfFloatTargets, pickQuality, PostChain, TONE_MAPPING, type Quality } from './post';
+import { buddyProgramKeepers, createEmoteTexture, SeatAvatar, speakerTexture } from './seat-avatar';
+import { createRenderer, halfFloatTargets, keepSharp, pickQuality, PostChain, TONE_MAPPING, type Quality } from './post';
 import { sfx } from '../audio/sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
@@ -105,6 +106,33 @@ export class SushiScene {
   private speaking = new Set<string>();
   /** Shared by every seat buddy's speaker. */
   private readonly speakerBadge = speakerTexture();
+  /** Cached floating emote textures per emote, created on first use and disposed on scene teardown. */
+  private readonly emoteTextures = new Map<EmoteId, { tex: THREE.CanvasTexture; retryIfFailed: () => void }>();
+  /** Opponent emotes received after match start before `syncSeats()` instantiates their `SeatAvatar`. */
+  private readonly pendingSeatEmotes = new Map<string, { emote: EmoteId; at: number }>();
+  /** Local player's own 3D emote floating in front of their face and turning smoothly with their gaze. */
+  private readonly selfEmoteSprite = new THREE.Sprite(
+    keepSharp(
+      new THREE.SpriteMaterial({
+        map: null,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      }),
+    ),
+  );
+  private selfEmote: EmoteId | null = null;
+  private selfEmoteStartedAt = 0;
+  private selfEmoteYaw = 0;
+  private selfEmotePitch = 0;
+  private readonly selfEmoteQ = new THREE.Quaternion();
+  private readonly selfEmoteYawQ = new THREE.Quaternion();
+  private readonly selfEmotePitchQ = new THREE.Quaternion();
+  private readonly selfEmoteFwd = new THREE.Vector3();
+  private readonly selfEmoteRight = new THREE.Vector3();
+  private readonly selfEmoteUp = new THREE.Vector3();
   /** Hold the buddies' shader programs for the scene's lifetime (see buddyProgramKeepers); never drawn. */
   private readonly buddyKeepers = buddyProgramKeepers(this.speakerBadge);
   /** A seat buddy is still turning towards its look (or its speaker easing): frames continue. */
@@ -244,6 +272,10 @@ export class SushiScene {
     this.pointerInput = this.createPointerInput();
     // Places the camera too (the table starts idle).
     this.resize();
+    this.selfEmoteSprite.center.set(0.5, 0.5);
+    this.selfEmoteSprite.renderOrder = 10;
+    this.selfEmoteSprite.visible = false;
+    this.scene.add(this.selfEmoteSprite);
     copyPose(this.stickPose, this.restPose(this.stickGoal));
     // The first frame would link every program of the room in one long task (seconds on a cold shader cache), and the
     // page cannot paint its UI before that frame ends. Linking in parallel first keeps the main thread free meanwhile.
@@ -357,7 +389,12 @@ export class SushiScene {
     // The landing fit only applies to the idle table: measured again as soon as the table empties or fills, not when a
     // frame next notices (a game left before its first frame would otherwise keep the fit measured while seated).
     if (this.idle() !== wasIdle) this.fitLandingView();
-    if (players.length === 0) this.tableCleared = true;
+    if (players.length === 0) {
+      this.tableCleared = true;
+      this.selfEmote = null;
+      this.selfEmoteSprite.visible = false;
+      this.pendingSeatEmotes.clear();
+    }
     this.pendingPlates = true;
     this.requestFrame();
   }
@@ -375,6 +412,53 @@ export class SushiScene {
     this.speaking = next;
     for (const seat of this.seats.values()) seat.buddy.setSpeaking(next.has(seat.playerId));
     this.requestFrame();
+  }
+
+  private emoteTexture(emote: EmoteId): THREE.CanvasTexture {
+    let entry = this.emoteTextures.get(emote);
+    if (!entry) {
+      entry = createEmoteTexture(emote, () => {
+        if (!this.disposed) this.requestFrame();
+      });
+      this.emoteTextures.set(emote, entry);
+    } else {
+      entry.retryIfFailed();
+    }
+    return entry.tex;
+  }
+
+  /** Shows a 3D emote in front of a player's face (either another seat's buddy or the local player's first-person view). */
+  showSeatEmote(playerId: string, emote: EmoteId): void {
+    const isSelf = playerId === this.selfId && this.selfId !== '';
+    const seat = isSelf ? null : this.seats.get(playerId) ?? null;
+    if (isSelf) {
+      if (this.idle()) return;
+      const tex = this.emoteTexture(emote);
+      this.selfEmote = emote;
+      this.selfEmoteStartedAt = performance.now();
+      this.selfEmoteYaw = this.look.yaw;
+      this.selfEmotePitch = this.look.pitch;
+      const mat = this.selfEmoteSprite.material;
+      if (mat.map !== tex) {
+        mat.map = tex;
+        mat.needsUpdate = true;
+      }
+      this.selfEmoteSprite.visible = true;
+    } else if (seat && !this.tableCleared) {
+      this.pendingSeatEmotes.delete(playerId);
+      seat.buddy.triggerEmote(emote, this.emoteTexture(emote));
+    } else if (this.players.some((p) => p.id === playerId)) {
+      this.pendingSeatEmotes.set(playerId, { emote, at: performance.now() });
+    } else {
+      return;
+    }
+    this.buddiesMoving = true;
+    this.requestFrame();
+  }
+
+  /** Cancels any in-progress canvas swipe drag (e.g., when a press-and-hold radial emote wheel opens). */
+  cancelCanvasDrag(suppressClick = true): void {
+    this.pointerInput.cancelDrag(suppressClick);
   }
 
   /** Dome over the own tray: true = sealed. */
@@ -492,6 +576,9 @@ export class SushiScene {
     }
     this.hidden.dispose();
     this.speakerBadge.dispose();
+    this.selfEmoteSprite.material.dispose();
+    for (const { tex } of this.emoteTextures.values()) tex.dispose();
+    this.emoteTextures.clear();
     this.fx.dispose();
     this.sticks.dispose();
     this.kit.dispose();
@@ -638,6 +725,7 @@ export class SushiScene {
       this.applyBuddyLook(seat);
       if (seat.buddy.update(dt, this.time, motion)) this.buddiesMoving = true;
     }
+    if (this.updateSelfEmote(dt, motion)) this.buddiesMoving = true;
     this.pointerInput.updateHover();
     // Shadows only change when something that casts one moved (ambient sway and camera parallax do not).
     this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale;
@@ -1382,6 +1470,14 @@ export class SushiScene {
     const buddy = new SeatAvatar(p.avatar ?? DEFAULT_AVATAR, p.name, this.speakerBadge, (hashString(p.id) % 1000) / 1000);
     buddy.root.position.set(0, CUSHION_TOP, STOOL_Z);
     buddy.setSpeaking(this.speaking.has(p.id));
+    const pending = this.pendingSeatEmotes.get(p.id);
+    if (pending) {
+      this.pendingSeatEmotes.delete(p.id);
+      if (performance.now() - pending.at < EMOTE_DURATION_MS) {
+        buddy.triggerEmote(pending.emote, this.emoteTexture(pending.emote), pending.at);
+        this.buddiesMoving = true;
+      }
+    }
     root.add(buddy.root);
     return buddy;
   }
@@ -2788,6 +2884,104 @@ export class SushiScene {
     this.applyCamera(this.reframe ? 1 : 1 - Math.exp(-(motion ? 2.6 : 30) * dt));
     this.reframe = false;
     this.restingAtResize = false;
+  }
+
+  /** Updates the local player's in-face 3D emote so it floats in front of them and turns smoothly as they look around. */
+  private updateSelfEmote(dt: number, motion: number): boolean {
+    if (this.selfEmote === null || this.idle()) {
+      this.selfEmote = null;
+      this.selfEmoteSprite.visible = false;
+      return false;
+    }
+    const durationSec = EMOTE_DURATION_MS / 1000;
+    const a = Math.max(0, (performance.now() - this.selfEmoteStartedAt) / 1000);
+    if (a >= durationSec) {
+      this.selfEmote = null;
+      this.selfEmoteSprite.visible = false;
+      this.selfEmoteSprite.material.opacity = 1;
+      this.selfEmoteSprite.material.rotation = 0;
+      return false;
+    }
+    const left = durationSec - a;
+    const followRate = motion ? 14 : 60;
+    const rawDiff = (this.look.yaw - this.selfEmoteYaw) % (2 * Math.PI);
+    const dYaw = rawDiff > Math.PI ? rawDiff - 2 * Math.PI : rawDiff < -Math.PI ? rawDiff + 2 * Math.PI : rawDiff;
+    this.selfEmoteYaw += dYaw * (1 - Math.exp(-followRate * dt));
+    // Clamp angular spring lag so a fast swipe on a narrow portrait phone never pushes the self-emote offscreen.
+    const lagRaw = (this.selfEmoteYaw - this.look.yaw) % (2 * Math.PI);
+    const lagYaw = lagRaw > Math.PI ? lagRaw - 2 * Math.PI : lagRaw < -Math.PI ? lagRaw + 2 * Math.PI : lagRaw;
+    if (Math.abs(lagYaw) > 0.14) this.selfEmoteYaw = this.look.yaw + Math.sign(lagYaw) * 0.14;
+    this.selfEmotePitch = THREE.MathUtils.damp(this.selfEmotePitch, this.look.pitch, followRate, dt);
+    this.selfEmotePitch = THREE.MathUtils.clamp(this.selfEmotePitch, this.look.pitch - 0.1, this.look.pitch + 0.1);
+
+    let popScale = 1;
+    let opacity = 1;
+    if (motion) {
+      if (a < 0.14) popScale = (a / 0.14) * 1.18;
+      else if (a < 0.26) popScale = 1.18 - ((a - 0.14) / 0.12) * 0.18;
+      else if (left < 0.35) {
+        const k = left / 0.35;
+        popScale = 0.72 + 0.28 * k;
+        opacity = k;
+      }
+    } else if (left < 0.25) {
+      opacity = left / 0.25;
+    }
+
+    const dance = motion * Math.min(1, left / 0.35);
+    let shakeX = 0;
+    let floatY = Math.sin(a * 6.5) * 0.016 * motion;
+    let roll = Math.sin(a * 6.8) * 0.05 * motion;
+    switch (this.selfEmote) {
+      case 'rage':
+        shakeX = Math.sin(a * 48) * 0.022 * dance;
+        floatY += Math.abs(Math.sin(a * 16)) * 0.016 * dance;
+        roll = Math.sin(a * 34) * 0.1 * dance;
+        break;
+      case 'laugh':
+        floatY += Math.abs(Math.sin(a * 13)) * 0.03 * dance;
+        roll = Math.sin(a * 13) * 0.11 * dance;
+        break;
+      case 'cry':
+        shakeX = Math.sin(a * 28) * 0.01 * dance;
+        floatY -= 0.014 * dance;
+        roll = Math.sin(a * 16) * 0.05 * dance;
+        break;
+      case 'smug':
+        roll = Math.sin(a * 3.8) * 0.09 * dance;
+        break;
+      case 'shock': {
+        const recoil = Math.exp(-a * 3.2);
+        floatY += recoil * 0.045 * dance;
+        roll = Math.sin(a * 24) * 0.13 * recoil * dance;
+        break;
+      }
+    }
+
+    this.selfEmoteQ.setFromRotationMatrix(this.seatCamera);
+    if (this.selfEmoteYaw !== 0 || this.selfEmotePitch !== 0) {
+      this.selfEmoteYawQ.setFromAxisAngle(AXIS_Y, this.selfEmoteYaw);
+      this.selfEmotePitchQ.setFromAxisAngle(AXIS_X, this.selfEmotePitch);
+      this.selfEmoteQ.premultiply(this.selfEmoteYawQ).multiply(this.selfEmotePitchQ);
+    }
+    this.selfEmoteFwd.set(0, 0, -1).applyQuaternion(this.selfEmoteQ);
+    this.selfEmoteRight.set(1, 0, 0).applyQuaternion(this.selfEmoteQ);
+    this.selfEmoteUp.set(0, 1, 0).applyQuaternion(this.selfEmoteQ);
+
+    const dist = 1.45;
+    const fit = this.camera.aspect < 0.75 ? 0.82 : 1;
+    // Place upper-center in front of the player's brow so it turns smoothly with their gaze without blocking the face
+    // or emote of the friend they turned to look at.
+    this.selfEmoteSprite.position
+      .copy(this.camera.position)
+      .addScaledVector(this.selfEmoteFwd, dist)
+      .addScaledVector(this.selfEmoteUp, 0.32 + floatY)
+      .addScaledVector(this.selfEmoteRight, shakeX);
+    this.selfEmoteSprite.scale.set(0.36 * fit * popScale, 0.4 * fit * popScale, 1);
+    this.selfEmoteSprite.material.opacity = opacity;
+    this.selfEmoteSprite.material.rotation = roll;
+    this.selfEmoteSprite.visible = true;
+    return true;
   }
 
   /** Whether the pair lies on its rest: nothing held, no chopstick beat running, and posed there. */

@@ -202,6 +202,7 @@
 .a11y-hand:focus-within {
   opacity: 1;
   pointer-events: auto;
+  z-index: 4;
 }
 #ui .a11y-hand button {
   padding: 8px 12px;

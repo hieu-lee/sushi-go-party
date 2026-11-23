@@ -1,10 +1,12 @@
 import type { Menu } from '../game/catalog';
 import type { GameView } from '../game/types';
 import type { Avatar, SeatLook } from './avatars';
-import type { GameActionRequest, GameEndRequest, RoomCreateRequest, RoomLeaveRequest, RoomJoinRequest, RoomMenuRequest, SeatLookRequest, VoiceRequest, VoiceSignal } from './schemas';
+import type { EmoteId } from './emotes';
+import type { GameActionRequest, GameEndRequest, RoomCreateRequest, RoomLeaveRequest, RoomJoinRequest, RoomMenuRequest, SeatEmoteRequest, SeatLookRequest, VoiceRequest, VoiceSignal } from './schemas';
 
-export type { GameActionRequest, GameEndRequest, RoomCreateRequest, RoomLeaveRequest, RoomJoinRequest, RoomMenuRequest, SeatLookRequest, VoiceRequest, VoiceSignal };
+export type { GameActionRequest, GameEndRequest, RoomCreateRequest, RoomLeaveRequest, RoomJoinRequest, RoomMenuRequest, SeatEmoteRequest, SeatLookRequest, VoiceRequest, VoiceSignal };
 export * from './avatars';
+export * from './emotes';
 export * from './limits';
 
 /** Everything one seat may see about a table. Never contains tokens, other hands, or the deck. */
@@ -73,6 +75,8 @@ export interface ClientToServerEvents {
   'voice:signal': (req: VoiceRequest, ack: (res: Ack) => void) => void;
   /** Where this seat looks now. The client keeps one in flight (waits for the ack) and sends only the latest. */
   'seat:look': (req: SeatLookRequest, ack: (res: Ack) => void) => void;
+  /** Play a reaction emote to every other seat at this table. */
+  'seat:emote': (req: SeatEmoteRequest, ack: (res: Ack) => void) => void;
 }
 
 export type ClientEventName = keyof ClientToServerEvents;
@@ -82,6 +86,8 @@ export interface ServerToClientEvents {
   'voice:signal': (msg: { from: string; signal: VoiceSignal }) => void;
   /** Another seat of the table turned its view. */
   'seat:look': (msg: { from: string; look: SeatLook }) => void;
+  /** Another seat of the table triggered an emote reaction. */
+  'seat:emote': (msg: { from: string; emote: EmoteId }) => void;
   /** Another socket reclaimed this seat; this socket is about to be closed and must not reconnect. */
   'room:replaced': () => void;
   /** The table was removed (idle). */

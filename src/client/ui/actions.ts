@@ -43,6 +43,7 @@ type Handler = (el: HTMLElement) => void | Promise<void>;
 export const SOUND_OWNED: ReadonlySet<ActionName> = new Set<ActionName>([
   "open-menu",
   "close-menu",
+  "open-emotes",
   "select-card",
   "reveal-tray",
   "play",
@@ -89,6 +90,7 @@ interface ActionControllerDeps {
   scoreShow: ScoreShow;
   feedback: FeedbackController;
   look: LookController;
+  onToggleEmotes?: () => void;
   render: () => void;
 }
 
@@ -144,6 +146,13 @@ export class ActionController {
         this.deps.render();
       },
       "close-menu": () => this.closeMenu(),
+      "open-emotes": () => {
+        if (this.deps.ui.moreOpen) {
+          this.deps.ui.moreOpen = false;
+          this.deps.render();
+        }
+        this.deps.onToggleEmotes?.();
+      },
       "inspect-plate": (el) => {
         this.deps.ui.inspectedPlayer = el.dataset.key ?? null;
         this.deps.render();

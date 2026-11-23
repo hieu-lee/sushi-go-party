@@ -68,6 +68,7 @@ interface LookControllerDeps {
   connection: RoomConnection;
   feedback: FeedbackController;
   currentGame: () => { room: RoomView; game: GameView } | null;
+  isEmoteWheelOpen?: () => boolean;
   render: () => void;
 }
 
@@ -203,6 +204,7 @@ export class LookController {
       this.lookWanted &&
       game !== null &&
       !dialogOpen &&
+      !this.keyboardFocused() &&
       navigator.userActivation?.isActive !== false
     ) {
       // Only right after a click or key press (the one closing a dialog): browsers refuse the lock otherwise.
@@ -222,6 +224,7 @@ export class LookController {
   private lookBlocked(): boolean {
     return (
       this.deps.uiEl.querySelector("[role=dialog]") !== null ||
+      this.deps.isEmoteWheelOpen?.() === true ||
       this.keyboardFocused()
     );
   }
@@ -239,11 +242,11 @@ export class LookController {
 
   /** What the keys do while looking, from the dock just rendered (see lookKeys). */
   lookHint(dock: string): string {
-    if (!this.scene) return "";
+    if (!this.scene) return `<p class="look-hint" aria-hidden="true"><span><kbd>E</kbd>emote</span></p>`;
     if (!this.scene.pointerLocked)
       return this.shiftLooks
-        ? `<p class="look-hint words" aria-hidden="true"><span>Click the table</span><span data-drop="1" class="shift-way">or tap <kbd>Shift</kbd></span><span>to look around</span></p>`
-        : `<p class="look-hint" aria-hidden="true">Click the table to look around</p>`;
+        ? `<p class="look-hint words" aria-hidden="true"><span>Click the table</span><span data-drop="1" class="shift-way">or tap <kbd>Shift</kbd></span><span>to look around</span><span data-drop="2" class="hint-sep"><kbd>E</kbd>emote</span></p>`
+        : `<p class="look-hint" aria-hidden="true"><span>Click the table to look around</span><span data-drop="2"><kbd>E</kbd>emote</span></p>`;
     const main = dock.includes('data-action="reveal-tray"')
       ? "open tray"
       : dock.includes('data-action="play"')
@@ -256,6 +259,7 @@ export class LookController {
     const keys: [string, string, number][] = [["Click", "aim", 1]];
     if (main) keys.push(["Space", main, 5]);
     if (dock.includes("bonus-toggle")) keys.push(["1–9", "extras", 2]);
+    keys.push(["E", "emote", 4]);
     keys.push(["M", "menu", 4]);
     if (canFullscreen) keys.push(["F", "full screen", 3]);
     if (dock.includes('data-action="unpick"')) keys.push(["C", "change", 7]);
@@ -495,6 +499,8 @@ export class LookController {
       "click",
       (event) => {
         if (event.detail === 0) return;
+        // Clicking the emote wheel or its backdrop dismisses the wheel; preserve the opener's saved keyboard-focus state.
+        if (this.deps.isEmoteWheelOpen?.()) return;
         this.returnFocusKeyboard = false;
         if (!this.keyboardFocus || event.ctrlKey || !onFocusedControl(event))
           return;

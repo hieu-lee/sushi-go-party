@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AVATARS, LOOK_DOWN, LOOK_UP } from './avatars';
+import { EMOTES } from './emotes';
 import { CANDIDATE_MAX, NAME_MAX, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH, SDP_MAX, TOKEN_MAX, TOKEN_MIN } from './limits';
 
 /** Runtime validation for every client request. Request types are inferred from these schemas. */
@@ -43,6 +44,7 @@ const avatarSchema = z.enum(AVATARS);
 export const roomCreateSchema = z.strictObject({ name: nameSchema, avatar: avatarSchema.optional(), token: tokenSchema.optional() });
 export const roomJoinSchema = z.strictObject({ code: codeSchema, name: nameSchema, avatar: avatarSchema.optional(), token: tokenSchema.optional() });
 export const seatLookSchema = z.strictObject({ yaw: z.number().min(-Math.PI).max(Math.PI), pitch: z.number().min(-LOOK_DOWN).max(LOOK_UP), at: z.string().min(1).max(40).optional() });
+export const seatEmoteSchema = z.strictObject({ emote: z.enum(EMOTES) });
 export const roomMenuSchema = z.strictObject({ menu: menuSchema });
 /** `keep`: what the player was promised when confirming (true: the seat stays reserved), so a game that ended meanwhile turns the leave stale instead of giving the seat up. */
 export const roomLeaveSchema = z.strictObject({ keep: z.boolean().optional() });
@@ -81,6 +83,7 @@ export type RoomJoinRequest = z.input<typeof roomJoinSchema>;
 export type RoomMenuRequest = z.input<typeof roomMenuSchema>;
 export type RoomLeaveRequest = z.input<typeof roomLeaveSchema>;
 export type SeatLookRequest = z.input<typeof seatLookSchema>;
+export type SeatEmoteRequest = z.input<typeof seatEmoteSchema>;
 export type GameActionRequest = { action: unknown; revision: number };
 export type GameEndRequest = z.input<typeof gameEndSchema>;
 export type VoiceSignal = z.infer<typeof voiceSignalSchema>;

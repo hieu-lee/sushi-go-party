@@ -17,7 +17,8 @@ export type SfxName =
   | 'chopsticks' | 'spoon' | 'menu' | 'takeout' | 'specialOrder' | 'miso' | 'uramaki'
   | 'penalty' | 'tally' | 'dessertTally' | 'swoosh' | 'scoreOpen'
   | 'gong' | 'fanfare' | 'join' | 'leave' | 'copied' | 'error'
-  | 'micOn' | 'micOff' | 'voiceOn' | 'voiceOff' | 'offline' | 'online';
+  | 'micOn' | 'micOff' | 'voiceOn' | 'voiceOff' | 'offline' | 'online'
+  | 'emoteSmug' | 'emoteRage' | 'emoteCry' | 'emoteLaugh' | 'emoteShock';
 
 interface PlayOptions {
   /** Seconds before the sound starts. */
@@ -360,6 +361,44 @@ const RECIPES: Readonly<Record<SfxName, Recipe>> = {
     v.tone({ f: 380, to: 520, dur: 0.14, gain: 0.1, type: 'triangle' });
     v.bell(1175, 0.1, 0.5, 0.1);
   },
+  emoteSmug: (v, p) => {
+    // Cheeky jazzy flourish + golden sparkle chime ("Chef's Kiss!").
+    v.tone({ f: hz(523, p), dur: 0.11, gain: 0.12, type: 'triangle' });
+    v.tone({ f: hz(659, p), dur: 0.11, gain: 0.13, type: 'triangle', at: 0.065 });
+    v.tone({ f: hz(784, p), dur: 0.13, gain: 0.14, type: 'triangle', at: 0.13 });
+    v.bell(hz(1175, p), 0.16, 0.42, 0.19);
+    v.bell(hz(1568, p), 0.11, 0.36, 0.25);
+  },
+  emoteRage: (v, p) => {
+    // Boiling tea-kettle steam hiss + rising whistle -> comedic low salty grumble pop.
+    v.noise({ dur: 0.28, gain: 0.16, filter: 'highpass', f: 2200, to: 4200, q: 2.5 });
+    v.tone({ f: hz(440, p), to: hz(1180, p), dur: 0.22, gain: 0.11, type: 'sawtooth', vibrato: { rate: 28, depth: 36 } });
+    v.tone({ f: hz(190, p), to: hz(86, p), dur: 0.24, gain: 0.2, type: 'sawtooth', at: 0.21 });
+    v.noise({ at: 0.21, dur: 0.12, gain: 0.18, filter: 'lowpass', f: 520, to: 140, q: 1.5 });
+  },
+  emoteCry: (v, p) => {
+    // Classic comedic sad trombone ("wah-wah-wah-waaaaah") with wobbly vibrato.
+    v.tone({ f: hz(392, p), to: hz(376, p), dur: 0.17, gain: 0.14, type: 'triangle' });
+    v.tone({ f: hz(370, p), to: hz(355, p), dur: 0.17, gain: 0.14, type: 'triangle', at: 0.18 });
+    v.tone({ f: hz(349, p), to: hz(335, p), dur: 0.17, gain: 0.14, type: 'triangle', at: 0.36 });
+    v.tone({ f: hz(330, p), to: hz(294, p), dur: 0.44, gain: 0.16, type: 'triangle', at: 0.54, vibrato: { rate: 6.5, depth: 11 } });
+  },
+  emoteLaugh: (v, p) => {
+    // Contagious bouncy cartoon giggle arpeggio ("he-he-he-HA!").
+    const hops = [0, 3, 2, 5, 4, 7];
+    hops.forEach((semi, i) => {
+      const at = i * 0.068;
+      v.tone({ f: hz(520, p + semi), to: hz(690, p + semi), dur: 0.062, gain: 0.12 + (i === hops.length - 1 ? 0.04 : 0), type: 'triangle', at });
+    });
+    v.bell(hz(1046, p), 0.1, 0.24, 0.38);
+  },
+  emoteShock: (v, p) => {
+    // Dramatic anime "DUN-DUN!" hit + startled comic boing.
+    v.tone({ f: hz(220, p), to: hz(146, p), dur: 0.14, gain: 0.2, type: 'sawtooth' });
+    v.tone({ f: hz(311, p), to: hz(208, p), dur: 0.14, gain: 0.15, type: 'sawtooth' });
+    v.tone({ f: hz(280, p), to: hz(920, p), dur: 0.26, gain: 0.15, type: 'sine', at: 0.12, vibrato: { rate: 22, depth: 45 } });
+    v.bell(hz(1318, p), 0.12, 0.32, 0.13);
+  },
 };
 
 export const SFX_NAMES = Object.keys(RECIPES) as SfxName[];
@@ -375,6 +414,11 @@ const MIN_GAP: Partial<Record<SfxName, number>> = {
   grasp: 60,
   reveal: 40,
   belt: 600,
+  emoteSmug: 110,
+  emoteRage: 110,
+  emoteCry: 110,
+  emoteLaugh: 110,
+  emoteShock: 110,
 };
 const DEFAULT_GAP = 25;
 
@@ -456,8 +500,12 @@ interface Engine {
   noise: AudioBuffer;
 }
 
-/** Connection, error, interface, voice and microphone cues answer the player, not replayed table motion: a hush lets them finish. */
-const UNHUSHED: ReadonlySet<SfxName> = new Set<SfxName>(['offline', 'online', 'error', 'click', 'open', 'close', 'paper', 'micOn', 'micOff', 'voiceOn', 'voiceOff']);
+/** Connection, error, interface, voice, microphone, and live emote cues answer the player, not replayed table motion: a hush lets them finish. */
+const UNHUSHED: ReadonlySet<SfxName> = new Set<SfxName>([
+  'offline', 'online', 'error', 'click', 'open', 'close', 'paper',
+  'micOn', 'micOff', 'voiceOn', 'voiceOff',
+  'emoteSmug', 'emoteRage', 'emoteCry', 'emoteLaugh', 'emoteShock',
+]);
 
 const STORAGE_KEY = 'sushi-go-sfx-muted';
 
@@ -568,6 +616,22 @@ export class Sfx {
       }
     }
     this.live.clear();
+  }
+
+  /** Unlocks audio on a direct user gesture and plays `name` once the AudioContext finishes resuming. */
+  playOnGesture(name: SfxName, options: PlayOptions = {}): void {
+    this.unlock();
+    const engine = this.engine;
+    if (!engine || this.mutedFlag || this.quiet > 0 || this.host.hidden()) return;
+    if (engine.ctx.state === 'running') {
+      this.play(name, options);
+      return;
+    }
+    if (engine.ctx.state !== 'closed') {
+      void engine.ctx.resume().then(() => {
+        if (this.engine === engine && engine.ctx.state === 'running') this.play(name, options);
+      }).catch(() => undefined);
+    }
   }
 
   play(name: SfxName, options: PlayOptions = {}): void {
