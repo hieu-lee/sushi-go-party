@@ -7,7 +7,7 @@
     "play:online": "node scripts/play-online.mjs",
     "test:rules": "tsx --test src/game/*.test.ts",
     "test:rooms": "tsx --test src/server/*.test.ts",
-    "test:client": "tsx --test src/client/*.test.ts",
+    "test:client": "tsx --test \"src/client/**/*.test.ts\"",
     "check": "tsc --noEmit"
   },
   "dependencies": { "three": "^0.181.0", "socket.io": "^4.8.1", "socket.io-client": "^4.8.1", "zod": "^4.1.0", "sirv": "^3.0.2" },

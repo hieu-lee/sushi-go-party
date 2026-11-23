@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
-import { RoomConnection } from '../client/connection';
-import { VoiceChat, type AudioSink, type PeerConnectionLike, type VoiceEnvironment } from '../client/voice';
+import { RoomConnection } from '../client/net/connection';
+import { VoiceChat, type AudioSink, type PeerConnectionLike, type VoiceEnvironment } from '../client/net/voice';
 import { createSushiServer, type SushiServer } from './app';
 import { iceConfigFromEnv } from './ice';
 

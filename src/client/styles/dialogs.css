@@ -1,0 +1,354 @@
+.modal-shade {
+  position: absolute;
+  inset: 0;
+  background: #112a2570;
+  backdrop-filter: blur(7px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  z-index: 20;
+  animation: fade-in 0.3s;
+}
+.paper-menu {
+  --menu-pad-x: 32px;
+  --menu-pad-y: 35px;
+  position: relative;
+  width: min(430px, 90vw);
+  height: min(82dvh, 820px);
+  max-width: 92vw;
+  transform-origin: center bottom;
+  animation: menu-in 0.65s cubic-bezier(0.16, 0.8, 0.22, 1) both;
+  box-shadow:
+    -5px 5px 0 #c8b992,
+    0 28px 80px #10251c44;
+  background: #fcf5e3;
+  border-radius: 4px 12px 12px 4px;
+  overflow: auto;
+  /* The top padding lives in the header, which sticks to the top while the dishes scroll under it (see below). */
+  padding: 0 var(--menu-pad-x) var(--menu-pad-y);
+  background-image: repeating-linear-gradient(
+    90deg,
+    #94764603 0px,
+    #94764603 1px,
+    transparent 1px,
+    transparent 4px
+  );
+}
+.paper-menu:before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #bbab812a;
+}
+.paper-menu header {
+  text-align: center;
+  /* Across the side padding too, so pinned it covers anything a dish paints there (a letter too wide to wrap); its rule
+     (::after, the last pixel of its bottom padding) keeps to the text column. */
+  margin: 0 calc(-1 * var(--menu-pad-x));
+  padding: calc(var(--menu-pad-y) + 4px) var(--menu-pad-x) 15px;
+  position: relative;
+  /* A long title wraps rather than making the dialog scroll sideways (which unpins the header, see fitMenuHeader). */
+  overflow-wrap: anywhere;
+}
+/* Room below the header for the tallest dish (layout-watchers.ts measures it, fitMenuHeader): the header stays put while the
+   dishes scroll under it, and keyboard paging (Page Down, Space) steps by the view below it (--menu-head, its
+   height). */
+.paper-menu[data-head-fixed] {
+  scroll-padding-top: var(--menu-head, 0px);
+}
+.paper-menu[data-head-fixed] header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: inherit;
+}
+.paper-menu header::after {
+  content: "";
+  position: absolute;
+  left: var(--menu-pad-x);
+  right: var(--menu-pad-x);
+  bottom: 0;
+  height: 1px;
+  background: #b6a67a70;
+}
+/* High contrast: forced colours would paint the rule as the background; it keeps a visible line, as a border would. */
+@media (forced-colors: active) {
+  .paper-menu header::after {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+.paper-menu header .close-button {
+  top: var(--menu-pad-y);
+  right: var(--menu-pad-x);
+}
+.paper-menu h2 {
+  font:
+    500 38px Outfit,
+    sans-serif;
+  letter-spacing: -1.4px;
+  margin: 7px 0;
+}
+.paper-menu .eyebrow {
+  letter-spacing: 3px;
+  font-size: 9px;
+  /* Beside Close: each side keeps clear the room Close takes in its corner (the icon, 20 px, its focus ring, 8 px,
+     and a gap), so the centred eyebrow never runs under it. */
+  padding-inline: 30px;
+  /* And tall enough that the title starts below Close and its ring at any text size (they are sized in px: Close,
+     22 px, and its ring, 8 px, reach 30 px below Close's top, which is 4 px above the eyebrow; the title's margin
+     adds 7 px). */
+  min-height: 19px;
+}
+.modal-shade:has(.paper-menu) {
+  background: #112a2538;
+  backdrop-filter: none;
+}
+.paper-menu.leaving {
+  animation: menu-out 0.35s cubic-bezier(0.4, 0, 0.8, 0.3) both;
+  pointer-events: none;
+}
+.dish-row {
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid #bbab8125;
+}
+/* The text column shrinks with the dialog and wraps anywhere: a dish spills sideways only by a letter too wide for
+   it. */
+.dish-row > div:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dish-row h3 {
+  font-family: Outfit, sans-serif;
+  font-weight: 500;
+  font-size: 15px;
+  margin: 0 0 4px;
+}
+.dish-row p {
+  font-size: 10px;
+  line-height: 1.6;
+  color: #827e65;
+  margin: 0;
+}
+.score-card,
+.choice-card {
+  background: var(--cream);
+  border-radius: 12px;
+  padding: 35px;
+  width: 400px;
+  max-width: 92vw;
+  box-shadow: 0 18px 90px #10251c44;
+  max-height: 85dvh;
+  overflow: auto;
+}
+.score-card h2,
+.choice-card h2 {
+  font: 500 32px Outfit;
+  letter-spacing: -1px;
+  margin: 10px 0 20px;
+}
+.score-card .primary {
+  margin-top: 25px;
+}
+.choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.choice-grid button {
+  border: 1px solid var(--line);
+  background: #f5eddb;
+  border-radius: 8px;
+  padding: 16px 9px;
+  color: var(--green);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 90px;
+}
+.choice-grid button.selected {
+  border-color: var(--green);
+  background: #dfe6d2;
+}
+.choice-card p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #74806b;
+}
+/* What ending a game or leaving costs is read before confirming: normal-text contrast. */
+.choice-card #end-warning,
+.choice-card #leave-warning {
+  color: #4c5646;
+}
+.choice-card .primary {
+  margin-top: 20px;
+}
+.scroll-content {
+  max-height: 50dvh;
+  overflow: auto;
+}
+.plate-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f5eddb;
+  font-size: 11px;
+  text-align: center;
+}
+.plate-tile .dish-thumb {
+  width: 80px;
+  height: 70px;
+  background: transparent;
+}
+.choice-grid button:disabled {
+  opacity: 0.35;
+}
+.choice-grid .dish-thumb {
+  width: 42px;
+  height: 42px;
+}
+.choice-grid .dish-thumb svg {
+  width: 26px;
+  height: 26px;
+}
+.choice-grid small {
+  font-size: 10px;
+  color: #74806b;
+}
+.choice-card h2:focus {
+  outline: none;
+}
+.choice-card .actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+.choice-card .actions .primary,
+.choice-card .actions .secondary {
+  margin-top: 0;
+  flex: 1;
+}
+.choice-group {
+  margin: 16px 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: #6a7c63;
+}
+.choice-group .dish-thumb {
+  width: 28px;
+  height: 28px;
+}
+.choice-group .dish-thumb svg {
+  width: 18px;
+  height: 18px;
+}
+.vote-line {
+  font-size: 11px;
+  color: #74806b;
+  margin: 6px 0 0;
+}
+.choice-card {
+  position: relative;
+}
+.choice-card h2 svg {
+  width: 26px;
+  height: 26px;
+  vertical-align: -4px;
+}
+.dialog-close {
+  top: 18px;
+  right: 18px;
+  padding: 6px;
+}
+.dlg-score {
+  font-size: 20px;
+  color: var(--coral);
+  margin-left: 6px;
+}
+.menu-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 18px 0 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #6a7c63;
+}
+.menu-section-title svg {
+  width: 15px;
+  height: 15px;
+}
+.choice-grid.ask-grid button {
+  min-height: 0;
+  padding: 12px 8px;
+}
+@media (max-width: 700px) {
+  .paper-menu {
+    --menu-pad-x: 23px;
+    --menu-pad-y: 27px;
+  }
+  .paper-menu h2 {
+    font-size: 31px;
+  }
+  .paper-menu .dish-row {
+    padding: 9px 0;
+  }
+  .dish-row p {
+    font-size: 10px;
+  }
+  .score-card,
+  .choice-card {
+    padding: 25px;
+  }
+}
+/* A short window (a phone held sideways): a compact header (less padding; the title keeps its size, so zooming in never
+   shrinks it), so the dishes keep most of the dialog under it. */
+@media (max-height: 480px) {
+  .paper-menu {
+    --menu-pad-y: 14px;
+  }
+  .paper-menu header {
+    padding-bottom: 9px;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: perspective(1200px) translateY(50vh) rotateX(24deg) rotate(-4deg);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1200px) translateY(0) rotateX(0) rotate(0);
+  }
+}
+@keyframes menu-out {
+  to {
+    opacity: 0;
+    transform: perspective(1200px) translateY(50vh) rotateX(20deg) rotate(3deg);
+  }
+}

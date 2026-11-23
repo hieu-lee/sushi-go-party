@@ -3,7 +3,7 @@ import { request, createServer as createHttpServer, type Server as HttpServer } 
 import type { AddressInfo } from 'node:net';
 import { after, afterEach, describe, it, mock } from 'node:test';
 import { Server as SocketServer } from 'socket.io';
-import { RequestError, RoomConnection, type KeyValueStorage } from '../client/connection';
+import { RequestError, RoomConnection, type KeyValueStorage } from '../client/net/connection';
 import { DEFAULT_MENU } from '../game/catalog';
 import type { Card } from '../game/types';
 import type { VoiceSignal } from '../shared/protocol';

@@ -11,7 +11,7 @@ export const isAvatar = (value: unknown): value is Avatar => (AVATARS as readonl
 export const LOOK_UP = 1.2;
 export const LOOK_DOWN = 0.6;
 
-/** Where a seat looks, as its camera turns (see src/client/look.ts). */
+/** Where a seat looks, as its camera turns (see src/client/scene/look.ts). */
 export interface Look {
   /** Radians about the world's vertical axis; positive turns left. Kept within -PI..PI. */
   yaw: number;
