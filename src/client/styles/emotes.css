@@ -68,6 +68,12 @@
   pointer-events: auto;
 }
 
+/* Selection is shown by the highlighted wedge; no square focus boxes around the round wheel. */
+.emote-wheel:focus,
+.emote-slot:focus-visible {
+  outline: none;
+}
+
 .emote-wheel.open {
   animation: emote-wheel-in 175ms cubic-bezier(0.18, 1.25, 0.32, 1) forwards;
 }
