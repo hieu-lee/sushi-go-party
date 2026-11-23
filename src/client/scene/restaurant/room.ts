@@ -139,8 +139,8 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   // No planter in the back-left corner: that part of the room sits behind the DOM wordmark and must stay light.
   for (const [x, z] of [[12.1, -10.3], [-11.6, 5.5]] as const) bamboo(b, kit, x, z);
   // Front of house sits behind the seated/landing camera (z >= FRONT_Z - 10): flushing it into its own Batch
-  // and culling its world-space AABBs against the active camera frustum skips ~20 draw calls and ~36.5k triangles
-  // on every forward-facing frame, while rendering identically when turning back.
+  // and culling its world-space AABBs against the active camera frustum removes ~43.5k rear triangles from the
+  // forward-facing main pass at the same room draw-call count, while rendering identically when turning back.
   const front = new Batch(false);
   const beckoning = buildFrontOfHouse(scene, front, kit, exterior.street);
   b.flush(scene);

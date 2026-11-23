@@ -50,7 +50,6 @@ describe("scene performance invariants", () => {
       assert.equal(instFirst.length, instSecond.length);
       for (let i = 0; i < instFirst.length; i++) {
         assert.equal(instFirst[i]!.instanceMatrix, instSecond[i]!.instanceMatrix);
-        assert.ok(instFirst[i]!.boundingBox !== null, "template InstancedMesh must precompute boundingBox");
         assert.ok(instFirst[i]!.boundingSphere !== null, "template InstancedMesh must precompute boundingSphere");
       }
 

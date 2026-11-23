@@ -563,7 +563,6 @@ export function compact(root: THREE.Group): THREE.Group {
       inst.applyMatrix4(object.matrixWorld);
       inst.castShadow = false;
       inst.receiveShadow = true;
-      inst.computeBoundingBox();
       inst.computeBoundingSphere();
       out.add(inst);
       object.dispose();
