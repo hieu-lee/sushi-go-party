@@ -74,99 +74,99 @@ export const FRUIT_CARD_ICONS: readonly (readonly [FruitType, FruitType])[] = [
 export const DISHES: Readonly<Record<DishKey, DishInfo>> = {
   nigiri: dish({
     key: 'nigiri', name: 'Nigiri', category: 'nigiri', color: '#fdc820', colorGroup: 'yellow', copies: 12,
-    scoring: 'Egg 1, salmon 2, squid 3. On wasabi: x3.',
+    scoring: 'Worth 1 pt (Egg), 2 pts (Salmon), or 3 pts (Squid). Tripled if placed on Wasabi.',
     variants: variants([1, 'Egg Nigiri', 4], [2, 'Salmon Nigiri', 5], [3, 'Squid Nigiri', 3]),
   }),
   'maki-roll': dish({
     key: 'maki-roll', name: 'Maki Roll', category: 'roll', color: '#e5121f', colorGroup: 'red', copies: 12,
-    scoring: 'Most maki icons 6, second 3 (6-8 players: 6/4/2).',
+    scoring: 'Count the rolls on each plate (1–3). Most gets 6 pts, 2nd gets 3 pts (6–8 players: 6 / 4 / 2). Ties share.',
     variants: variants([1, 'Maki Roll (1)', 4], [2, 'Maki Roll (2)', 4], [3, 'Maki Roll (3)', 4]),
   }),
   temaki: dish({
     key: 'temaki', name: 'Temaki', category: 'roll', color: '#4b0096', colorGroup: 'violet', copies: 12,
-    scoring: 'Most temaki +4, fewest -4 (no penalty with 2 players).',
+    scoring: 'Most Temaki gets +4 pts; fewest loses 4 pts (no penalty with 2 players). Ties share.',
   }),
   uramaki: dish({
     key: 'uramaki', name: 'Uramaki', category: 'roll', color: '#dcff23', colorGroup: 'chartreuse', copies: 12,
-    scoring: 'First to 10 icons scores 8, then 5, then 2. Leftover leader scores next unclaimed place.',
+    scoring: 'Each plate has 3–5 rolls. First to reach 10 rolls clears them for 8 pts, then 5, then 2. At round end, most remaining rolls takes the next prize.',
     variants: variants([3, 'Uramaki (3)', 4], [4, 'Uramaki (4)', 4], [5, 'Uramaki (5)', 4]),
   }),
   tempura: dish({
     key: 'tempura', name: 'Tempura', category: 'appetizer', color: '#bc8dfd', colorGroup: 'lavender', copies: 8,
-    scoring: 'Pairs score 5. A single tempura scores 0.',
+    scoring: 'Every pair of Tempura scores 5 pts. A single unpaired Tempura scores 0.',
   }),
   sashimi: dish({
     key: 'sashimi', name: 'Sashimi', category: 'appetizer', color: '#a1ff0c', colorGroup: 'lime', copies: 8,
-    scoring: 'Sets of 3 score 10. Leftovers score 0.',
+    scoring: 'Every set of 3 Sashimi scores 10 pts. Fewer than 3 scores 0.',
   }),
   dumpling: dish({
     key: 'dumpling', name: 'Dumpling', category: 'appetizer', color: '#6fb2ff', colorGroup: 'sky', copies: 8,
-    scoring: '1 / 3 / 6 / 10 / 15 for 1 / 2 / 3 / 4 / 5+.',
+    scoring: 'Scores more the more you collect: 1 → 1 pt, 2 → 3, 3 → 6, 4 → 10, 5+ → 15 pts total.',
   }),
   eel: dish({
     key: 'eel', name: 'Eel', category: 'appetizer', color: '#0500f5', colorGroup: 'blue', copies: 8,
-    scoring: 'One eel -3. Two or more eel score 7 in total.',
+    scoring: '1 Eel loses 3 pts. 2 or more Eels score 7 pts total.',
   }),
   tofu: dish({
     key: 'tofu', name: 'Tofu', category: 'appetizer', color: '#5bd30f', colorGroup: 'green', copies: 8,
-    scoring: '1 tofu 2, 2 tofu 6, 3 or more tofu 0.',
+    scoring: '1 Tofu scores 2 pts, 2 score 6 pts, and 3 or more score 0.',
   }),
   onigiri: dish({
     key: 'onigiri', name: 'Onigiri', category: 'appetizer', color: '#e016fe', colorGroup: 'magenta', copies: 8,
-    scoring: 'Sets of unique shapes: 1 / 4 / 9 / 16 for 1 / 2 / 3 / 4.',
+    scoring: 'Collect different shapes (circle, triangle, square, rectangle). Each set scores 1 / 4 / 9 / 16 pts for 1 / 2 / 3 / 4 shapes.',
     variants: variants([0, 'Circle Onigiri', 2], [1, 'Triangle Onigiri', 2], [2, 'Square Onigiri', 2], [3, 'Rectangle Onigiri', 2]),
   }),
   edamame: dish({
     key: 'edamame', name: 'Edamame', category: 'appetizer', color: '#6a00bd', colorGroup: 'purple', copies: 8, minPlayers: 3,
-    scoring: 'Each edamame scores 1 per opponent with edamame (max 4).',
+    scoring: 'Each Edamame scores 1 pt for every opponent who also took Edamame (max 4 pts each). Worth 0 if nobody else took it.',
   }),
   'miso-soup': dish({
     key: 'miso-soup', name: 'Miso Soup', category: 'appetizer', color: '#0c9f5b', colorGroup: 'emerald', copies: 8,
-    scoring: '3 each, but all miso played in the same turn are discarded if two or more appear.',
+    scoring: 'Worth 3 pts each—unless two or more Miso Soups are played on the same turn, in which case all of them are cleared.',
   }),
   chopsticks: dish({
     key: 'chopsticks', name: 'Chopsticks', category: 'special', color: '#a0ffc3', colorGroup: 'mint', copies: 3,
-    scoring: 'Later turn: play 2 cards, then put chopsticks back in your hand. Worth 0.',
+    scoring: 'Use on a later turn to take 2 dishes from your tray at once, then return the Chopsticks to the tray. Worth 0 pts.',
   }),
   'soy-sauce': dish({
     key: 'soy-sauce', name: 'Soy Sauce', category: 'special', color: '#f58b4e', colorGroup: 'orange', copies: 3,
-    scoring: '4 each if you have the most (or tied) different card colors.',
+    scoring: 'Worth 4 pts each if you have the most (or tied) different dish colors on your plate (matching the menu badges; Nigiri & Wasabi share yellow).',
   }),
   tea: dish({
     key: 'tea', name: 'Tea', category: 'special', color: '#840000', colorGroup: 'maroon', copies: 3,
-    scoring: '1 per card in your biggest same-color set.',
+    scoring: 'Each Tea scores 1 pt per dish in your largest same-color group (matching the menu badges; Nigiri & Wasabi share yellow).',
   }),
   menu: dish({
     key: 'menu', name: 'Menu', category: 'special', color: '#eae77a', colorGroup: 'cream', copies: 3, maxPlayers: 6,
-    scoring: 'When played: draw 4, play 1 (not a menu), return the rest and reshuffle.',
+    scoring: 'Peek at 4 dishes from the kitchen, serve 1 right away (not another Menu), and send the rest back.',
   }),
   spoon: dish({
     key: 'spoon', name: 'Spoon', category: 'special', color: '#061c1a', colorGroup: 'black', copies: 3, minPlayers: 3,
-    scoring: 'Later turn: ask for a card; first player to your left holding it swaps it for the spoon.',
+    scoring: 'Use on a later turn to ask for any dish. The nearest player to your left who has it on their tray swaps it for your Spoon.',
   }),
   'special-order': dish({
     key: 'special-order', name: 'Special Order', category: 'special', color: '#43f698', colorGroup: 'rainbow', copies: 3, maxPlayers: 6,
-    scoring: 'Copies any card you already played this round.',
+    scoring: 'Copies any dish already on your plate this round (cleared if your plate is empty).',
   }),
   'takeout-box': dish({
     key: 'takeout-box', name: 'Takeout Box', category: 'special', color: '#c39e6f', colorGroup: 'tan', copies: 3,
-    scoring: 'When played: flip any cards from earlier turns face-down; each is worth 2.',
+    scoring: 'Pack any dishes from earlier turns into takeout boxes. Boxed dishes lose their effect and score 2 pts each instead.',
   }),
   wasabi: dish({
     key: 'wasabi', name: 'Wasabi', category: 'special', color: '#fdc820', colorGroup: 'yellow', copies: 3,
-    scoring: 'Your next nigiri sits on it and scores triple. Empty wasabi scores 0.',
+    scoring: 'Your next Nigiri goes on top and scores 3× points. An unused Wasabi scores 0.',
   }),
   pudding: dish({
     key: 'pudding', name: 'Pudding', category: 'dessert', color: '#f7a1c4', colorGroup: 'pink', copies: 15,
-    scoring: 'Game end: most pudding +6, fewest -6 (no penalty with 2 players).',
+    scoring: 'Kept all game. At game end, most Pudding gets +6 pts and fewest loses 6 pts (no penalty with 2 players). Ties share.',
   }),
   'green-tea-ice-cream': dish({
     key: 'green-tea-ice-cream', name: 'Green Tea Ice Cream', category: 'dessert', color: '#3fc5bf', colorGroup: 'teal', copies: 15,
-    scoring: 'Game end: each set of 4 scores 12.',
+    scoring: 'Kept all game. At game end, every set of 4 scores 12 pts; leftovers score 0.',
   }),
   fruit: dish({
     key: 'fruit', name: 'Fruit', category: 'dessert', color: '#f2674e', colorGroup: 'coral', copies: 15,
-    scoring: 'Game end, per fruit type: 0 icons -2, 1 icon 0, 2 icons 1, 3 icons 3, 4 icons 6, 5+ icons 10.',
+    scoring: 'Kept all game; each plate holds 2 fruits (watermelon, orange, or pineapple). At game end, each fruit type scores: 0 → -2 pts, 1 → 0, 2 → 1, 3 → 3, 4 → 6, 5+ → 10 pts.',
     variants: FRUIT_CARD_ICONS.map(([a, b], variant) => ({
       variant,
       name: a === b ? `${a} x2` : `${a} + ${b}`,

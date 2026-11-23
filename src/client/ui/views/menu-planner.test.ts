@@ -13,9 +13,20 @@ describe('tonightsMenu', () => {
     assert.match(html, /<h3>Master Menu<\/h3>/);
     const dishes = [...html.matchAll(/<li class="menu-dish">.*?<b>([^<]+)<\/b><span class="dish-tag">([^<]+)<\/span><\/p><p class="menu-dish-rule">([^<]+)<\/p>/g)];
     assert.deepEqual(dishes.map((d) => d[1]), ['Nigiri', 'Temaki', 'Onigiri', 'Tofu', 'Sashimi', 'Takeout Box', 'Spoon', 'Fruit']);
-    assert.equal(dishes[6]![2], 'Ask for any card');
+    assert.equal(dishes[6]![2], 'Swap for a dish later');
     assert.equal(dishes[6]![3], DISHES.spoon.scoring);
     assert.deepEqual([...html.matchAll(/<h4>([^<]+)<\/h4>/g)].map((m) => m[1]), ['Nigiri', 'Rolls', 'Appetizers', 'Specials', 'Dessert']);
+  });
+
+  it('explains every dish without physical board-game jargon', () => {
+    const html = menuPlanner(MASTER, 4);
+    const jargon = /\b(cards?|decks?|face-down|reshuffles?|draws?|icons?)\b/i;
+    for (const [key, dish] of Object.entries(DISHES)) {
+      assert.doesNotMatch(dish.scoring, jargon, `${key} scoring should not mention board-game terms`);
+    }
+    for (const [, tag] of html.matchAll(/<span class="dish-tag">([^<]+)<\/span>/g)) {
+      assert.doesNotMatch(tag!, jargon, `dish tag "${tag}" should not mention board-game terms`);
+    }
   });
 
   it('calls a menu that matches no set menu the house special', () => {

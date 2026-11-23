@@ -46,5 +46,5 @@ export function lobby(room: RoomView): string {
     : `<p class="room-meta" role="status">${icon("crown")} Waiting for ${escape(nameOf(room, room.hostId))} to start</p>`;
   return `<section class="host-panel lobby" data-scroll-key="lobby" aria-label="Table ${escape(room.code)}"><div class="lobby-side" data-scroll-key="lobby-side"><div class="room-code" aria-label="Table code ${escape(room.code.split("").join(" "))}"><small>Table</small>${escape(room.code)}</div><ul class="lobby-players" aria-label="Players, ${count} of ${MAX_PLAYERS}">${seats}</ul>${vacant}
   <div class="copy-row">${button({ action: "copy-link", label: "Copy invite link", cls: "secondary", body: `${icon("link")} Invite link` })}</div>
-  ${notes.map((n) => `<p class="lobby-note" role="status">${escape(n)}</p>`).join("")}<div class="lobby-start"><p class="lobby-facts">${TOTAL_ROUNDS} rounds · ${handSizeFor(seatCount)} cards dealt each round · desserts count at the end</p>${startButton}</div></div>${tonightsMenu(room.menu, change)}</section>`;
+  ${notes.map((n) => `<p class="lobby-note" role="status">${escape(n)}</p>`).join("")}<div class="lobby-start"><p class="lobby-facts">${TOTAL_ROUNDS} rounds · ${handSizeFor(seatCount)} dishes per tray each round · desserts count at the end</p>${startButton}</div></div>${tonightsMenu(room.menu, change)}</section>`;
 }

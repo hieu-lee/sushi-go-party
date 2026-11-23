@@ -68,7 +68,7 @@ export function scoreRound(players: readonly ScoringPlayer[], uramakiPlacesClaim
 
   const maki = rankPoints(players.map((p) => ({ id: p.id, n: sum(ofType(p.played, 'maki-roll').map((c) => c.as.variant ?? 0)) })), n >= 6 ? [6, 4, 2] : [6, 3]);
   for (const p of players) {
-    if (maki.has(p.id)) add(p.id, 'maki-roll', 'Maki icons', maki.get(p.id)!);
+    if (maki.has(p.id)) add(p.id, 'maki-roll', 'Maki rolls', maki.get(p.id)!);
   }
 
   const temaki = players.map((p) => ({ id: p.id, n: count(p, 'temaki') }));
@@ -85,7 +85,7 @@ export function scoreRound(players: readonly ScoringPlayer[], uramakiPlacesClaim
   const leader = Math.max(...uramaki.map((u) => u.n));
   if (leader > 0 && uramakiPlacesClaimed < URAMAKI_PLACES.length) {
     for (const u of uramaki) {
-      if (u.n === leader) add(u.id, 'uramaki', `Most uramaki icons (${u.n})`, URAMAKI_PLACES[uramakiPlacesClaimed]!);
+      if (u.n === leader) add(u.id, 'uramaki', `Most uramaki rolls (${u.n})`, URAMAKI_PLACES[uramakiPlacesClaimed]!);
     }
   }
 
@@ -121,7 +121,7 @@ export function scoreRound(players: readonly ScoringPlayer[], uramakiPlacesClaim
 
   for (const p of players) {
     const flipped = p.played.filter((c) => c.flipped).length;
-    if (flipped > 0) add(p.id, 'flipped', `Face-down cards x${flipped}`, flipped * 2);
+    if (flipped > 0) add(p.id, 'flipped', `Boxed dishes x${flipped}`, flipped * 2);
   }
 
   return result;
