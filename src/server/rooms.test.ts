@@ -718,10 +718,11 @@ describe('RoomConnection client', () => {
     // Hold ack past requestTimeoutMs: must NOT prematurely release the slot and burst a second packet.
     host.sendEmote('smug');
     host.sendEmote('cry');
-    host.sendEmote('rage');
     await until(() => guest.emotes.length === 1, 'first emote');
     await new Promise((resolve) => setTimeout(resolve, 220));
-    assert.deepEqual(guest.emotes.map((e) => e.emote), ['smug'], 'no second emote goes out while the first is unanswered');
+    host.sendEmote('rage');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual(guest.emotes.map((e) => e.emote), ['smug'], 'no second emote goes out even after requestTimeoutMs while the first is unanswered');
 
     // Releasing the ack while the latest queued emote is still fresh delivers only the latest ('rage').
     wire.onack = acceptAck;
