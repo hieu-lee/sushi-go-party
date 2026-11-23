@@ -1048,23 +1048,51 @@ function norenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.fill();
 }
 
+const LANTERN_RIBS = 14;
+
 function lanternPaperDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, '#ffe6c0');
-  g.addColorStop(0.5, '#ffffff');
-  g.addColorStop(1, '#ffdcae');
+  g.addColorStop(0, '#dbab74');
+  g.addColorStop(0.23, '#fff0d7');
+  g.addColorStop(0.52, '#fff9ed');
+  g.addColorStop(0.83, '#ffe7c6');
+  g.addColorStop(1, '#cb9561');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
-  paperFibres(ctx, w, h, 310, 89);
-  for (let i = 0; i < 18; i++) {
-    const y = (i + 0.5) * (h / 18);
-    ctx.fillStyle = 'rgba(132,78,42,0.36)';
-    ctx.fillRect(0, y, w, 1.9);
-    ctx.fillStyle = 'rgba(255,251,227,0.48)';
-    ctx.fillRect(0, y + 1.9, w, 1);
+  paperFibres(ctx, w, h, 750, 89);
+  for (const u of [0.25, 0.75]) {
+    ctx.save();
+    ctx.translate(w * u, h * 0.49);
+    ctx.scale(w * 0.057, h * 0.127);
+    ctx.strokeStyle = ctx.fillStyle = 'rgba(115,35,25,0.72)';
+    ctx.lineWidth = 0.064;
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.94, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let petal = 0; petal < 5; petal++) {
+      ctx.beginPath();
+      ctx.ellipse(0, -0.46, 0.177, 0.277, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.rotate(Math.PI * 2 / 5);
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
-  ctx.fillStyle = 'rgba(160,110,63,0.24)';
-  ctx.fillRect(w * 0.77, 0, 1.5, h);
+  const step = h / LANTERN_RIBS;
+  for (let i = 0; i < LANTERN_RIBS; i++) {
+    const y = i * step;
+    const fold = ctx.createLinearGradient(0, y, 0, y + step);
+    fold.addColorStop(0, 'rgba(115,54,25,0.34)');
+    fold.addColorStop(0.22, 'rgba(115,54,25,0)');
+    fold.addColorStop(0.58, 'rgba(255,246,214,0.12)');
+    fold.addColorStop(1, 'rgba(115,54,25,0.34)');
+    ctx.fillStyle = fold;
+    ctx.fillRect(0, y, w, step);
+  }
+  ctx.fillStyle = 'rgba(160,110,63,0.23)';
+  ctx.fillRect(w * 0.51, 0, 2.6, h);
 }
 
 function lanternPaper(kit: RestaurantKit, map: THREE.Texture, ivory: number, coral: number): Record<PaperColor, THREE.Material> {
@@ -1409,10 +1437,9 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   buildScreen(b, kit);
   // No planter in the back-left corner: that part of the room sits behind the DOM wordmark and must stay light.
   for (const [x, z] of [[12.1, -10.3], [-11.6, 5.5]] as const) bamboo(b, kit, x, z);
-  const ribs = kit.own(canvasTex(128, 256, lanternPaperDraw));
   const beckoning = buildFrontOfHouse(scene, b, kit);
   b.flush(scene);
-  return { lanterns: buildLanterns(scene, kit, ribs), norenStrips, beckoning };
+  return { lanterns: buildLanterns(scene, kit), norenStrips, beckoning };
 }
 
 function shoji(b: Batch, kit: RestaurantKit, w: number, h: number, m: THREE.Matrix4, sidelight = false): void {
@@ -2560,20 +2587,38 @@ interface ChochinParts {
   tassel: THREE.BufferGeometry;
 }
 
-function chochinParts(segments: number, rows: number): ChochinParts {
+function chochinParts(): ChochinParts {
+  const rows = LANTERN_RIBS * 5;
   const profile: THREE.Vector2[] = [];
   for (let i = 0; i <= rows; i++) {
     const t = i / rows;
-    profile.push(new THREE.Vector2(0.48 * Math.pow(Math.sin(Math.PI * (0.08 + t * 0.84)), 0.68), -0.6 + t * 1.2));
+    const belly = 0.482 * Math.sin(Math.PI * (0.08 + t * 0.84)) ** 0.68;
+    const fold = 0.0075 * (1 + Math.cos(Math.PI * 2 * LANTERN_RIBS * t));
+    profile.push(new THREE.Vector2(belly - fold, -0.6 + t * 1.2));
   }
-  return {
-    body: new THREE.LatheGeometry(profile, segments),
-    cap: lathe([[0, 0], [0.206, 0], [0.225, 0.012], [0.226, 0.029], [0.215, 0.035], [0.214, 0.078],
-      [0.186, 0.095], [0.063, 0.101], [0.042, 0.116], [0, 0.116]], segments),
-    cord: new THREE.CylinderGeometry(0.008, 0.008, 1, 4).translate(0, 0.5, 0),
-    tassel: lathe([[0, 0], [0.046, 0], [0.043, 0.024], [0.028, 0.112], [0.021, 0.17], [0.027, 0.18],
-      [0.023, 0.207], [0.013, 0.22], [0.012, 0.265], [0, 0.265]], segments / 2),
-  };
+  const body = new THREE.LatheGeometry(profile, 32).rotateY(-Math.PI / 2);
+  const cap = lathe([[0, 0], [0.198, 0], [0.227, 0.014], [0.234, 0.022], [0.234, 0.038], [0.227, 0.046],
+    [0.216, 0.054], [0.216, 0.083], [0.206, 0.092], [0.177, 0.104], [0.074, 0.108], [0.055, 0.117],
+    [0.038, 0.139], [0, 0.139]], 24);
+  const cord = new THREE.CylinderGeometry(0.008, 0.008, 1, 4).translate(0, 0.5, 0);
+  const lacquer = new THREE.Color('#2b1815'), gilt = new THREE.Color('#d4a158');
+  paintGeometry(cap, (_x, y, _z, out) => {
+    const band = smoothstep(0.013, 0.021, y) * (1 - smoothstep(0.039, 0.047, y));
+    out.copy(lacquer).lerp(gilt, band);
+  });
+  paintGeometry(cord, (_x, _y, _z, out) => out.copy(lacquer));
+
+  const tassel = lathe([[0, 0], [0.047, 0], [0.05, 0.008], [0.043, 0.033], [0.035, 0.076], [0.026, 0.136],
+    [0.025, 0.16], [0.031, 0.168], [0.03, 0.186], [0.021, 0.198], [0.014, 0.22], [0.013, 0.265], [0, 0.265]], 32);
+  const strands = tassel.getAttribute('position');
+  for (let i = 0; i < strands.count; i++) {
+    const x = strands.getX(i), y = strands.getY(i), z = strands.getZ(i);
+    const flutes = 0.14 * (1 - smoothstep(0.08, 0.16, y));
+    const r = 1 - flutes * (1 - Math.cos(8 * Math.atan2(x, z)));
+    strands.setXYZ(i, x * r, y, z * r);
+  }
+  recomputeLatheNormals(tassel);
+  return { body, cap, cord, tassel };
 }
 
 function bamboo(b: Batch, kit: RestaurantKit, x: number, z: number): void {
@@ -2727,11 +2772,12 @@ function ikebana(b: Batch, kit: RestaurantKit, x: number, y: number, z: number, 
 /** Emissive gain of lantern paper (linear HDR): the brightest thing in the room, the ivory paper blooms. */
 const LANTERN_GLOW = 1.6;
 
-function buildLanterns(scene: THREE.Scene, kit: RestaurantKit, ribs: THREE.Texture): THREE.Object3D[] {
-  const { body, cap, cord, tassel } = chochinParts(24, 26);
+function buildLanterns(scene: THREE.Scene, kit: RestaurantKit): THREE.Object3D[] {
+  const { body, cap, cord, tassel } = chochinParts();
   kit.own(body);
   kit.own(tassel);
-  const paper = lanternPaper(kit, ribs, LANTERN_GLOW, LANTERN_GLOW * 1.1);
+  const texture = kit.own(canvasTex(512, 256, lanternPaperDraw));
+  const paper = lanternPaper(kit, texture, LANTERN_GLOW, LANTERN_GLOW * 1.1);
   const fittings = new Map<number, THREE.BufferGeometry>();
   const haloTex = kit.own(canvasTex(128, 128, (ctx, w, h) => {
     const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
@@ -2743,7 +2789,7 @@ function buildLanterns(scene: THREE.Scene, kit: RestaurantKit, ribs: THREE.Textu
   }));
   const halo = kit.own(addLight(new THREE.MeshBasicMaterial({ map: haloTex, depthWrite: false, transparent: true, side: THREE.DoubleSide, forceSinglePass: true })));
   const haloPlane = kit.own(new THREE.PlaneGeometry(2.4, 2.4));
-  const capMat = kit.mat('lacquerBlack');
+  const capMat = kit.own(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.36, clearcoat: 0.8 }));
   const out: THREE.Object3D[] = [];
   ALL_LANTERNS.forEach(([x, y, z, color], i) => {
     const g = new THREE.Group();
