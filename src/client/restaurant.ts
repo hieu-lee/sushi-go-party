@@ -2530,37 +2530,104 @@ function buildZashiki(b: Batch, kit: RestaurantKit): void {
   }
 }
 
+function pineShoot(r: () => number): THREE.BufferGeometry {
+  const positions: number[] = [], indices: number[] = [];
+  for (let i = 0; i < 32; i++) {
+    const a = i * Math.PI * 2 / 9 + r() * 0.53;
+    const dx = Math.cos(a), dz = Math.sin(a);
+    const y = i * 0.003;
+    const reach = 0.084 + r() * 0.106;
+    const rise = 0.021 + r() * 0.085;
+    const width = 0.0065 + r() * 0.007;
+    const x = reach * dx * 0.36, z = reach * dz * 0.36, shoulder = y + rise * 0.42;
+    const base = positions.length / 3;
+    positions.push(
+      0, y, 0,
+      x - width * dz, shoulder, z + width * dx,
+      x, shoulder + width * 0.64, z,
+      x + width * dz, shoulder, z - width * dx,
+      reach * dx, y + rise, reach * dz,
+    );
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3,
+      base + 1, base + 4, base + 2, base + 2, base + 4, base + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  const shade = new THREE.Color('#527e56'), tips = new THREE.Color('#a3c57d');
+  paintGeometry(g, (x, y, z, out) => {
+    const light = Math.hypot(x, z) / 0.22 + y * 1.08;
+    out.copy(shade).lerp(tips, smoothstep(0.03, 0.96, light));
+  });
+  return g;
+}
+
 /** Cloud-pruned pine in an emerald pot. */
 function niwaki(b: Batch, kit: RestaurantKit, x: number, z: number, seed: number): void {
   const r = rng(seed);
-  const pot = lathe([[0, 0.014], [0.264, 0.014], [0.284, 0], [0.306, 0], [0.335, 0.05], [0.369, 0.12],
-    [0.419, 0.463], [0.407, 0.611], [0.441, 0.636], [0.443, 0.667], [0.421, 0.681], [0.381, 0.671],
-    [0.359, 0.612], [0.302, 0.095], [0, 0.091]], 24);
+  const pot = lathe([[0, 0.014], [0.273, 0.014], [0.287, 0], [0.314, 0], [0.332, 0.026], [0.332, 0.071],
+    [0.35, 0.087], [0.386, 0.163], [0.419, 0.442], [0.414, 0.556], [0.421, 0.594], [0.448, 0.612],
+    [0.451, 0.649], [0.433, 0.674], [0.394, 0.677], [0.377, 0.65], [0.361, 0.586], [0.302, 0.095], [0, 0.091]], 32);
   paintGeometry(pot, (px, y, pz, out) => {
-    out.copy(GLAZE.emerald).lerp(GLAZE.celadon, smoothstep(0.583, 0.676, y + 0.018 * Math.sin(Math.atan2(px, pz) * 5)) * 0.62);
-    out.lerp(GLAZE.ochre, 1 - smoothstep(0.032, 0.086, y));
+    const glaze = y + 0.022 * Math.sin(Math.atan2(px, pz) * 7 + 9 * y);
+    out.copy(GLAZE.emeraldPool).lerp(GLAZE.emerald, smoothstep(0.08, 0.54, glaze));
+    out.lerp(GLAZE.celadon, 0.65 * smoothstep(0.558, 0.678, glaze));
+    out.lerp(GLAZE.ochre, 1 - smoothstep(0.042, 0.083, y));
   });
   b.add(pot, kit.mat('stoneware'), tf(x, FLOOR_Y, z));
-  b.add(new THREE.CircleGeometry(0.368, 18).rotateX(-Math.PI / 2), kit.mat('branch'), tf(x, FLOOR_Y + 0.62, z));
-  const trunk = new THREE.CatmullRomCurve3([[0, 0.59, 0], [0.15, 1.19, -0.035], [-0.14, 1.78, 0.02], [0.051, 2.48, 0.043]]
-    .map(([dx, y, dz]) => new THREE.Vector3(x + dx, FLOOR_Y + y, z + dz)));
-  const bark = kit.mat('branch');
-  b.add(taperedTube(trunk, 9, 6, 0.085, 0.022), bark);
-  const pad = new THREE.IcosahedronGeometry(1, 1);
-  const shade = new THREE.Color('#263f28'), tips = new THREE.Color('#708855'), leaf = kit.mat('leaf');
-  paintGeometry(pad, (px, py, pz, out) => out.copy(shade).lerp(tips, smoothstep(-0.48, 1, py + 0.23 * Math.sin(px * 13 + pz * 17))));
-  for (const [t, dx, dz, s] of [[0.24, -0.45, -0.09, 0.33], [0.43, 0.48, -0.18, 0.34], [0.61, -0.43, 0.14, 0.31],
-    [0.79, 0.31, -0.09, 0.28], [0.97, 0.05, 0, 0.32]]) {
-    const p = trunk.getPointAt(t);
-    const join = p.clone().add(new THREE.Vector3(dx * 0.5, 0.035, dz * 0.5));
-    const centre = p.clone().add(new THREE.Vector3(dx, 0.1, dz));
-    b.add(taperedTube(new THREE.CatmullRomCurve3([p, join, centre]), 2, 6, 0.038, 0.013), bark);
-    b.add(pad, leaf, tf(centre.x, centre.y, centre.z, 0, r() * 3, 0, s, s * 0.45, s * 0.82));
-    for (let i = 0; i < 4; i++) {
-      const a = i * Math.PI / 2 + r() * 0.69;
-      const spread = s * (0.4 + r() * 0.21);
-      b.add(pad, leaf, tf(centre.x + Math.cos(a) * spread, centre.y + (r() - 0.5) * 0.05,
-        centre.z + Math.sin(a) * spread, 0, a, 0, s * 0.7, s * 0.34, s * 0.56));
+  const soil = new THREE.CircleGeometry(0.378, 28).rotateX(-Math.PI / 2);
+  const loam = new THREE.Color('#63513a'), moss = new THREE.Color('#79814f');
+  paintGeometry(soil, (px, _y, pz, out) =>
+    out.copy(loam).lerp(moss, 0.36 + 0.26 * Math.sin(px * 27 + pz * 21)));
+  const ground = kit.mat('stone');
+  b.add(soil, ground, tf(x, FLOOR_Y + 0.626, z));
+  const grit = new THREE.IcosahedronGeometry(1, 0);
+  paintGeometry(grit, (_x, y, _z, out) => out.copy(loam).lerp(moss, (y + 1) * 0.43));
+  for (let i = 0; i < 24; i++) {
+    const a = r() * Math.PI * 2, radius = 0.115 + Math.sqrt(r()) * 0.211, size = 0.012 + r() * 0.031;
+    b.add(grit, ground, tf(x + radius * Math.cos(a), FLOOR_Y + 0.628, z + radius * Math.sin(a),
+      0, a, 0, size, size * 0.38, size * 0.73));
+  }
+
+  const point = (dx: number, height: number, dz: number): THREE.Vector3 => new THREE.Vector3(x + dx, FLOOR_Y + height, z + dz);
+  const trunk = new THREE.CatmullRomCurve3([point(0, 0.59, 0), point(0.12, 0.94, -0.047), point(0.059, 1.22, -0.106),
+    point(-0.24, 1.58, -0.012), point(-0.16, 1.91, 0.06), point(0.13, 2.22, 0.06), point(0.19, 2.51, -0.042)]);
+  const grain = kit.own(canvasTex(256, 128, woodGrain('#76523a', '#281e16', '#b18a5f', seed)));
+  const bark = kit.own(new THREE.MeshStandardMaterial({ map: grain, bumpMap: grain, bumpScale: 0.018, roughness: 0.93 }));
+  b.add(taperedTube(trunk, 21, 10, 0.118, 0.019), bark);
+  for (const a of [-2.45, -0.72, 0.46, 2.62]) {
+    const dx = Math.cos(a), dz = Math.sin(a);
+    const root = new THREE.CatmullRomCurve3([trunk.getPointAt(0.10), point(dx * 0.12, 0.68, dz * 0.12), point(dx * 0.29, 0.623, dz * 0.29)]);
+    b.add(taperedTube(root, 5, 6, 0.051, 0.012), bark);
+  }
+
+  const twig = kit.mat('branch'), leaf = kit.mat('leaf'), shoot = pineShoot(r);
+  for (const [t, dx, height, dz, spread] of [
+    [0.22, -0.73, 1.02, -0.23, 0.36],
+    [0.39, 0.72, 1.40, -0.08, 0.34],
+    [0.56, -0.56, 1.66, 0.31, 0.24],
+    [0.70, -0.47, 1.94, -0.24, 0.29],
+    [0.83, 0.53, 2.19, 0.15, 0.26],
+    [0.96, 0.12, 2.50, -0.13, 0.30],
+  ]) {
+    const start = trunk.getPointAt(t), end = point(dx, height, dz);
+    const elbow = start.clone().lerp(end, 0.55);
+    elbow.y -= 0.085;
+    elbow.z += 0.065;
+    const branch = new THREE.CatmullRomCurve3([start, elbow, end]);
+    b.add(taperedTube(branch, 8, 7, 0.062 - t * 0.045, 0.012), bark);
+    for (const [count, radius, elevation] of [[5, 0.23, 0.13], [7, 0.58, 0.067], [8, 0.93, 0.012]]) {
+      const phase = r() * Math.PI * 2;
+      for (let i = 0; i < count; i++) {
+        const a = phase + i * Math.PI * 2 / count + r() * 0.32;
+        const reach = spread * radius * (0.84 + r() * 0.28);
+        const cx = Math.cos(a), cz = Math.sin(a);
+        const bud = end.clone().add(new THREE.Vector3(cx * reach, elevation + (r() - 0.5) * 0.085, cz * reach * 0.73));
+        stem(b, twig, branch.getPointAt(0.66 + r() * 0.32), bud, 0.008, 0.0026);
+        const size = 0.81 + r() * 0.34;
+        b.add(shoot, leaf, tf(bud.x, bud.y, bud.z, cz * 0.46, a, cx * -0.46, size));
+      }
     }
   }
 }
