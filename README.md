@@ -34,7 +34,7 @@ Look around from your seat like a first-person game. On a computer, click the ta
 
 Before you sit down, pick a seat buddy under your name: one of eight little food characters (salmon nigiri unless you choose another). At the table every friend appears as their buddy on their stool, with their name over its head. Buddies breathe and fidget while they wait, turn to wherever their player is looking, so you can see when someone looks at you, and show a speaker while their player talks on voice. Your pick is remembered for the next table; a seat you come back to keeps the buddy it had.
 
-Keyboard users can tab through the available dishes and controls. Escape closes the menu. The app respects reduced-motion preferences.
+Keyboard users can tab through the available dishes and controls. Press `H` for Chopsticks or `S` for Spoon when the matching button is available, with or without the mouse locked. Escape closes the menu. The app respects reduced-motion preferences.
 
 ## Development checks
 

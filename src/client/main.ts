@@ -990,14 +990,12 @@ function handList(game: GameView): string {
 }
 
 function bonusToggles(game: GameView, me: PublicPlayer | undefined): string {
-  // S presses the spoon already chosen, else the first one (see tableKeyTarget).
-  const spoonKey = ui.spoon !== null && game.bonuses.spoon.includes(ui.spoon) ? ui.spoon : game.bonuses.spoon[0];
   return (["chopsticks", "spoon"] as const)
     .flatMap((kind) => game.bonuses[kind].map((id) => ({ kind, id })))
     .filter(({ kind }) => kind === "spoon" || game.hand.length >= 2)
     .map(({ kind, id }) => {
-      const active =
-        kind === "chopsticks" ? ui.chopsticks === id : ui.spoon === id;
+      const active = ui[kind] === id;
+      const shortcutKey = ui[kind] ?? game.bonuses[kind][0];
       const order = me?.played.find((c) => c.id === id)?.as.order;
       return button({
         action: `toggle-${kind}`,
@@ -1005,7 +1003,7 @@ function bonusToggles(game: GameView, me: PublicPlayer | undefined): string {
         label: `${DISHES[kind].name}${order ? ` ${order}` : ""}`,
         cls: "bonus-toggle tip tip-up",
         pressed: active,
-        shortcut: kind === "spoon" && id === spoonKey ? "S" : undefined,
+        shortcut: id === shortcutKey ? (kind === "chopsticks" ? "H" : "S") : undefined,
         body: `${icon(kind === "chopsticks" ? "chopsticks" : "bowl")}${order ? `<span>${order}</span>` : ""}`,
       });
     })
@@ -2050,17 +2048,14 @@ function syncLook(game: GameView | null, dialogOpen: boolean): void {
   }
 }
 
-/** Table keys that work with or without the locked mouse: C changes a placed pick, S toggles the spoon. */
+/** Dock shortcuts work both with the cursor and while looking. */
 function tableKeyTarget(key: string): HTMLElement | null {
-  switch (key.toLowerCase()) {
+  const shortcut = key.toLowerCase();
+  switch (shortcut) {
     case "c":
-      return uiEl.querySelector<HTMLElement>('.game-dock [data-action="unpick"]:not(:disabled)');
+    case "h":
     case "s":
-      // The spoon already chosen (so S turns it off again), else the first one.
-      return (
-        uiEl.querySelector<HTMLElement>('.game-dock [data-action="toggle-spoon"][aria-pressed="true"]:not(:disabled)') ??
-        uiEl.querySelector<HTMLElement>('.game-dock [data-action="toggle-spoon"]:not(:disabled)')
-      );
+      return uiEl.querySelector<HTMLElement>(`.game-dock [aria-keyshortcuts="${shortcut.toUpperCase()}"]:not(:disabled)`);
     default:
       return null;
   }
@@ -2071,7 +2066,7 @@ function unmodified(event: KeyboardEvent): boolean {
   return !event.ctrlKey && !event.metaKey && !event.altKey && !event.getModifierState("AltGraph");
 }
 
-/** Keys while looking with a locked mouse: the dock's main button, its numbered extras, C, S and the menu. */
+/** Keys while looking with a locked mouse: dock controls, fullscreen and the menu. */
 function lookKeys(event: KeyboardEvent): void {
   if (event.repeat || !unmodified(event)) return;
   // A dialog just opened (the lock is released a moment later): nothing behind it reacts meanwhile.
@@ -2096,7 +2091,7 @@ function lookKeys(event: KeyboardEvent): void {
   shortcutClick(target);
 }
 
-/** A shortcut presses its button; the spoon toggle, unfocused, also says what it did (its pressed state is silent). */
+/** A shortcut presses its button and announces utensil toggles outside the focused control. */
 function shortcutClick(target: HTMLElement): void {
   // Every shortcut's button is outside Table options, so pressing it closes them (see the outside-click handler):
   // focus moves to their toggle first, which is also where a dialog the key opens (M) gives it back.
@@ -2104,9 +2099,11 @@ function shortcutClick(target: HTMLElement): void {
   // A focused toggle keeps focus through the render, and a screen reader reads its new pressed state itself.
   const focused = document.activeElement === target;
   target.click();
-  if (focused || target.dataset.action !== "toggle-spoon") return;
-  const label = target.getAttribute("aria-label") ?? "Spoon";
-  announce(ui.spoon === target.dataset.key ? `${label} on` : `${label} off`, true);
+  const action = target.dataset.action;
+  const kind = action === "toggle-chopsticks" ? "chopsticks" : action === "toggle-spoon" ? "spoon" : null;
+  if (focused || kind === null) return;
+  const label = target.getAttribute("aria-label") ?? DISHES[kind].name;
+  announce(ui[kind] === target.dataset.key ? `${label} on` : `${label} off`, true);
 }
 
 /**
@@ -2295,8 +2292,8 @@ function lookHint(dock: string): string {
   if (canFullscreen) keys.push(["F", "full screen", 3]);
   if (dock.includes('data-action="unpick"')) keys.push(["C", "change", 7]);
   if (dock.includes('data-action="toggle-spoon"')) keys.push(["S", "spoon", 6]);
-  // Only the way out is read to a screen reader: the other pairs repeat buttons (F, C and S carry aria-keyshortcuts)
-  // or work only while looking with the mouse.
+  if (dock.includes('data-action="toggle-chopsticks"')) keys.push(["H", "chopsticks", 7]);
+  // Only the way out is read here. The other hints repeat controls or apply only while looking.
   const pairs = keys.map(([k, v, drop]) => `<span data-drop="${drop}" aria-hidden="true"><kbd>${k}</kbd>${v}</span>`);
   const shift = `<span><span aria-hidden="true"><kbd>Shift</kbd>cursor</span><span class="sr-only">Tap Shift to get the cursor back.</span></span>`;
   return `<p class="look-hint">${pairs.join("")}${shift}</p>`;
