@@ -4,7 +4,7 @@
  *
  * Heading follows look.ts: yaw 0 faces the back wall (-z) and turning left is positive; pitch up is positive.
  */
-import { swipeScale } from './look';
+import { MOUSE_TURN, swipeScale } from './look';
 import { BACK_Z, BELT_HALF, BELT_R, COUNTER_OUTER, FLOOR_Y, FRONT_Z } from './restaurant';
 
 /** Eye height: a standing guest, a little over the shoji sills. */
@@ -189,10 +189,20 @@ export function isMoving(w: Readonly<Walker>): boolean {
   return Math.abs(w.vx) > 1e-3 || Math.abs(w.vz) > 1e-3;
 }
 
-/** Turns the view by a drag of (dx, dy) screen pixels on a canvas `width` wide: dragging pulls the room along. */
-export function dragTurn(w: Walker, dx: number, dy: number, width: number): void {
+/** The turn a locked mouse moving (dx, dy) pixels makes: moving right looks right, moving down looks down. */
+export function mouseAngles(dx: number, dy: number): { yaw: number; pitch: number } {
+  return { yaw: -dx * MOUSE_TURN, pitch: -dy * MOUSE_TURN };
+}
+
+/** The turn a drag of (dx, dy) pixels on a screen `width` wide makes: it pulls the room along, so right turns the view left. */
+export function dragAngles(dx: number, dy: number, width: number): { yaw: number; pitch: number } {
   const k = swipeScale(width);
-  w.yaw += dx * k;
+  return { yaw: dx * k, pitch: dy * k };
+}
+
+/** Turns the view by `yaw` radians (positive: left) and `pitch` radians (positive: up), all the way round sideways. */
+export function turnWalker(w: Walker, yaw: number, pitch: number): void {
+  w.yaw += yaw;
   w.yaw -= 2 * Math.PI * Math.round(w.yaw / (2 * Math.PI));
-  w.pitch = clampPitch(w.pitch + dy * k);
+  w.pitch = clampPitch(w.pitch + pitch);
 }

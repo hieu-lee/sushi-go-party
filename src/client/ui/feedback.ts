@@ -3,6 +3,8 @@ import { RequestError } from "../net/connection";
 
 /** The toast for a refused Shift relock; looking around again, or leaving the table, takes it away. */
 export const CLICK_TO_LOOK = "Click the table to look around.";
+/** Photo mode's own (the game's look controller takes CLICK_TO_LOOK away on every render without a game). */
+export const CLICK_TO_LOOK_AROUND = "Click to look around.";
 
 export function errorMessage(error: unknown): string {
   if (error instanceof RequestError)
@@ -50,7 +52,12 @@ export class FeedbackController {
   }
 
   dropClickToLook(): void {
-    if (this.toastEl.textContent !== CLICK_TO_LOOK) return;
+    this.dropToast(CLICK_TO_LOOK);
+  }
+
+  /** Takes the toast away if it is showing exactly `message`. */
+  dropToast(message: string): void {
+    if (this.toastEl.textContent !== message) return;
     window.clearTimeout(this.toastTimer);
     this.toastEl.className = "toast";
     this.toastEl.textContent = "";

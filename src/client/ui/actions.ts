@@ -203,7 +203,7 @@ export class ActionController {
         this.deps.ui.photoMode = true;
         this.deps.render();
         this.deps.feedback.announce(
-          "Photo mode. Walk with W, A, S and D or the arrow keys, drag to look around, Space takes a photo, Escape leaves.",
+          "Photo mode. Walk with W, A, S and D or the arrow keys, look around with the mouse or by dragging, Space takes a photo. Shift or Escape gives the mouse back, and Escape then leaves photo mode.",
         );
         this.deps.uiEl.querySelector<HTMLElement>('[data-action="photo-shutter"]')?.focus({ preventScroll: true });
       },

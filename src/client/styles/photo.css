@@ -1,11 +1,5 @@
 /* Photo mode (the landing's walk around the restaurant): the room fills the screen, with only a way out, the shutter
    and, on touch screens, a walking pad over it. */
-#stage:has(~ #ui.photo-screen) canvas {
-  cursor: grab;
-}
-#stage.dragging:has(~ #ui.photo-screen) canvas {
-  cursor: grabbing;
-}
 .photo-hud {
   position: absolute;
   inset: 0;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  BODY_R, COLLIDERS, MAX_STEP, RUN_SPEED, WALK_BOUNDS, WALK_SPEED, dragTurn, isMoving, makeWalker, settled, stepWalker,
+  BODY_R, COLLIDERS, PHOTO_PITCH, MAX_STEP, RUN_SPEED, WALK_BOUNDS, WALK_SPEED, dragAngles, isMoving, mouseAngles, makeWalker, settled, stepWalker, turnWalker,
   type WalkInput, type Walker,
 } from './photo-walk';
 import { BELT_HALF, BELT_R, COUNTER_OUTER } from './restaurant';
@@ -111,17 +111,37 @@ describe('photo mode walker', () => {
     assert.ok(MAX_STEP * RUN_SPEED < thinnest / 2, `${MAX_STEP * RUN_SPEED} vs ${thinnest}`);
   });
 
-  it('turns by a drag like a swipe: right turns the view left, down looks up, pitch is limited, yaw wraps', () => {
+  it('turns left and up by positive angles, limits the pitch and wraps the heading', () => {
     const w = makeWalker(0, 12, 0, 0);
-    dragTurn(w, 100, 0, 1000);
-    assert.ok(w.yaw > 0);
-    dragTurn(w, 0, 100, 1000);
-    assert.ok(w.pitch > 0);
-    dragTurn(w, 0, 100000, 1000);
-    assert.ok(w.pitch <= 1.15);
-    dragTurn(w, 0, -1000000, 1000);
-    assert.ok(w.pitch >= -1.15);
-    for (let i = 0; i < 100; i += 1) dragTurn(w, 300, 0, 1000);
+    turnWalker(w, 0.3, 0);
+    assert.ok(Math.abs(w.yaw - 0.3) < 1e-12);
+    turnWalker(w, 0, 0.2);
+    assert.ok(Math.abs(w.pitch - 0.2) < 1e-12);
+    turnWalker(w, 0, 100);
+    assert.equal(w.pitch, PHOTO_PITCH);
+    turnWalker(w, 0, -1000);
+    assert.equal(w.pitch, -PHOTO_PITCH);
+    for (let i = 0; i < 100; i += 1) turnWalker(w, 0.7, 0);
     assert.ok(Math.abs(w.yaw) <= Math.PI);
+    // A turn all the way round is the same heading.
+    const round = makeWalker(0, 12, 1, 0);
+    turnWalker(round, 2 * Math.PI, 0);
+    assert.ok(Math.abs(round.yaw - 1) < 1e-9);
+  });
+
+  it('looks where the mouse goes (right looks right, down looks down) and where a drag pulls the room (the opposite)', () => {
+    const mouse = mouseAngles(100, 50);
+    assert.ok(mouse.yaw < 0 && mouse.pitch < 0, 'right is a turn to the right (negative yaw), down is a look down');
+    const left = mouseAngles(-100, -50);
+    assert.ok(left.yaw > 0 && left.pitch > 0);
+    assert.ok(Math.abs(mouseAngles(200, 0).yaw - 2 * mouse.yaw) < 1e-12, 'twice the movement, twice the turn');
+    const drag = dragAngles(100, 50, 1000);
+    assert.ok(drag.yaw > 0 && drag.pitch > 0, 'a drag to the right pulls the room right: the view turns left');
+    assert.ok(dragAngles(100, 0, 500).yaw > dragAngles(100, 0, 2000).yaw, 'narrower screens turn more per pixel');
+    // And it is the walker that ends up facing there.
+    const w = makeWalker(0, 12, 0, 0);
+    const turn = mouseAngles(300, 0);
+    turnWalker(w, turn.yaw, turn.pitch);
+    assert.ok(w.yaw < -0.5, `${w.yaw}`);
   });
 });

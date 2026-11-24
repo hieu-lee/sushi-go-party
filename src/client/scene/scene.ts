@@ -49,7 +49,7 @@ import { GripSolver, type GripContext } from './grip-solver';
 import { TablePropKit } from './table-props';
 import { ScenePointer } from './pointer';
 import {
-  EYE_Y, NO_INPUT, PHOTO_FOV, PHOTO_GLIDE_S, PHOTO_START_PITCH, dragTurn, isMoving, makeWalker, stepWalker, type WalkInput, type Walker,
+  EYE_Y, NO_INPUT, PHOTO_FOV, PHOTO_GLIDE_S, PHOTO_START_PITCH, isMoving, makeWalker, stepWalker, turnWalker, type WalkInput, type Walker,
 } from './photo-walk';
 import type {
   Dish, HeroLook, LandingOverlay, Layout, SceneCard, ScenePlayedCard, ScenePlayer, Seat, SeatPlayer,
@@ -2977,10 +2977,10 @@ export class SushiScene {
     this.requestFrame();
   }
 
-  /** Turns the walker's view by a drag of (dx, dy) screen pixels. */
-  turnPhoto(dx: number, dy: number): void {
+  /** Turns the walker's view by `yaw` radians (left is positive) and `pitch` radians (up is positive). */
+  turnPhoto(yaw: number, pitch: number): void {
     if (!this.photoWanted || !this.photoWalker) return;
-    dragTurn(this.photoWalker, dx, dy, this.container.clientWidth || window.innerWidth);
+    turnWalker(this.photoWalker, yaw, pitch);
     this.requestFrame();
   }
 

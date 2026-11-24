@@ -4,7 +4,7 @@ import { LOOK_DOWN, LOOK_UP, type Look } from '../../shared/avatars';
 export { LOOK_DOWN, LOOK_UP, type Look };
 
 /** Radians per pixel of locked mouse movement. */
-const MOUSE_TURN = 0.0024;
+export const MOUSE_TURN = 0.0024;
 /** Radians per pixel of a swipe at 1000 px of screen width; narrower screens turn more per pixel. */
 const SWIPE_TURN = 0.0028;
 

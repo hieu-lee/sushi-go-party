@@ -1215,4 +1215,60 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       await page.close();
     }
   });
+
+  it("looks with the mouse locked in photo mode: Shift gives the cursor back and takes the mouse again, running does not, leaving lets go", async () => {
+    const page = await openBrowserPage(`${url}/`, { webgl: true, windowSize: "1280,800" });
+    const key = async (type: "keyDown" | "keyUp", code: string, k: string): Promise<void> => {
+      await page.send("Input.dispatchKeyEvent", { type, code, key: k });
+    };
+    const locked = (): Promise<string | null> =>
+      page.evalJs<string | null>(`document.pointerLockElement ? document.pointerLockElement.id : null`);
+    const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 150));
+    try {
+      for (let i = 0; i < 40; i++) {
+        if (await page.evalJs<boolean>(`!!document.querySelector('[data-action="photo-mode"]')`)) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      // A real click (the browser grants the lock only after a user gesture), not a script's click().
+      const [x, y] = await page.evalJs<[number, number]>(`(() => {
+        const r = document.querySelector('[data-action="photo-mode"]').getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      })()`);
+      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+      await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(await locked(), "stage", "entering photo mode takes the mouse");
+
+      await key("keyDown", "ShiftLeft", "Shift");
+      await key("keyUp", "ShiftLeft", "Shift");
+      await settle();
+      assert.equal(await locked(), null, "a lone Shift tap gives the cursor back");
+      await key("keyDown", "ShiftLeft", "Shift");
+      await key("keyUp", "ShiftLeft", "Shift");
+      await settle();
+      assert.equal(await locked(), "stage", "and the next one takes the mouse again");
+
+      // Shift held to run, with a walk key in between, is a run and no tap.
+      await key("keyDown", "ShiftLeft", "Shift");
+      await key("keyDown", "KeyW", "w");
+      await key("keyUp", "KeyW", "w");
+      await key("keyUp", "ShiftLeft", "Shift");
+      await settle();
+      assert.equal(await locked(), "stage", "running does not release the mouse");
+
+      await page.evalJs(`document.querySelector('[data-action="photo-exit"]').click()`);
+      await settle();
+      assert.equal(await locked(), null, "leaving photo mode lets go of the mouse");
+
+      // Opened without a mouse (a keyboard's or assistive technology's click has no mouse behind it): the mouse stays free.
+      await page.evalJs(`document.querySelector('[data-action="photo-mode"]').click()`);
+      await settle();
+      assert.equal(await page.evalJs<boolean>(`document.querySelector('#ui').className === 'photo-screen'`), true);
+      assert.equal(await locked(), null, "a click that is no mouse's does not take the mouse");
+      assert.deepEqual(page.errors, []);
+    } finally {
+      await page.close();
+    }
+  });
 });
