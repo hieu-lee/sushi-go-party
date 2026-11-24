@@ -55,7 +55,7 @@ export function buildCounter(scene: THREE.Scene, kit: RestaurantKit): void {
     const p = ringAt((i / 112) * railLen, railOffset);
     pts.push(new THREE.Vector3(p.x, -1.02, p.z));
   }
-  b.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'centripetal'), 160, 0.035, 6, true), K('brass'));
+  b.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'centripetal'), 96, 0.035, 6, true), K('brass'));
   const brackets = Math.round(railLen / 1.6);
   const railArm = new THREE.CylinderGeometry(0.017, 0.022, 0.30, 8).rotateX(Math.PI / 2);
   const ferrule = new THREE.CylinderGeometry(0.041, 0.041, 0.028, 10).rotateX(Math.PI / 2);
@@ -150,10 +150,10 @@ function buildIsland(b: Batch, kit: RestaurantKit): void {
   b.add(new THREE.TorusGeometry(0.203, 0.016, 8, 28).rotateX(Math.PI / 2), K('iron'), tf(3.5, top + 0.017, 0.35));
   for (const angle of [0, Math.PI / 3, -Math.PI / 3]) b.add(rbox(0.39, 0.018, 0.027, 0.007), K('iron'), tf(3.5, top + 0.02, 0.35, 0, angle));
   b.add(kettle, K('iron'), tf(3.5, kettleY, 0.35), { cast: true });
-  const hobnail = new THREE.SphereGeometry(0.01, 6, 4).scale(1, 1, 0.72);
-  for (const [row, [height, radius]] of [[0.07, 0.221], [0.102, 0.237], [0.134, 0.245], [0.166, 0.244], [0.198, 0.231]].entries()) {
-    for (let i = 0; i < 34; i++) {
-      const a = (i + (row % 2) * 0.5) * Math.PI / 17;
+  const hobnail = new THREE.OctahedronGeometry(0.01, 0).scale(1, 1, 0.72);
+  for (const [row, [height, radius]] of [[0.078, 0.225], [0.114, 0.241], [0.15, 0.245], [0.186, 0.236]].entries()) {
+    for (let i = 0; i < 24; i++) {
+      const a = (i + (row % 2) * 0.5) * Math.PI / 12;
       b.add(hobnail, K('iron'), tf(3.5 + radius * Math.sin(a), kettleY + height, 0.35 + radius * Math.cos(a), 0, a));
     }
   }
@@ -171,11 +171,8 @@ function buildIsland(b: Batch, kit: RestaurantKit): void {
     b.add(cup, K(x > 3.6 ? 'celadon' : 'ivory'), tf(x, top + 0.014, z));
   }
   // Neta display cases facing the guests on both long sides.
-  const daikon = kit.own(new THREE.MeshStandardMaterial({
-    color: '#fffaed', roughness: 0.48, transparent: true, opacity: 0.79, depthWrite: false,
-  }));
-  netaCase(b, kit, daikon, 0, 1.45, 0);
-  netaCase(b, kit, daikon, 0, -1.45, Math.PI);
+  netaCase(b, kit, 0, 1.45, 0);
+  netaCase(b, kit, 0, -1.45, Math.PI);
 }
 
 function fishCut(w: number, h: number, d: number): THREE.BufferGeometry {
@@ -245,15 +242,14 @@ function buildPrep(b: Batch, kit: RestaurantKit, y: number): void {
     b.add(slice, K(i < 3 ? 'salmon' : 'tuna'), at(x, 0.115 + i * 0.002, x * x * 0.85, 0.065, 0.23 - i * 0.13, -0.18), { uv: { scale: 0.31, grain: 2 } });
   }
 
-  // Rolled makisu, with a visible spiral of bamboo ends and two cotton bindings.
+  // Rolled makisu: outer ring of bamboo rods around a solid core with two cotton bindings.
   const mat = tf(-0.92, y + 0.08, -0.77, 0, 0.12);
-  const rod = new THREE.CylinderGeometry(0.0085, 0.009, 0.49, 7).rotateZ(Math.PI / 2);
-  const wrap = new THREE.TorusGeometry(0.064, 0.004, 5, 24).rotateY(Math.PI / 2);
-  for (let i = 0; i < 32; i++) {
-    const outer = i < 22;
-    const angle = i * Math.PI * 2 / (outer ? 22 : 10);
-    const r = outer ? 0.055 : 0.029;
-    b.add(rod, K('hinoki'), mat.clone().multiply(tf(0, Math.cos(angle) * r, Math.sin(angle) * r)), { uv: { scale: 0.42, grain: 0 } });
+  const rod = new THREE.CylinderGeometry(0.0095, 0.01, 0.49, 5).rotateZ(Math.PI / 2);
+  const wrap = new THREE.TorusGeometry(0.064, 0.004, 5, 18).rotateY(Math.PI / 2);
+  b.add(new THREE.CylinderGeometry(0.044, 0.044, 0.484, 12).rotateZ(Math.PI / 2), K('cedar'), mat, { uv: { scale: 0.42, grain: 0 } });
+  for (let i = 0; i < 18; i++) {
+    const angle = i * Math.PI * 2 / 18;
+    b.add(rod, K('hinoki'), mat.clone().multiply(tf(0, Math.cos(angle) * 0.055, Math.sin(angle) * 0.055)), { uv: { scale: 0.42, grain: 0 } });
   }
   for (const x of [-0.176, 0.176]) b.add(wrap, K('rice'), mat.clone().multiply(tf(x, 0, 0)));
 
@@ -278,7 +274,7 @@ function buildPrep(b: Batch, kit: RestaurantKit, y: number): void {
 }
 
 /** Refrigerated neta case with eight shallow pockets along its crushed-ice bed. */
-function netaCase(b: Batch, kit: RestaurantKit, daikon: THREE.Material, x: number, z: number, yaw: number): void {
+function netaCase(b: Batch, kit: RestaurantKit, x: number, z: number, yaw: number): void {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const L = 4.3, D = 0.56, H = 0.34, y0 = ISLAND_TOP;
   const frame = tf(x, 0, z, 0, yaw);
@@ -301,14 +297,15 @@ function netaCase(b: Batch, kit: RestaurantKit, daikon: THREE.Material, x: numbe
   }
   const herb = shiso().scale(0.69, 1, 0.54);
   for (const px of [-1.85, -0.84, 0.62, 1.54]) b.add(herb, K('shiso'), at(px, y0 + 0.139, -0.103, 0.31, 0.82));
+  // Lightweight opaque shredded-daikon tufts (replaces 10k+ transparent tubes inside the glass case).
   const strand = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.064, 0.003, -0.017), new THREE.Vector3(-0.034, 0.022, 0.023),
-    new THREE.Vector3(0.009, 0.027, -0.022), new THREE.Vector3(0.053, 0.004, -0.015),
-  ]), 10, 0.0024, 4);
+    new THREE.Vector3(-0.06, 0.004, -0.015), new THREE.Vector3(-0.02, 0.024, 0.02),
+    new THREE.Vector3(0.02, 0.024, -0.018), new THREE.Vector3(0.055, 0.005, -0.012),
+  ]), 5, 0.0036, 3);
   const r = rng(Math.round(z * 10 + 50));
   for (const px of [-1.65, -0.66, 0.69, 1.82]) {
-    for (let i = 0; i < 16; i++) b.add(strand, daikon, at(
-      px + (r() - 0.5) * 0.067, y0 + 0.126 + r() * 0.008, -0.076 + (r() - 0.5) * 0.062, 0, r() * Math.PI, 0, 0.58 + r() * 0.5,
+    for (let i = 0; i < 5; i++) b.add(strand, K('rice'), at(
+      px + (r() - 0.5) * 0.055, y0 + 0.127 + r() * 0.006, -0.076 + (r() - 0.5) * 0.05, 0, r() * Math.PI, 0, 0.72 + r() * 0.38,
     ));
   }
   const shrimp = new THREE.CatmullRomCurve3([
@@ -358,10 +355,10 @@ function netaCase(b: Batch, kit: RestaurantKit, daikon: THREE.Material, x: numbe
   b.add(bowl, K('ivory'), at(1.72, roeY, 0.02));
   const roeBed = lathe([[0, 0.019], [0.058, 0.019], [0.075, 0.038], [0.073, 0.041], [0.042, 0.048], [0, 0.05]], 16);
   b.add(roeBed, K('ikura'), at(1.72, roeY, 0.02));
-  const roe = new THREE.SphereGeometry(0.018, 8, 5);
-  for (let i = 0; i < 22; i++) {
-    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.07;
-    const size = 0.87 + r() * 0.22;
+  const roe = new THREE.SphereGeometry(0.02, 6, 4);
+  for (let i = 0; i < 14; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.068;
+    const size = 0.88 + r() * 0.22;
     b.add(roe, K('ikura'), at(1.72 + Math.cos(a) * d, y0 + 0.164 + (1 - d / 0.07) * 0.022, 0.02 + Math.sin(a) * d, 0, 0, 0, size));
   }
   // Glass: sloped front, top and ends; steel frame.

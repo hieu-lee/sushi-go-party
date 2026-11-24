@@ -111,11 +111,11 @@ function addPassShelf(b: Batch, kit: RestaurantKit, copper: THREE.Material, x: n
   b.add(rbox(0.32, 0.049, 0.085, 0.016), K('hinoki'), tf(pressX - 0.055, shelf + 0.324, pressZ - 0.018), wood);
 
   const railY = shelf - 0.32, railZ = back + 0.205;
-  b.add(new THREE.CylinderGeometry(0.019, 0.019, 1.77, 10).rotateZ(Math.PI / 2), K('steel'), tf(x, railY, railZ));
-  for (const dx of [-0.84, 0.84]) b.add(box(0.048, 0.067, 0.205), K('steelDark'), tf(x + dx, railY, back + 0.105));
-  const hook = new THREE.TorusGeometry(0.035, 0.009, 5, 12).rotateY(Math.PI / 2);
-  const handle = new THREE.CylinderGeometry(0.014, 0.011, 0.37, 8);
-  const ladle = lathe([[0, 0], [0.057, 0.01], [0.092, 0.033], [0.106, 0.064], [0.098, 0.065], [0.082, 0.045], [0.055, 0.02], [0, 0.01]], 20);
+  b.add(new THREE.CylinderGeometry(0.022, 0.022, 1.77, 10).rotateZ(Math.PI / 2), K('steel'), tf(x, railY, railZ));
+  for (const dx of [-0.84, 0.84]) b.add(box(0.05, 0.068, 0.205), K('steelDark'), tf(x + dx, railY, back + 0.105));
+  const hook = new THREE.TorusGeometry(0.036, 0.011, 5, 12).rotateY(Math.PI / 2);
+  const handle = new THREE.CylinderGeometry(0.018, 0.015, 0.37, 8);
+  const ladle = lathe([[0, 0], [0.057, 0.01], [0.092, 0.033], [0.106, 0.064], [0.098, 0.065], [0.082, 0.045], [0.055, 0.02], [0, 0.01]], 18);
   for (const [dx, size, mat] of [[-0.72, 1.0, K('steel')], [-0.38, 0.87, copper]] as const) {
     b.add(hook, mat, tf(x + dx, railY, railZ));
     b.add(handle, mat, tf(x + dx, railY - 0.215, railZ + 0.025, 0, 0, 0, 1, size, 1));
@@ -124,12 +124,33 @@ function addPassShelf(b: Batch, kit: RestaurantKit, copper: THREE.Material, x: n
   const strainerX = x + 0.05, strainerY = railY - 0.52, strainerZ = railZ + 0.027;
   b.add(hook, K('steel'), tf(strainerX, railY, railZ));
   b.add(handle, K('steel'), tf(strainerX, railY - 0.214, strainerZ));
-  b.add(new THREE.TorusGeometry(0.131, 0.012, 6, 22), K('steel'), tf(strainerX, strainerY, strainerZ));
-  for (let i = -2; i <= 2; i++) {
-    const offset = i * 0.038, chord = 2 * Math.sqrt(0.129 ** 2 - offset ** 2);
-    b.add(box(chord, 0.007, 0.007), K('steel'), tf(strainerX, strainerY + offset, strainerZ));
-    b.add(box(0.007, chord, 0.007), K('steel'), tf(strainerX + offset, strainerY, strainerZ - 0.004));
-  }
+  b.add(new THREE.TorusGeometry(0.131, 0.016, 6, 20), K('steel'), tf(strainerX, strainerY, strainerZ));
+  // Mipmapped wire-mesh disc stays clean at seated distance instead of sub-pixel 3D wire boxes breaking up.
+  const meshTex = kit.own(canvasTex(128, 128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w * 0.48, 0, Math.PI * 2);
+    ctx.clip();
+    const fill = ctx.createRadialGradient(w * 0.46, h * 0.42, 4, w / 2, h / 2, w * 0.5);
+    fill.addColorStop(0, 'rgba(130,136,138,0.22)');
+    fill.addColorStop(1, 'rgba(65,70,72,0.42)');
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(58,62,64,0.82)';
+    ctx.lineWidth = 3.2;
+    for (let i = 1; i < 6; i++) {
+      const p = (i / 6) * w;
+      ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(w, p); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, h); ctx.stroke();
+    }
+    ctx.restore();
+  }));
+  meshTex.wrapS = meshTex.wrapT = THREE.ClampToEdgeWrapping;
+  const meshMat = kit.own(new THREE.MeshStandardMaterial({
+    map: meshTex, transparent: true, depthWrite: false, roughness: 0.55, metalness: 0.65,
+  }));
+  b.add(new THREE.CircleGeometry(0.128, 20), meshMat, tf(strainerX, strainerY, strainerZ), { cast: false, receive: false });
 }
 
 function addPrepCounter(b: Batch, kit: RestaurantKit, copper: THREE.Material, x: number, back: number): void {

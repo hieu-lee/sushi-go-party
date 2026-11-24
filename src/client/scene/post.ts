@@ -54,11 +54,11 @@ const MSAA_SAMPLES = 4;
  */
 const MSAA_MAX_PIXELS = 2560 * 1600;
 /**
- * Pixel ratio from which the scene draw is not multisampled: on a hi-DPI screen an aliased step is a fraction of a CSS
- * pixel, and FXAA's result cannot be told from 4x MSAA's at that density, while the multisampled draw costs a sixth of
- * a seated frame more (2646x1575 on an M4 Max, sync-timed frames).
+ * Pixel ratio ceiling for multisampling: Retina screens (capped at 1.75 in scene.ts) still benefit visibly from MSAA on
+ * thin shoji kumiko, lantern ribs and kitchen utensils, while `MSAA_MAX_PIXELS` bounds VRAM and `degrade()` drops MSAA
+ * to FXAA automatically if a GPU cannot keep up.
  */
-const MSAA_MAX_RATIO = 1.5;
+const MSAA_MAX_RATIO = 2.0;
 
 /**
  * The tone-mapping curve on both tiers: three's constant for the renderer (the low tier applies it when drawing to the
@@ -275,7 +275,7 @@ export class PostChain {
    */
   private applySamples(): void {
     const allowed = this.msaaDropped ? 0 : this.msaaSupported;
-    const samples = this.target.width * this.target.height <= MSAA_MAX_PIXELS && this.size[2] < MSAA_MAX_RATIO ? allowed : 0;
+    const samples = this.target.width * this.target.height <= MSAA_MAX_PIXELS && this.size[2] <= MSAA_MAX_RATIO ? allowed : 0;
     this.smooth.enabled = samples === 0;
     // Reallocated on the next draw only if FXAA comes back.
     if (!this.smooth.enabled) this.spare.dispose();

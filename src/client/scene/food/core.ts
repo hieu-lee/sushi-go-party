@@ -412,7 +412,7 @@ const sharedCircle = (): THREE.BufferGeometry => primitive('circle', () => new T
 const sharedArc = (): THREE.BufferGeometry => primitive('arc', () => new THREE.TorusGeometry(1, 0.26, 6, 16, Math.PI));
 
 function sharedGrainGeometry(): THREE.BufferGeometry {
-  grainGeometry ??= new THREE.SphereGeometry(0.5, 6, 4).scale(0.068, 0.03, 0.034);
+  grainGeometry ??= new THREE.SphereGeometry(0.5, 5, 3).scale(0.068, 0.03, 0.034);
   return grainGeometry;
 }
 

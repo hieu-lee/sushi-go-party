@@ -22,6 +22,7 @@ import { buildFrontOfHouse, PAVING_FRACTION } from './front-of-house';
 export interface RoomHandles {
   updateRain: (time: number) => void;
   cullFront: (camera: THREE.Camera) => void;
+  frontGroup: THREE.Group;
   lanterns: THREE.Object3D[];
   norenStrips: THREE.Object3D[];
   /** The beckoning cat's raised paw, pivoting at the shoulder about x. */
@@ -133,6 +134,12 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
     }
   }
   scene.add(frontGroup);
+  const lanterns = buildLanterns(scene, kit);
+  // Cover each lantern's full assembly (tassel, 2.4-unit halo, sway, and cord up to CEILING_Y) so looking up never pops cords.
+  const lanternBounds = lanterns.map((g) => new THREE.Box3(
+    new THREE.Vector3(g.position.x - 1.4, g.position.y - 1.05, g.position.z - 1.4),
+    new THREE.Vector3(g.position.x + 1.4, CEILING_Y + 0.05, g.position.z + 1.4),
+  ));
   const cullProj = new THREE.Matrix4();
   const cullFrustum = new THREE.Frustum();
   const cullFront = (camera: THREE.Camera): void => {
@@ -143,8 +150,11 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
       const box = m.geometry.boundingBox;
       m.visible = box ? cullFrustum.intersectsBox(box) : true;
     }
+    for (let i = 0; i < lanterns.length; i++) {
+      lanterns[i]!.visible = cullFrustum.intersectsBox(lanternBounds[i]!);
+    }
   };
-  return { lanterns: buildLanterns(scene, kit), norenStrips, beckoning, updateRain: exterior.updateRain, cullFront };
+  return { lanterns, norenStrips, beckoning, frontGroup, updateRain: exterior.updateRain, cullFront };
 }
 
 

@@ -28,14 +28,15 @@ export function shoji(b: Batch, kit: RestaurantKit, w: number, h: number, m: THR
     b.add(glass, kit.windowNight.material, at(0, (h / 2 + rail) / 2), { cast: false, receive: false });
   }
   const wood = kit.mat('hinoki'), trim = kit.mat('walnut');
-  for (const x of [-w / 2, w / 2]) b.add(box(0.07, h, 0.07), wood, at(x, 0, 0.023), { uv: { scale: 2.5, grain: 1 } });
-  for (const y of [-h / 2, h / 2]) b.add(box(w + 0.07, 0.075, 0.08), wood, at(0, y, 0.025), { uv: { scale: 2.5, grain: 0 } });
-  for (let i = 1; i < 4; i++) b.add(box(0.026, h - kick, 0.03), wood, at((i / 4 - 0.5) * w, kick / 2, 0.02), { uv: { scale: 2.5, grain: 1 } });
+  for (const x of [-w / 2, w / 2]) b.add(box(0.07, h, 0.055), wood, at(x, 0, 0.02), { uv: { scale: 2.5, grain: 1 } });
+  for (const y of [-h / 2, h / 2]) b.add(box(w + 0.07, 0.075, 0.06), wood, at(0, y, 0.022), { uv: { scale: 2.5, grain: 0 } });
+  // Shallow kumiko muntins (wider face than depth) keep their undersides from aliasing into dark dashes across washi.
+  for (let i = 1; i < 4; i++) b.add(box(0.032, h - kick, 0.015), wood, at((i / 4 - 0.5) * w, kick / 2, 0.012), { uv: { scale: 2.5, grain: 1 } });
   for (let j = 1; j < 7; j++) {
     const y = -h / 2 + kick + j * (h - kick) / 7;
-    b.add(box(w - 0.058, 0.028, 0.032), wood, at(0, y, 0.025), { uv: { scale: 2.5, grain: 0 } });
+    b.add(box(w - 0.058, 0.034, 0.014), wood, at(0, y, 0.016), { uv: { scale: 2.5, grain: 0 } });
   }
-  if (sidelight) b.add(box(w - 0.058, 0.055, 0.042), wood, at(0, rail, 0.03), { uv: { scale: 2.5, grain: 0 } });
+  if (sidelight) b.add(box(w - 0.058, 0.058, 0.032), wood, at(0, rail, 0.022), { uv: { scale: 2.5, grain: 0 } });
   b.add(box(w - 0.075, kick - 0.05, 0.032), kit.mat('boards'), at(0, -h / 2 + kick / 2 + 0.014, 0.024), { uv: { scale: 2.2, grain: 1 } });
   b.add(box(w - 0.065, 0.055, 0.054), wood, at(0, -h / 2 + kick, 0.026), { uv: { scale: 2.5, grain: 0 } });
   b.add(rbox(0.065, 0.15, 0.028, 0.01), trim, at(w / 2 - 0.11, -h / 2 + kick + 0.1, 0.022));
@@ -54,7 +55,7 @@ export function ranma(b: Batch, kit: RestaurantKit, x0: number, x1: number, y0: 
     const cx = -w / 2 + (i + 0.5) * cw;
     for (const sy of [-1, 1]) {
       for (const sx of [-1, 1]) {
-        parts.push(box(diag, 0.014, 0.022).rotateZ(sx * sy * ang).translate(cx + (sx * cw) / 4, (sy * h) / 4, 0));
+        parts.push(box(diag, 0.02, 0.02).rotateZ(sx * sy * ang).translate(cx + (sx * cw) / 4, (sy * h) / 4, 0));
       }
     }
   }
@@ -174,7 +175,7 @@ export function manekiNeko(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: 
   b.add(new THREE.TorusGeometry(0.012, 0.004, 6, 12), K('brass'), at(0, 0.395, -0.128));
   for (const s of [-1, 1]) b.add(ball('red'), glaze, at(s * 0.03, 0.388, -0.13, 0.026, 0.014, 0.01, 0, s * 0.4));
   // Head with ears and nose.
-  const head = nekoRegion(new THREE.SphereGeometry(1, 40, 24), 0, 0.5, 1, 0.5);
+  const head = nekoRegion(new THREE.SphereGeometry(1, 28, 18), 0, 0.5, 1, 0.5);
   b.add(head, glaze, at(0, 0.53, -0.01, 0.2, 0.17, 0.17));
   const ear = nekoSwatch(new THREE.ConeGeometry(0.07, 0.13, 16), 'white');
   const inner = nekoSwatch(new THREE.ConeGeometry(0.048, 0.09, 16), 'pink');
@@ -315,13 +316,13 @@ export function diningTable(b: Batch, kit: RestaurantKit, parts: DiningFurniture
 
 function pineShoot(r: () => number): THREE.BufferGeometry {
   const positions: number[] = [], indices: number[] = [];
-  for (let i = 0; i < 32; i++) {
-    const a = i * Math.PI * 2 / 9 + r() * 0.53;
+  for (let i = 0; i < 18; i++) {
+    const a = i * Math.PI * 2 / 7 + r() * 0.58;
     const dx = Math.cos(a), dz = Math.sin(a);
-    const y = i * 0.003;
-    const reach = 0.084 + r() * 0.106;
-    const rise = 0.021 + r() * 0.085;
-    const width = 0.0065 + r() * 0.007;
+    const y = i * 0.0052;
+    const reach = 0.088 + r() * 0.11;
+    const rise = 0.022 + r() * 0.088;
+    const width = 0.009 + r() * 0.0085;
     const x = reach * dx * 0.36, z = reach * dz * 0.36, shoulder = y + rise * 0.42;
     const base = positions.length / 3;
     positions.push(
@@ -438,7 +439,7 @@ interface ChochinParts {
 }
 
 export function chochinParts(): ChochinParts {
-  const rows = LANTERN_RIBS * 5;
+  const rows = LANTERN_RIBS * 3;
   const profile: THREE.Vector2[] = [];
   for (let i = 0; i <= rows; i++) {
     const t = i / rows;
@@ -446,10 +447,10 @@ export function chochinParts(): ChochinParts {
     const fold = 0.0075 * (1 + Math.cos(Math.PI * 2 * LANTERN_RIBS * t));
     profile.push(new THREE.Vector2(belly - fold, -0.6 + t * 1.2));
   }
-  const body = new THREE.LatheGeometry(profile, 32).rotateY(-Math.PI / 2);
+  const body = new THREE.LatheGeometry(profile, 24).rotateY(-Math.PI / 2);
   const cap = lathe([[0, 0], [0.198, 0], [0.227, 0.014], [0.234, 0.022], [0.234, 0.038], [0.227, 0.046],
     [0.216, 0.054], [0.216, 0.083], [0.206, 0.092], [0.177, 0.104], [0.074, 0.108], [0.055, 0.117],
-    [0.038, 0.139], [0, 0.139]], 24);
+    [0.038, 0.139], [0, 0.139]], 16);
   const cord = new THREE.CylinderGeometry(0.008, 0.008, 1, 4).translate(0, 0.5, 0);
   const lacquer = new THREE.Color('#2b1815'), gilt = new THREE.Color('#d4a158');
   paintGeometry(cap, (_x, y, _z, out) => {
@@ -459,7 +460,7 @@ export function chochinParts(): ChochinParts {
   paintGeometry(cord, (_x, _y, _z, out) => out.copy(lacquer));
 
   const tassel = lathe([[0, 0], [0.047, 0], [0.05, 0.008], [0.043, 0.033], [0.035, 0.076], [0.026, 0.136],
-    [0.025, 0.16], [0.031, 0.168], [0.03, 0.186], [0.021, 0.198], [0.014, 0.22], [0.013, 0.265], [0, 0.265]], 32);
+    [0.025, 0.16], [0.031, 0.168], [0.03, 0.186], [0.021, 0.198], [0.014, 0.22], [0.013, 0.265], [0, 0.265]], 14);
   const strands = tassel.getAttribute('position');
   for (let i = 0; i < strands.count; i++) {
     const x = strands.getX(i), y = strands.getY(i), z = strands.getZ(i);

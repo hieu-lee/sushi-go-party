@@ -161,14 +161,17 @@ export function sudareDraw(ctx: CanvasRenderingContext2D, w: number, h: number):
   ctx.clearRect(0, 0, w, h);
   const r = rng(113);
   for (let y = 0; y < h; y += 8) {
-    const g = ctx.createLinearGradient(0, y, 0, y + 6);
-    g.addColorStop(0, '#e4c58b');
-    g.addColorStop(0.45, r() > 0.5 ? '#b7905a' : '#c4a56b');
-    g.addColorStop(1, '#7c6040');
+    // Soft 0.75px feather at the slat top/bottom so blended slats never shimmer or staircase across mip levels.
+    const g = ctx.createLinearGradient(0, y, 0, y + 6.5);
+    g.addColorStop(0, 'rgba(228,197,139,0.2)');
+    g.addColorStop(0.14, '#e4c58b');
+    g.addColorStop(0.5, r() > 0.5 ? '#b7905a' : '#c4a56b');
+    g.addColorStop(0.88, '#7c6040');
+    g.addColorStop(1, 'rgba(124,96,64,0.2)');
     ctx.fillStyle = g;
-    ctx.fillRect(0, y, w, 6);
+    ctx.fillRect(0, y, w, 6.5);
     ctx.fillStyle = 'rgba(76,55,34,0.16)';
-    for (let i = 0; i < 6; i++) ctx.fillRect(r() * w, y + 1 + r() * 4, 18 + r() * 48, 0.6);
+    for (let i = 0; i < 6; i++) ctx.fillRect(r() * w, y + 1.2 + r() * 3.6, 18 + r() * 48, 0.7);
   }
   for (const x of [w * 0.18, w * 0.5, w * 0.82]) {
     ctx.fillStyle = '#665039';

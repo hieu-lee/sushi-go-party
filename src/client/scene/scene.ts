@@ -190,6 +190,7 @@ export class SushiScene {
   private readonly lanterns: THREE.Object3D[] = [];
   private readonly updateRain: (time: number) => void;
   private readonly cullFront: (camera: THREE.Camera) => void;
+  private readonly frontGroup: THREE.Group;
   private readonly norenStrips: THREE.Object3D[] = [];
   private readonly beckoning: THREE.Object3D[] = [];
 
@@ -260,6 +261,7 @@ export class SushiScene {
     const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
     this.updateRain = room.updateRain;
     this.cullFront = room.cullFront;
+    this.frontGroup = room.frontGroup;
     this.lanterns.push(...room.lanterns);
     this.norenStrips.push(...room.norenStrips);
     this.beckoning.push(...room.beckoning);
@@ -371,7 +373,47 @@ export class SushiScene {
         });
       },
       () => this.compileHeroFade(),
+      () => {
+        this.prewarmDone = true;
+        this.warmTextures(this.frontGroup);
+      },
     ]);
+  }
+
+  private prewarmDone = false;
+
+  private isTextureUploaded(tex: THREE.Texture): boolean {
+    return Boolean((this.renderer.properties.get(tex) as { __webglTexture?: unknown } | undefined)?.__webglTexture);
+  }
+
+  /**
+   * Upload textures on currently-culled meshes (front of house) during idle slots after prewarm completes,
+   * so turning the camera never stalls on synchronous GPU texture upload / mipmap generation.
+   */
+  private warmTextures(root: THREE.Object3D): void {
+    const seen = new Set<THREE.Texture>();
+    const scan = (mat: THREE.Material): void => {
+      for (const val of Object.values(mat)) {
+        if (val instanceof THREE.Texture && val.image && !this.isTextureUploaded(val)) seen.add(val);
+      }
+      if (mat instanceof THREE.ShaderMaterial) {
+        for (const u of Object.values(mat.uniforms)) {
+          if (u?.value instanceof THREE.Texture && u.value.image && !this.isTextureUploaded(u.value)) seen.add(u.value);
+        }
+      }
+    };
+    root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.Sprite)) return;
+      if (Array.isArray(o.material)) o.material.forEach(scan);
+      else if (o.material) scan(o.material);
+    });
+    const jobs: (() => void)[] = [];
+    for (const tex of seen) {
+      jobs.push(() => {
+        if (!this.disposed && tex.image && !this.isTextureUploaded(tex)) this.renderer.initTexture(tex);
+      });
+    }
+    this.whenIdle(jobs);
   }
 
   /* ---------------------------------------------------------------------------------------------
@@ -451,6 +493,7 @@ export class SushiScene {
       this.pendingSeatEmotes.delete(playerId);
       seat.buddy.triggerEmote(emote, this.emoteTexture(emote));
     } else if (this.players.some((p) => p.id === playerId)) {
+      this.emoteTexture(emote);
       this.pendingSeatEmotes.set(playerId, { emote, at: performance.now() });
     } else {
       return;
@@ -861,14 +904,27 @@ export class SushiScene {
   private loadTexture(path: string, onLoad: (t: THREE.Texture) => void): void {
     const url = new URL(path, document.baseURI).href;
     this.textureLoader.load(url, (t) => {
-      if (this.disposed) {
-        t.dispose();
-        return;
-      }
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.anisotropy = 8;
-      onLoad(t);
-      this.requestFrame();
+      const finish = (): void => {
+        if (this.disposed) {
+          t.dispose();
+          return;
+        }
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 8;
+        let disposed = false;
+        t.addEventListener('dispose', () => { disposed = true; });
+        onLoad(t);
+        if (!disposed && this.prewarmDone) {
+          this.whenIdle([() => {
+            if (!this.disposed && !disposed && t.image && !this.isTextureUploaded(t)) this.renderer.initTexture(t);
+          }]);
+        }
+        this.requestFrame();
+      };
+      const img = t.image as HTMLImageElement | undefined;
+      // Decode off the main thread before binding so large culled WebPs (e.g. rainy-street) never stall first camera turn.
+      if (img && typeof img.decode === 'function') void img.decode().catch(() => undefined).then(finish);
+      else finish();
     }, undefined, () => undefined);
   }
 
@@ -2306,6 +2362,7 @@ export class SushiScene {
       t.dome.position.set(0, DOME_Y + ease.out(up) * 0.32 + ease.in(k) * 5.2 + t.hover * 0.06, -ease.inOut(k) * 1.3);
       t.dome.rotation.set(-ease.inOut(k) * 0.55, 0, 0);
       t.dome.visible = k < 0.995;
+      t.content.visible = k > 0.001 || t.hover > 0.001 || (t === own && (this.transferring.size > 0 || this.heldId !== null));
     }
   }
 

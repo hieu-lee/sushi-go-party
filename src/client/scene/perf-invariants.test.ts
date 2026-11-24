@@ -73,7 +73,7 @@ describe("scene performance invariants", () => {
     withMockCanvas(() => {
       const scene = new THREE.Scene();
       const kit = new RestaurantKit();
-      const { cullFront } = buildRoom(scene, kit, () => {});
+      const { cullFront, lanterns } = buildRoom(scene, kit, () => {});
       scene.updateMatrixWorld(true);
 
       const cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 80);
@@ -87,6 +87,14 @@ describe("scene performance invariants", () => {
         if (o instanceof THREE.Mesh && !o.visible) hiddenForward += 1;
       });
       assert.ok(hiddenForward >= 15, `expected >= 15 rear front-of-house meshes culled facing forward, got ${hiddenForward}`);
+      assert.ok(lanterns.slice(9).every((l) => !l.visible), "rear front-of-house lanterns must be culled when facing forward");
+
+      // Looking up at the maximum permitted pitch keeps hanging lanterns whose cords remain onscreen visible.
+      cam.lookAt(0, 0.3, 1.3);
+      cam.rotateX(1.2);
+      cam.updateMatrixWorld();
+      cullFront(cam);
+      assert.ok(lanterns[0]!.visible && lanterns[1]!.visible && lanterns[2]!.visible, "lanterns with visible suspension cords must not be culled when looking upward");
 
       // Turn 180 degrees to face the front wall behind the guests.
       cam.lookAt(0, 2.35, 17);

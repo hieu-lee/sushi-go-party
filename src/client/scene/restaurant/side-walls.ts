@@ -50,12 +50,12 @@ function buildAndon(wall: WallBatch, kit: RestaurantKit, paper: THREE.Material, 
       wall.wood('cedar', [0.023, 0.926, 0.027], [z + sign * 0.242, y, 0.536], 0.004);
     }
     for (const offset of [-0.12, 0, 0.12]) {
-      wall.wood('cedar', [0.018, 0.943, 0.032], [z + offset, y, 0.705], 0.004);
+      wall.wood('cedar', [0.023, 0.943, 0.028], [z + offset, y, 0.705], 0.004);
     }
     for (const height of [-0.27, 0.27]) {
-      wall.wood('cedar', [0.48, 0.021, 0.018], [z, y + height, 0.711], 0.004);
+      wall.wood('cedar', [0.48, 0.024, 0.018], [z, y + height, 0.711], 0.004);
       for (const offset of [-0.244, 0.244]) {
-        wall.wood('cedar', [0.019, 0.021, 0.315], [z + offset, y + height, 0.539], 0.004);
+        wall.wood('cedar', [0.021, 0.024, 0.315], [z + offset, y + height, 0.539], 0.004);
       }
     }
   }

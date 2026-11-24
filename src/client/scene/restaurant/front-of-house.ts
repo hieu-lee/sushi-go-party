@@ -382,10 +382,10 @@ function teaService(
     [0.162, 0.187], [0.121, 0.212], [0.111, 0.21], [0, 0.21]], 28), iron, pot);
   b.add(lathe([[0, 0.213], [0.109, 0.213], [0.109, 0.224], [0.064, 0.245], [0.025, 0.249],
     [0.017, 0.269], [0.028, 0.275], [0.029, 0.285], [0, 0.289]], 20), iron, pot);
-  const stud = new THREE.SphereGeometry(0.008, 6, 4);
+  const stud = new THREE.OctahedronGeometry(0.0085, 0);
   for (const dy of [0.107, 0.137]) {
-    for (let i = 0; i < 22; i++) {
-      const a = (i + (dy > 0.12 ? 0.5 : 0)) * Math.PI / 11;
+    for (let i = 0; i < 18; i++) {
+      const a = (i + (dy > 0.12 ? 0.5 : 0)) * Math.PI / 9;
       b.add(stud, iron, at(0.182 * Math.cos(a), dy, 0.182 * Math.sin(a)));
     }
   }
