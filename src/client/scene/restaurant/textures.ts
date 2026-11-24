@@ -144,14 +144,6 @@ export function washiDraw(ctx: CanvasRenderingContext2D, w: number, h: number): 
   paperFibres(ctx, w, h, 670, 109);
 }
 
-export function sideWindowDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, '#172330');
-  g.addColorStop(1, '#0c131a');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-}
-
 export function brushedDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const r = rng(102);
   for (let y = 0; y < h; y++) {
@@ -386,24 +378,61 @@ export function runnerDraw(ctx: CanvasRenderingContext2D, w: number, h: number):
   ctx.strokeRect(17, 48, w - 34, h - 96);
 }
 
-/** Genkan paving: rounded granite setts in dark mortar. */
+/** Staggered granite flags, with darker damp stone at the lane edge. */
 export function tatakiDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#57524b';
+  ctx.fillStyle = '#302b28';
   ctx.fillRect(0, 0, w, h);
   const r = rng(157);
-  const n = 4, s = w / n;
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const t = 0.82 + r() * 0.26;
-      ctx.fillStyle = `rgb(${Math.round(160 * t)},${Math.round(152 * t)},${Math.round(138 * t)})`;
+  const courses = [
+    { y: 0, bottom: 0.32, joints: [0, 0.23, 0.49, 0.69, 1] },
+    { y: 0.32, bottom: 0.67, joints: [0, 0.15, 0.36, 0.6, 0.85, 1] },
+    { y: 0.67, bottom: 1, joints: [0, 0.28, 0.5, 0.77, 1] },
+  ];
+  const damp = ctx.createLinearGradient(0, h * 0.5, 0, h);
+  damp.addColorStop(0, 'rgba(31,34,43,0)');
+  damp.addColorStop(1, 'rgba(37,41,51,0.36)');
+  const sheen = ctx.createRadialGradient(w * 0.39, h * 0.94, 0, w * 0.39, h * 0.94, h * 0.44);
+  sheen.addColorStop(0, 'rgba(193,181,162,0.37)');
+  sheen.addColorStop(1, 'rgba(193,181,162,0)');
+  const mineral = ['rgba(37,32,31,0.38)', 'rgba(222,210,194,0.29)', 'rgba(174,111,77,0.18)'];
+  for (const course of courses) {
+    for (let i = 1; i < course.joints.length; i++) {
+      const left = course.joints[i - 1]! * w + 1.2, right = course.joints[i]! * w - 1.2;
+      const near = course.y * h + 1.8, far = course.bottom * h - 1.8;
+      const chip = () => 1 + r() * 4;
+      ctx.save();
       ctx.beginPath();
-      ctx.roundRect(i * s + 3 + r() * 3, j * s + 3 + r() * 3, s - 8 - r() * 3, s - 8 - r() * 3, 8 + r() * 10);
-      ctx.fill();
+      ctx.moveTo(left + chip(), near + r() * 2);
+      ctx.lineTo(right - chip() * 2, near);
+      ctx.lineTo(right, near + chip() * 2);
+      ctx.lineTo(right - r() * 2, far - chip());
+      ctx.lineTo(right - chip(), far);
+      ctx.lineTo(left + chip() * 2, far - r() * 2);
+      ctx.lineTo(left, far - chip() * 2);
+      ctx.lineTo(left + r() * 2, near + chip());
+      ctx.closePath();
+      ctx.clip();
+      const tone = 100 + r() * 59;
+      const stone = ctx.createLinearGradient(left, near, right, far);
+      stone.addColorStop(0, `rgb(${tone + 21},${tone + 13},${tone + 7})`);
+      stone.addColorStop(0.4, `rgb(${tone + 5},${tone + 2},${tone - 3})`);
+      stone.addColorStop(1, `rgb(${tone - 10},${tone - 12},${tone - 17})`);
+      ctx.fillStyle = stone;
+      ctx.fillRect(left, near, right - left, far - near);
+      ctx.strokeStyle = 'rgba(231,219,194,0.34)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      for (let j = 0; j < 290; j++) {
+        ctx.fillStyle = mineral[j % mineral.length]!;
+        const size = 0.45 + r() ** 2 * 2.1;
+        ctx.fillRect(left + r() * (right - left), near + r() * (far - near), size, size * (0.4 + r()));
+      }
+      ctx.fillStyle = damp;
+      ctx.fillRect(left, near, right - left, far - near);
+      ctx.fillStyle = sheen;
+      ctx.fillRect(left, near, right - left, far - near);
+      ctx.restore();
     }
-  }
-  for (let i = 0; i < 900; i++) {
-    ctx.fillStyle = r() > 0.5 ? 'rgba(40,36,32,0.25)' : 'rgba(255,250,240,0.18)';
-    ctx.fillRect(r() * w, r() * h, 1.5, 1.5);
   }
 }
 
@@ -475,17 +504,64 @@ export function kanbanDraw(ctx: CanvasRenderingContext2D, w: number, h: number):
   for (const x of [0.17, 0.32, 0.68, 0.83]) brushGlyph(ctx, x * w, h / 2, 64, r, '#ecd6a2');
 }
 
-/** Entrance noren: cream cloth, vermilion crest and an emerald wave hem (three strips share the picture). */
+/** Indigo-dyed linen with a three-petal crest and stitched seigaiha hems. */
 export function norenDraw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#f2e7cf';
-  ctx.fillRect(0, 0, w, h);
-  seigaiha(ctx, 0, h * 0.64, w, h * 0.36, 14, '#2a7262', PALETTE.emerald);
-  ctx.fillStyle = PALETTE.emerald;
-  ctx.fillRect(0, 0, w, 8);
-  ctx.fillStyle = PALETTE.coral;
+  const panelW = w / 3, r = rng(186);
+  const ink = '#dccc9e', borderY = h * 0.73;
+  for (let panel = 0; panel < 3; panel++) {
+    const x = panel * panelW;
+    const cloth = ctx.createLinearGradient(x, 0, x + panelW, 0);
+    cloth.addColorStop(0, '#132c31');
+    cloth.addColorStop(0.2, '#235052');
+    cloth.addColorStop(0.56, '#22464c');
+    cloth.addColorStop(0.84, '#2a5453');
+    cloth.addColorStop(1, '#152e34');
+    ctx.fillStyle = cloth;
+    ctx.fillRect(x, 0, panelW + 1, h);
+    seigaiha(ctx, x, borderY, panelW, h - borderY, 17, '#93a995', '#22444a');
+    ctx.fillStyle = '#142d31';
+    ctx.fillRect(x, 0, panelW, 7);
+    ctx.fillRect(x, h - 5, panelW, 5);
+    ctx.fillStyle = 'rgba(236,212,161,0.64)';
+    ctx.fillRect(x, borderY - 2, panelW, 1.2);
+    for (const y of [4, h - 3]) {
+      for (let dx = 3; dx < panelW - 3; dx += 5) ctx.fillRect(x + dx, y, 2.5, 0.8);
+    }
+    for (const dx of [2, panelW - 3]) {
+      for (let y = 8; y < h - 6; y += 5) ctx.fillRect(x + dx, y, 0.7, 2.5);
+    }
+  }
+  ctx.save();
+  ctx.translate(w / 2, h * 0.402);
+  ctx.fillStyle = ctx.strokeStyle = ink;
+  for (const [radius, width] of [[36.5, 1.1], [32.5, 1.9], [28.9, 0.65]]) {
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 3; i++) {
+    ctx.rotate(Math.PI * 2 / 3);
+    ctx.beginPath();
+    ctx.moveTo(0, -4);
+    ctx.bezierCurveTo(-21, -11, -12, -31, -1, -22);
+    ctx.lineTo(0, -19);
+    ctx.lineTo(1, -22);
+    ctx.bezierCurveTo(12, -31, 21, -11, 0, -4);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(0, 15.8, 1.2, 4.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.beginPath();
-  ctx.arc(w / 2, h * 0.36, 24, 0, Math.PI * 2);
+  ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+  clothWeave(ctx, w, h);
+  for (let i = 0; i < 1900; i++) {
+    ctx.fillStyle = i % 2 ? 'rgba(238,225,193,0.14)' : 'rgba(16,29,32,0.19)';
+    ctx.fillRect(r() * w, r() * h, 0.65 + r() * 2.5, 0.65);
+  }
 }
 
 export const LANTERN_RIBS = 14;

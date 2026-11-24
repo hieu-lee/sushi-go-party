@@ -6,14 +6,16 @@ import * as THREE from 'three';
 import { addLight } from '../post';
 import {
   ALL_LANTERNS, BACK_Z, Batch, box, canvasTex, CEILING_Y, FLOOR_Y, FRONT_Z, lathe, mergeParts, paintGeometry,
-  rbox, rng, smoothstep, tf, type Axis, type BatchOptions,
+  rbox, smoothstep, tf, type Axis, type BatchOptions,
 } from './geometry';
 import { clothWeave, lanternPaperDraw, screenDraw, seigaiha, washiDraw } from './textures';
 import { dripGlaze, GLAZE, lanternPaper, RestaurantKit, type MaterialName } from './kit';
+import { addBackBarCraft, addKoroLid, addScrollWeights, buildKitchen } from './kitchen';
+import { buildSideWalls } from './side-walls';
 import {
-  bamboo, bench, chochinParts, diningFurniture, diningTable, furnitureLeg, ikebana, manekiNeko, menuTags,
-  niwaki, ranma, shoji, umbrellaStand,
+  bamboo, chochinParts, ikebana, ranma, shoji,
 } from './props';
+import { buildFrontOfHouse, PAVING_FRACTION } from './front-of-house';
 
 // Room: walls, joinery, window, alcove, back bar, shelves, doorway, lanterns
 
@@ -35,8 +37,7 @@ const DOOR_X = -9.3, DOOR_W = 2.8, DOOR_H = 6.6;
 
 /** Blender's two cameras share a 48-frame weather atlas: red for the garden, green for the lane. */
 function buildExteriors(kit: RestaurantKit, loadTexture: LoadTexture) {
-  const atlas: { value: THREE.Texture | null } = { value: null };
-  const tile = new THREE.Vector2(0, 5);
+  const { atlas, tile, glassPhase } = kit.rain;
   loadTexture('assets/textures/rain-motion.webp', (texture) => {
     texture.colorSpace = THREE.NoColorSpace;
     texture.format = THREE.RGFormat;
@@ -44,42 +45,19 @@ function buildExteriors(kit: RestaurantKit, loadTexture: LoadTexture) {
     atlas.value = kit.own(texture);
   });
 
-  function pane(path: string, lane: boolean): THREE.ShaderMaterial {
-    const backdrop: { value: THREE.Texture | null } = { value: null };
-    const view = kit.own(new THREE.ShaderMaterial({
-      uniforms: { backdrop, atlas, tile: { value: tile }, lane: { value: Number(lane) } },
-      toneMapped: false,
-      vertexShader: `
-        varying vec2 viewUv;
-        void main() {
-          viewUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: `
-        uniform sampler2D backdrop, atlas;
-        uniform vec2 tile;
-        uniform float lane;
-        varying vec2 viewUv;
-        void main() {
-          vec3 outside = max(texture2D(backdrop, viewUv).rgb, vec3(0.002, 0.004, 0.008));
-          const vec2 inset = 0.5 / vec2(512.0, 256.0);
-          vec2 uv = clamp(viewUv, inset, 1.0 - inset);
-          vec2 rain = texture2D(atlas, (tile + uv) / vec2(8.0, 6.0)).rg;
-          vec3 glint = mix(vec3(0.23, 0.32, 0.40), vec3(0.60, 0.45, 0.28), smoothstep(0.02, 0.3, outside.r - outside.b));
-          gl_FragColor = vec4(mix(outside, glint, mix(rain.r, rain.g, lane) * 0.63), 1.0);
-          #include <colorspace_fragment>
-        }`,
-    }));
+  function pane(path: string, { material, backdrop }: ReturnType<RestaurantKit['rainyPane']>): THREE.ShaderMaterial {
     loadTexture(path, (texture) => { backdrop.value = kit.own(texture); });
-    return view;
+    return material;
   }
 
+  pane('assets/textures/rainy-sidelight.webp', kit.windowNight);
   return {
-    garden: pane('assets/textures/rainy-garden.webp', false),
-    street: pane('assets/textures/rainy-street.webp', true),
+    garden: pane('assets/textures/rainy-garden.webp', kit.rainyPane({ rainChannel: 0 })),
+    street: pane('assets/textures/rainy-street.webp', kit.rainyPane({ rainChannel: 1, pavingFraction: PAVING_FRACTION })),
     updateRain(time: number) {
       const frame = Math.floor(time * 24) % 48;
-      tile.set(frame % 8, 5 - Math.floor(frame / 8));
+      tile.value.set(frame % 8, 5 - Math.floor(frame / 8));
+      glassPhase.value = (time % 8) / 8;
     },
   };
 }
@@ -134,6 +112,7 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   buildBackBar(b, kit);
   buildAlcove(b, kit, loadTexture);
   buildShelves(b, kit);
+  buildSideWalls(b, kit);
   const norenStrips = buildDoorway(scene, b, kit);
   buildScreen(b, kit);
   // No planter in the back-left corner: that part of the room sits behind the DOM wordmark and must stay light.
@@ -259,7 +238,8 @@ function buildBackBar(b: Batch, kit: RestaurantKit): void {
   b.add(flask, K('figure'), tf(-0.14, sakeTop, z + 0.024, 0, 0.48, 0, 1.65));
   for (const [x, zz] of [[-2.64, 0.01], [-2.31, -0.07], [2.35, -0.02], [2.61, 0.09]]) b.add(flask, K('figure'), tf(x, top, z + zz, 0, x, 0, 1.25));
   const cup = lathe([[0, 0], [0.041, 0], [0.048, 0.012], [0.058, 0.03], [0.071, 0.077], [0.069, 0.083], [0.06, 0.082], [0.044, 0.021], [0, 0.02]], 16);
-  for (const x of [0.12, 0.37]) b.add(cup, K('celadon'), tf(x, sakeTop, z + 0.12, 0, 0, 0, 1.18));
+  b.add(cup, K('celadon'), tf(-0.416, sakeTop, z + 0.14, 0, 0, 0, 1.18));
+  addBackBarCraft(b, kit, top, z, sakeTop);
   for (const [x, zz] of [[-1.95, 0.23], [-1.77, 0.17], [1.91, 0.15], [2.09, 0.2]]) b.add(cup, K('celadon'), tf(x, top, z + zz));
   const bowl = lathe([[0, 0], [0.084, 0], [0.099, 0.01], [0.102, 0.026], [0.139, 0.047], [0.172, 0.079], [0.179, 0.104], [0.174, 0.111], [0.164, 0.109], [0.146, 0.078], [0.091, 0.032], [0, 0.029]], 20);
   for (const [x, count, scale, first, second] of [[-1.3, 4, 1.17, 'emerald', 'ivory'], [1.35, 3, 1.27, 'ivory', 'celadon']] as const) {
@@ -312,6 +292,7 @@ function buildAlcove(b: Batch, kit: RestaurantKit, loadTexture: LoadTexture): vo
     b.add(scrollRod, K('lacquerBlack'), tf(cx, scrollY + dy, scrollZ + 0.006));
     for (const dx of [-0.815, 0.815]) b.add(new THREE.CylinderGeometry(0.042, 0.042, 0.03, 10).rotateZ(Math.PI / 2), K('brass'), tf(cx + dx, scrollY + dy, scrollZ + 0.006));
   }
+  addScrollWeights(b, kit, cx, scrollY - 1.52, scrollZ + 0.006);
   const hanging = new THREE.CatmullRomCurve3([
     new THREE.Vector3(cx - 0.61, scrollY + 1.53, scrollZ),
     new THREE.Vector3(cx, scrollY + 1.86, scrollZ - 0.024),
@@ -324,10 +305,8 @@ function buildAlcove(b: Batch, kit: RestaurantKit, loadTexture: LoadTexture): vo
   ikebana(b, kit, cx - 0.64, board + 0.658, z + 0.085, 1.07, 7);
   b.add(rbox(0.46, 0.04, 0.33, 0.012), K('lacquerBlack'), tf(cx + 0.72, board + 0.02, z + 0.08));
   const koro = lathe([[0, 0], [0.091, 0], [0.112, 0.014], [0.117, 0.027], [0.152, 0.056], [0.174, 0.1], [0.16, 0.141], [0.134, 0.15]], 24);
-  const lid = lathe([[0.134, 0], [0.145, 0.006], [0.139, 0.018], [0.111, 0.03], [0.062, 0.038], [0.027, 0.052], [0.033, 0.065], [0, 0.074]], 24);
   b.add(koro, K('celadon'), tf(cx + 0.72, board + 0.04, z + 0.08));
-  b.add(lid, K('celadon'), tf(cx + 0.72, board + 0.19, z + 0.08));
-  b.add(new THREE.TorusGeometry(0.136, 0.005, 4, 24).rotateX(Math.PI / 2), K('brass'), tf(cx + 0.72, board + 0.191, z + 0.08));
+  addKoroLid(b, kit, cx + 0.72, board + 0.19, z + 0.08);
 }
 
 /** Chigaidana display shelves with fitted trays, utensils and stacked ware. */
@@ -403,9 +382,8 @@ function buildShelves(b: Batch, kit: RestaurantKit): void {
 function buildDoorway(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.Object3D[] {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const cx = DOOR_X, z = BACK_Z, mid = FLOOR_Y + DOOR_H / 2;
-  const recess = 1.18;
-  b.add(box(DOOR_W, DOOR_H, 0.1), K('kitchen'), tf(cx, mid, z - recess));
-  b.add(box(DOOR_W, 0.048, recess + 0.23), K('stone'), tf(cx, FLOOR_Y - 0.005, z - recess / 2));
+  const recess = 1.35;
+  buildKitchen(b, kit, { x: cx, z, width: DOOR_W, height: DOOR_H, depth: recess });
   b.add(box(DOOR_W, 0.09, recess + 0.06), K('walnut'), tf(cx, FLOOR_Y + DOOR_H - 0.015, z - recess / 2), { uv: { scale: 2, grain: 0 } });
   for (const s of [-1, 1]) {
     b.add(rbox(0.22, DOOR_H + 0.06, 0.34, 0.02), K('cedar'), tf(cx + s * (DOOR_W / 2 + 0.035), mid, z + 0.094), { uv: { scale: 3, grain: 1 } });
@@ -413,13 +391,6 @@ function buildDoorway(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.O
     b.add(box(0.076, DOOR_H - 0.22, 0.11), K('hinoki'), tf(cx + s * (DOOR_W / 2 - 0.05), mid + 0.065, z + 0.07), { uv: { scale: 2.4, grain: 1 } });
   }
   b.add(rbox(DOOR_W + 0.5, 0.27, 0.34, 0.02), K('cedar'), tf(cx, FLOOR_Y + DOOR_H + 0.08, z + 0.12), { uv: { scale: 3, grain: 0 } });
-  b.add(rbox(DOOR_W + 0.04, 0.09, 0.43, 0.016), K('stone'), tf(cx, FLOOR_Y + 0.045, z + 0.095));
-  b.add(rbox(2.14, 0.1, 0.48, 0.016), K('walnut'), tf(cx - 0.12, FLOOR_Y + 2.26, z - 0.83), { uv: { scale: 2, grain: 0 } });
-  b.add(box(2.04, 2.23, 0.39), K('cedar'), tf(cx - 0.12, FLOOR_Y + 1.115, z - 0.87), { uv: { scale: 2, grain: 1 } });
-  const crock = lathe([[0, 0], [0.1, 0], [0.145, 0.035], [0.16, 0.2], [0.14, 0.25], [0.09, 0.28], [0.09, 0.3], [0.065, 0.3], [0, 0.24]], 16);
-  for (const [x, size] of [[-0.8, 1.13], [-0.43, 0.88], [0.55, 0.94]]) {
-    b.add(crock, K(x < 0 ? 'inkGlaze' : 'celadon'), tf(cx + x, FLOOR_Y + 2.31, z - 0.83, 0, 0, 0, size));
-  }
 
   const tex = canvasTex(512, 256, (ctx, w, h) => {
     ctx.fillStyle = '#29594d';
@@ -454,7 +425,10 @@ function buildDoorway(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.O
     ctx.stroke();
     ctx.setLineDash([]);
   });
-  const cloth = kit.own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, side: THREE.DoubleSide }));
+  const cloth = kit.own(new THREE.MeshStandardMaterial({
+    map: tex, roughness: 0.9, side: THREE.DoubleSide,
+    emissive: '#e9b77b', emissiveMap: tex, emissiveIntensity: 0.16,
+  }));
   kit.own(tex);
   const strips = 4;
   const width = 2.6;
@@ -465,6 +439,7 @@ function buildDoorway(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.O
   g.add(rod);
   for (const x of [-1.42, 1.42]) b.add(rbox(0.09, 0.11, 0.18, 0.015), K('walnut'), tf(cx + x, 4.905, z + 0.29));
   const out: THREE.Object3D[] = [];
+  const ring = new THREE.TorusGeometry(0.05, 0.008, 6, 14).rotateY(Math.PI / 2);
   for (let i = 0; i < strips; i++) {
     const geo = new THREE.PlaneGeometry(width / strips - 0.028, 1.9, 8, 12).translate(0, -0.95, 0);
     const uv = geo.getAttribute('uv');
@@ -478,6 +453,7 @@ function buildDoorway(scene: THREE.Scene, b: Batch, kit: RestaurantKit): THREE.O
     geo.computeVertexNormals();
     const strip = new THREE.Mesh(geo, cloth);
     strip.position.x = -width / 2 + (i + 0.5) * (width / strips);
+    for (const dx of [-0.19, 0.19]) b.add(ring, K('brass'), tf(cx + strip.position.x + dx, g.position.y, g.position.z));
     g.add(strip);
     out.push(strip);
   }
@@ -513,218 +489,6 @@ function buildScreen(b: Batch, kit: RestaurantKit): void {
     }
   }
 }
-
-
-// Front of house: the wall behind the guests, entrance, windows and waiting area
-
-const DOOR_HALF = 1.9;
-/** Front-wall posts; the inner pair frames the entrance, their inner faces on the jambs. */
-const FRONT_POSTS = [-11, -7.6, -(DOOR_HALF + 0.16), DOOR_HALF + 0.16, 7.6, 11];
-/** A door leaf overlaps the middle and its jamb a little, so the pair closes the opening. */
-const LEAF_W = DOOR_HALF + 0.08;
-const DOOR_TOP = FLOOR_Y + 4.2;
-
-/** A front-wall piece facing into the room (-z). */
-const facing = (x: number, y: number, z: number): THREE.Matrix4 => tf(x, y, z, 0, Math.PI);
-
-/** The near strip of the street render lies flat outside the threshold. Its far edge meets the upright panorama. */
-const PAVING_FRACTION = 0.08;
-const LANE_Y = FLOOR_Y + 0.035;
-
-/** All front openings sample the same view across the 16-unit frontage. */
-function streetPane(w: number, h: number, cx: number, cy: number): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(w, h);
-  const p = g.getAttribute('position'), uv = g.getAttribute('uv');
-  for (let i = 0; i < p.count; i++) {
-    const height = (cy + p.getY(i) - LANE_Y) / 8;
-    uv.setXY(i, (8 - cx + p.getX(i)) / 16, PAVING_FRACTION + height * (1 - PAVING_FRACTION));
-  }
-  return g;
-}
-
-/**
- * Front of house behind the guests: the closing wall with a lattice-door entrance onto the night lane, koshi windows,
- * a register with a beckoning cat, a waiting bench, a raised tatami room, tables, menu tags and lanterns. Returns the
- * cat's swinging paw.
- */
-function buildFrontOfHouse(scene: THREE.Scene, b: Batch, kit: RestaurantKit, street: THREE.Material): THREE.Object3D[] {
-  const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const wallH = CEILING_Y - FLOOR_Y, midY = (CEILING_Y + FLOOR_Y) / 2;
-  // The plaster stops at the outer edges of the door jambs and above the lintel: their front faces lie in its plane.
-  const jambX = DOOR_HALF + 0.22, lintelTop = DOOR_TOP + 0.2;
-  const sideW = 13 - jambX, sideX = (13 + jambX) / 2;
-  for (const s of [-1, 1]) {
-    b.add(new THREE.PlaneGeometry(sideW, wallH), K('plaster'), facing(s * sideX, midY, FRONT_Z), { uv: { scale: 5, grain: 0 } });
-    b.add(new THREE.PlaneGeometry(13 - DOOR_HALF - 0.02, 2.5), K('boards'), facing(s * ((13 + DOOR_HALF) / 2 - 0.01), FLOOR_Y + 1.25, FRONT_Z - 0.02), { uv: { scale: 2.4, grain: 1 } });
-    b.add(rbox(13 - DOOR_HALF - 0.1, 0.12, 0.12, 0.02), K('cedar'), tf(s * ((13 + DOOR_HALF) / 2 - 0.05), FLOOR_Y + 2.52, FRONT_Z - 0.08), { uv: { scale: 3, grain: 0 } });
-    // Corner posts, and the side walls' posts and shoji carried on to the front.
-    for (const z of [FRONT_Z - 6, FRONT_Z - 0.16]) b.add(rbox(0.3, wallH, 0.32, 0.03), K('cedar'), tf(s * 12.85, midY, z), { uv: { scale: 3, grain: 1 } });
-    for (const dz of [10, 7.4, 4.6, 2]) shoji(b, kit, 2.45, 3.6, tf(s * 12.93, 2.4, FRONT_Z - dz, 0, -s * Math.PI / 2), true);
-    frontWindow(b, kit, s * 4.83, street);
-  }
-  b.add(new THREE.PlaneGeometry(jambX * 2, CEILING_Y - lintelTop), K('plaster'), facing(0, (CEILING_Y + lintelTop) / 2, FRONT_Z), { uv: { scale: 5, grain: 0 } });
-  // Posts, head rail with wedged joints and kumiko transoms, as on the back wall.
-  for (const x of FRONT_POSTS) b.add(rbox(0.32, wallH, 0.28, 0.03), K('cedar'), tf(x, midY, FRONT_Z - 0.14), { uv: { scale: 3, grain: 1 } });
-  // The rail stops at the corner posts' inner faces: running into them would put its front face in their front plane.
-  b.add(rbox(25.4, 0.26, 0.24, 0.02), K('cedar'), tf(0, 6.15, FRONT_Z - 0.2), { uv: { scale: 3, grain: 0 } });
-  for (const x of FRONT_POSTS) {
-    b.add(rbox(0.12, 0.1, 0.08, 0.01), K('walnut'), tf(x, 6.15, FRONT_Z - 0.36));
-    b.add(rbox(0.36, 0.06, 0.1, 0.01), K('walnut'), tf(x, 6.33, FRONT_Z - 0.3));
-  }
-  b.add(new THREE.PlaneGeometry(26, 1.08), K('shade'), facing(0, 6.82, FRONT_Z - 0.04));
-  for (let i = 0; i < FRONT_POSTS.length - 1; i++) ranma(b, kit, FRONT_POSTS[i] + 0.16, FRONT_POSTS[i + 1] - 0.16, 6.28, 7.02, FRONT_Z - 0.12);
-  buildEntrance(b, kit, street);
-  const paw = buildRegister(scene, b, kit, 3.7, FRONT_Z - 0.65);
-  niwaki(b, kit, 6.65, FRONT_Z - 0.75, 13);
-  umbrellaStand(b, kit, -2.95, FRONT_Z - 0.6);
-  bench(b, kit, -5.1, FRONT_Z - 0.62);
-  buildZashiki(b, kit);
-  const dining = diningFurniture();
-  diningTable(b, kit, dining, -9.4, FRONT_Z - 3.6, 2);
-  for (const x of [-4.9, 4.9]) diningTable(b, kit, dining, x, FRONT_Z - 4.5, 1);
-  bamboo(b, kit, -11.9, FRONT_Z - 1.6);
-  menuTags(b, kit, -10.75, -7.85, 2.45, 3);
-  menuTags(b, kit, 7.85, 10.75, 2.45, 0);
-  return [paw];
-}
-
-/** Entrance: cedar reveals through the wall, lintel and threshold, two koshi doors (one slid open onto the lane), noren and sign. */
-function buildEntrance(b: Batch, kit: RestaurantKit, street: THREE.Material): void {
-  const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const doorH = DOOR_TOP - FLOOR_Y;
-  for (const s of [-1, 1]) b.add(box(0.22, doorH + 0.2, 0.64), K('cedar'), tf(s * (DOOR_HALF + 0.11), FLOOR_Y + (doorH + 0.2) / 2, FRONT_Z + 0.32), { uv: { scale: 3, grain: 1 } });
-  b.add(box(DOOR_HALF * 2, 0.2, 0.64), K('cedar'), tf(0, DOOR_TOP + 0.1, FRONT_Z + 0.32), { uv: { scale: 3, grain: 0 } });
-  b.add(rbox(DOOR_HALF * 2 + 0.6, 0.3, 0.3, 0.02), K('cedar'), tf(0, DOOR_TOP + 0.15, FRONT_Z - 0.15), { uv: { scale: 3, grain: 0 } });
-  b.add(box(DOOR_HALF * 2, 0.06, 0.64), K('walnut'), tf(0, FLOOR_Y + 0.03, FRONT_Z + 0.32), { uv: { scale: 2, grain: 0 } });
-  // The right leaf closed (its edge just inside the jamb), the left one slid open behind the wall.
-  slidingDoor(b, kit, DOOR_HALF + 0.04 - LEAF_W / 2, FRONT_Z + 0.44);
-  slidingDoor(b, kit, -(DOOR_HALF + 0.05), FRONT_Z + 0.22);
-  // The lane beyond: paving through the doorway and the night picture plane.
-  const paving = new THREE.PlaneGeometry(7.4, 1.5);
-  const p = paving.getAttribute('position'), uv = paving.getAttribute('uv');
-  for (let i = 0; i < p.count; i++) uv.setXY(i, (8 - p.getX(i)) / 16, (0.5 - p.getY(i) / 1.5) * PAVING_FRACTION);
-  b.add(paving, street, tf(0, LANE_Y, FRONT_Z + 0.75, -Math.PI / 2), { receive: false });
-  b.add(streetPane(7.4, 6.4, 0, FLOOR_Y + 3.2), street, facing(0, FLOOR_Y + 3.2, FRONT_Z + 1.5), { receive: false });
-  b.add(box(DOOR_HALF * 2 + 0.4, 0.05, 1.7), K('tataki'), tf(0, FLOOR_Y + 0.015, FRONT_Z - 0.85), { uv: { scale: 1.6, grain: 0 } });
-  b.add(rbox(2.0, 0.026, 5.2, 0.012), K('runner'), tf(0, FLOOR_Y + 0.012, FRONT_Z - 4.4));
-  // Noren on a lacquered rod just inside the lintel, its ends set into the door posts (front faces at FRONT_Z - 0.28).
-  const strips = 3, nw = (DOOR_HALF * 2 + 0.2) / strips, len = 1.0;
-  b.add(new THREE.CylinderGeometry(0.035, 0.035, DOOR_HALF * 2 + 0.5, 10).rotateZ(Math.PI / 2), K('lacquerBlack'), tf(0, DOOR_TOP - 0.06, FRONT_Z - 0.27));
-  for (let i = 0; i < strips; i++) {
-    const g = new THREE.PlaneGeometry(nw - 0.05, len, 8, 4).translate(0, -len / 2, 0);
-    const uv = g.getAttribute('uv'), p = g.getAttribute('position');
-    for (let k = 0; k < uv.count; k++) {
-      const u = uv.getX(k), drop = 1 - uv.getY(k);
-      const fold = Math.sin(u * Math.PI * 3 + i * 0.8 + drop);
-      p.setZ(k, smoothstep(0, 0.25, drop) * (0.013 + drop * 0.021) * fold);
-      uv.setX(k, (i + u) / strips);
-    }
-    g.computeVertexNormals();
-    b.add(g, K('norenFront'), facing((nw * strips) / 2 - (i + 0.5) * nw, DOOR_TOP - 0.08, FRONT_Z - 0.288));
-  }
-  const ky = DOOR_TOP + 1.25;
-  b.add(rbox(3.3, 0.95, 0.12, 0.02), K('walnut'), tf(0, ky, FRONT_Z - 0.05));
-  b.add(new THREE.PlaneGeometry(3.1, 0.78), K('kanban'), facing(0, ky, FRONT_Z - 0.114));
-}
-
-/** Koshi door leaf on a track at z: cedar frame and kick board, fine vertical bars open onto the night lane. */
-function slidingDoor(b: Batch, kit: RestaurantKit, x: number, z: number): void {
-  const w = LEAF_W, h = DOOR_TOP - FLOOR_Y - 0.08, y = FLOOR_Y + 0.06 + h / 2;
-  const bars: THREE.BufferGeometry[] = [];
-  for (const s of [-1, 1]) bars.push(box(0.1, h, 0.08).translate(s * (w / 2 - 0.05), 0, 0));
-  bars.push(box(w, 0.1, 0.08).translate(0, h / 2 - 0.05, 0), box(w, 0.9, 0.06).translate(0, -h / 2 + 0.45, 0.01));
-  for (let i = 1; i < 14; i++) bars.push(box(0.03, h - 1, 0.04).translate(-w / 2 + (i * w) / 14, 0.4, 0.04));
-  for (const dy of [0.35, -0.8]) bars.push(box(w - 0.1, 0.04, 0.03).translate(0, dy, 0.03));
-  const merged = mergeParts(bars);
-  if (merged) b.add(merged, kit.mat('cedar'), facing(x, y, z), { uv: { scale: 2, grain: 1 } });
-}
-
-/** Front window onto the night lane: walnut frame and koshi lattice over the street picture. */
-function frontWindow(b: Batch, kit: RestaurantKit, cx: number, street: THREE.Material): void {
-  const w = 4.4, y0 = FLOOR_Y + 2.62, y1 = FLOOR_Y + 6.4, h = y1 - y0, cy = (y0 + y1) / 2;
-  b.add(streetPane(w, h, cx, cy), street, facing(cx, cy, FRONT_Z - 0.02), { receive: false });
-  const wood = kit.mat('walnut');
-  const at = (x: number, y: number, depth: number): THREE.Matrix4 => tf(cx + x, cy + y, FRONT_Z - depth);
-  const stile = rbox(0.26, h + 0.29, 0.22, 0.018);
-  b.add(rbox(w - 0.02, 0.24, 0.22, 0.016), wood, at(0, h / 2 + 0.1, 0.07), { uv: { scale: 2.5, grain: 0 } });
-  b.add(rbox(w + 0.67, 0.14, 0.32, 0.024), kit.mat('cedar'), at(0, -h / 2 - 0.06, 0.145), { uv: { scale: 2.5, grain: 0 } });
-  for (const s of [-1, 1]) b.add(stile, wood, at(s * (w / 2 + 0.12), 0.074, 0.07), { uv: { scale: 2.5, grain: 1 } });
-  const bars = box(0.035, h, 0.05), rail = box(w - 0.02, 0.04, 0.04);
-  for (let i = 1; i < 28; i++) b.add(bars, wood, at(-w / 2 + (i * w) / 28, 0, 0.1), { uv: { scale: 2.5, grain: 1 } });
-  for (const y of [-h / 6, h / 3]) b.add(rail, wood, at(0, y, 0.12), { uv: { scale: 2.5, grain: 0 } });
-}
-
-/** Register counter (choba) by the door: walnut with emerald glazed panels, a beckoning cat, a bowl of candies and a desk bell. */
-function buildRegister(scene: THREE.Scene, b: Batch, kit: RestaurantKit, x: number, z: number): THREE.Object3D {
-  const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const top = FLOOR_Y + 2;
-  b.add(box(2.26, 0.164, 0.82), K('lacquerBlack'), tf(x, FLOOR_Y + 0.082, z + 0.014));
-  b.add(rbox(2.4, 1.756, 0.9, 0.029), K('walnut'), tf(x, FLOOR_Y + 1.042, z), { uv: { scale: 2, grain: 1 } });
-  for (const dx of [-0.58, 0.58]) {
-    b.add(new THREE.PlaneGeometry(1.0, 1.3), K('emerald'), facing(x + dx, FLOOR_Y + 1.05, z - 0.455));
-    for (const fx of [-0.52, 0.52]) b.add(box(0.05, 1.4, 0.03), K('hinoki'), tf(x + dx + fx, FLOOR_Y + 1.05, z - 0.465), { uv: { scale: 1.5, grain: 1 } });
-    // Rails fit between the stiles: overlapping them would leave coplanar faces with crossing grain.
-    for (const fy of [-0.67, 0.67]) b.add(box(0.99, 0.05, 0.03), K('hinoki'), tf(x + dx, FLOOR_Y + 1.05 + fy, z - 0.465), { uv: { scale: 1.5, grain: 0 } });
-  }
-  b.add(rbox(2.6, 0.08, 1.1, 0.025), K('hinoki'), tf(x, top - 0.04, z - 0.04), { uv: { scale: 2, grain: 0 } });
-  b.add(box(2.43, 0.025, 0.98), K('walnut'), tf(x, top - 0.089, z - 0.027), { uv: { scale: 2, grain: 0 } });
-  const paw = manekiNeko(scene, b, kit, x + 0.72, top, z - 0.05);
-  const bowl = lathe([[0, 0], [0.12, 0], [0.14, 0.02], [0.27, 0.13], [0.26, 0.14], [0.12, 0.045], [0, 0.04]], 24);
-  b.add(bowl, K('celadon'), tf(x - 0.6, top, z - 0.1));
-  const candy = new THREE.IcosahedronGeometry(0.045, 1);
-  const colours: MaterialName[] = ['coral', 'ivory', 'emerald', 'ochre'];
-  const r = rng(181);
-  for (let i = 0; i < 14; i++) {
-    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.16;
-    b.add(candy, K(colours[i % colours.length]), tf(x - 0.6 + Math.cos(a) * d, top + 0.08 + (0.16 - d) * 0.3 + r() * 0.03, z - 0.1 + Math.sin(a) * d));
-  }
-  const bell = lathe([[0, 0], [0.09, 0], [0.09, 0.012], [0.07, 0.05], [0.03, 0.08], [0.014, 0.1], [0, 0.1]], 20);
-  b.add(bell, K('brass'), tf(x + 0.05, top, z - 0.3));
-  return paw;
-}
-
-
-/** Raised tatami room (zashiki) in the left front corner: platform, low table, cushions, a step stone and slippers. */
-function buildZashiki(b: Batch, kit: RestaurantKit): void {
-  const K = (n: MaterialName): THREE.Material => kit.mat(n);
-  const x0 = 7.95, x1 = 12.9, z0 = FRONT_Z - 5.6, z1 = FRONT_Z - 0.1, top = FLOOR_Y + 0.8;
-  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-  b.add(box(x1 - x0, 0.72, z1 - z0), K('cedar'), tf(cx, FLOOR_Y + 0.36, cz), { uv: { scale: 3, grain: 0 } });
-  const deckW = x1 - x0 - 0.12, deckD = z1 - z0 - 0.12;
-  const deckThickness = 0.076, deckTop = top - 0.004;
-  b.add(box(deckW, deckThickness, deckD), K('walnut'), tf(cx + 0.06, deckTop - deckThickness / 2, cz + 0.06), { uv: { scale: 3, grain: 0 } });
-  const matW = deckW / 3, matD = deckD / 2;
-  const matThickness = top - deckTop + 0.002;
-  const mat = box(matW - 0.007, matThickness, matD - 0.007);
-  for (const c of [-1, 0, 1]) {
-    for (const r of [-0.5, 0.5]) b.add(mat, K('tatami'), tf(cx + 0.06 + c * matW, top - matThickness / 2, cz + 0.06 + r * matD, 0, r > 0 ? Math.PI : 0));
-  }
-  b.add(rbox(x1 - x0 + 0.06, 0.16, 0.16, 0.02), K('walnut'), tf(cx - 0.03, top - 0.06, z0 + 0.05), { uv: { scale: 3, grain: 0 } });
-  // The side trim butts against the front trim instead of overlapping its top face.
-  const sideZ0 = z0 + 0.13;
-  b.add(rbox(0.16, 0.16, z1 - sideZ0, 0.02), K('walnut'), tf(x0 + 0.05, top - 0.06, (sideZ0 + z1) / 2), { uv: { scale: 3, grain: 2 } });
-  const tx = cx + 0.1, tz = cz;
-  b.add(rbox(2.4, 0.09, 1.3, 0.03), K('lacquerBlack'), tf(tx, top + 0.62, tz));
-  b.add(rbox(2.27, 0.105, 1.17, 0.018), K('walnut'), tf(tx, top + 0.535, tz), { uv: { scale: 2, grain: 0 } });
-  const leg = furnitureLeg(0.49, 0.13), cushion = rbox(1.0, 0.16, 1.0, 0.072);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    b.add(leg, K('lacquerBlack'), tf(tx + sx * 0.95, top + 0.245, tz + sz * 0.45));
-    b.add(cushion, K('cushion'), tf(tx + sx * 0.6, top + 0.078, tz + sz * 1.15, 0, sx * sz * 0.05), { uv: { scale: 0.86, grain: 0 } });
-  }
-  const surface = top + 0.665;
-  b.add(kit.tokkuri().clone(), K('figure'), tf(tx + 0.25, surface, tz - 0.1, 0, 0.6, 0, 1.2));
-  const cup = lathe([[0, 0], [0.035, 0], [0.04, 0.01], [0.055, 0.06], [0.05, 0.062], [0.035, 0.02], [0, 0.018]], 16);
-  for (const [dx, dz] of [[-0.35, 0.3], [-0.2, -0.32], [0.65, 0.28]] as const) b.add(cup, K('celadon'), tf(tx + dx, surface, tz + dz));
-  b.add(lathe([[0, 0], [0.2, 0], [0.24, 0.02], [0.26, 0.04], [0, 0.035]], 20), K('coral'), tf(tx - 0.55, surface, tz));
-  b.add(rbox(1.3, 0.36, 0.75, 0.1), K('stone'), tf(tx, FLOOR_Y + 0.18, z0 - 0.48));
-  const sole = rbox(0.19, 0.036, 0.46, 0.015), upper = rbox(0.178, 0.078, 0.235, 0.035);
-  for (const s of [-1, 1]) {
-    const at = tf(tx + s * 0.15, FLOOR_Y + 0.36, z0 - 0.5, 0, s * 0.1);
-    b.add(sole, K('straw'), at.clone().multiply(tf(0, 0.018, 0)));
-    b.add(upper, K('lacquerRed'), at.multiply(tf(0, 0.068, 0.07)));
-  }
-}
-
 
 /** Emissive gain of lantern paper (linear HDR): the brightest thing in the room, the ivory paper blooms. */
 const LANTERN_GLOW = 1.6;

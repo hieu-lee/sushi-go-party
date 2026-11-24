@@ -24,7 +24,7 @@ import { createRenderer, halfFloatTargets, keepSharp, pickQuality, PostChain, TO
 import { sfx } from '../audio/sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
-  COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, createEnvironment, nightFill, PALETTE, PERIMETER, PLATTER_WELL_Y,
+  COUNTER_INNER, COUNTER_OUTER, COUNTER_Y, createAtmosphere, createEnvironment, nightFill, PALETTE, PERIMETER, PLATTER_WELL_Y,
   recomputeLatheNormals, RestaurantKit,
 } from './restaurant';
 import {
@@ -66,6 +66,7 @@ export class SushiScene {
   private readonly reducedMotion: MediaQueryList;
   private readonly hidden = new THREE.MeshBasicMaterial({ visible: false });
   private readonly kit = new RestaurantKit();
+  private readonly atmosphere: ReturnType<typeof createAtmosphere>;
   private readonly props = new TablePropKit(this.kit, this.hidden);
   private readonly gripSolver = new GripSolver();
   private readonly pointerInput: ScenePointer;
@@ -265,6 +266,8 @@ export class SushiScene {
     this.fx = new FoodFx(this.scene, this.camera);
     this.buildCounterAndBelt();
     this.buildOwnSeat();
+    this.atmosphere = createAtmosphere(this.scene, this.kit, this.ownProps.tea);
+    this.disposers.push(this.atmosphere.dispose);
     this.buildHero();
     this.rebuildTrays(6);
     this.buildDecor();
@@ -720,6 +723,7 @@ export class SushiScene {
     this.updateChopsticks(settle);
     this.fx.update(dt);
     this.updateAmbient(settle, motion);
+    this.atmosphere.update(this.time, motion);
     this.buddiesMoving = false;
     for (const seat of this.seats.values()) {
       this.applyBuddyLook(seat);

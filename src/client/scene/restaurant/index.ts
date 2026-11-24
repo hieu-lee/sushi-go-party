@@ -10,3 +10,4 @@ export { PLATTER_WELL_Y, RestaurantKit } from './kit';
 export { buildLighting, createEnvironment, nightFill } from './lighting';
 export { buildRoom, type LoadTexture, type RoomHandles } from './room';
 export { addCaddy, addGarnish, addHotWaterTap, addOshibori, buildCounter } from './counter';
+export { createAtmosphere } from './atmosphere';

@@ -8,7 +8,7 @@ import {
 } from './geometry';
 import {
   brushedDraw, cushionDraw, fishDraw, floorDraw, fudaDraw, iceDraw, kanbanDraw, labelDraw,
-  lemonDraw, nekoDraw, norenDraw, plasterDraw, runnerDraw, shisoDraw, sideWindowDraw, strawDraw,
+  lemonDraw, nekoDraw, norenDraw, plasterDraw, runnerDraw, shisoDraw, strawDraw,
   sudareDraw, tamagoDraw, tatakiDraw, tatamiDraw, towelDraw, washiDraw, woodGrain,
 } from './textures';
 
@@ -192,8 +192,6 @@ const MATERIALS = {
   rubber: () => new THREE.MeshStandardMaterial({ color: '#2b2826', roughness: 0.8 }),
   slat: () => new THREE.MeshStandardMaterial({ color: '#d9d6cb', roughness: 0.46, metalness: 0.2 }),
   washi: () => new THREE.MeshStandardMaterial({ map: canvasTex(256, 256, washiDraw), color: '#f2e9d6', roughness: 0.94 }),
-  kitchen: () => new THREE.MeshStandardMaterial({ color: '#2e241b', roughness: 0.98 }),
-  windowNight: () => new THREE.MeshBasicMaterial({ map: canvasTex(1, 16, sideWindowDraw), fog: false }),
   shade: () => new THREE.MeshStandardMaterial({ color: '#24170f', roughness: 1 }),
   stone: () => new THREE.MeshStandardMaterial({ color: '#97958c', roughness: 0.9, vertexColors: true }),
   bamboo: () => new THREE.MeshStandardMaterial({ roughness: 0.52, vertexColors: true }),
@@ -258,6 +256,71 @@ export class RestaurantKit {
   private readonly geometries = new Map<CacheKey, THREE.BufferGeometry>();
   private readonly platters = new Map<string, THREE.BufferGeometry>();
   private readonly extras = new Set<{ dispose(): void }>();
+
+  readonly rain = {
+    atlas: new THREE.Uniform<THREE.Texture | null>(null),
+    tile: new THREE.Uniform(new THREE.Vector2(0, 5)),
+    glassPhase: new THREE.Uniform(0),
+  };
+  readonly windowNight = this.rainyPane({ rainChannel: 0.35, rainOpacity: 0.20 });
+
+  rainyPane({ rainChannel, rainOpacity = 0.63, pavingFraction = 0 }: {
+    rainChannel: number;
+    rainOpacity?: number;
+    pavingFraction?: number;
+  }) {
+    const backdrop = new THREE.Uniform<THREE.Texture | null>(null);
+    const material = this.own(new THREE.ShaderMaterial({
+      uniforms: {
+        ...this.rain,
+        backdrop,
+        rainChannel: new THREE.Uniform(rainChannel),
+        rainOpacity: new THREE.Uniform(rainOpacity),
+        pavingFraction: new THREE.Uniform(pavingFraction),
+      },
+      toneMapped: false,
+      vertexShader: `
+        varying vec2 viewUv;
+        void main() {
+          viewUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform sampler2D backdrop, atlas;
+        uniform vec2 tile;
+        uniform float rainChannel, rainOpacity, glassPhase, pavingFraction;
+        varying vec2 viewUv;
+        void main() {
+          vec3 outside = max(texture2D(backdrop, viewUv).rgb, vec3(0.002, 0.004, 0.008));
+          const vec2 inset = 0.5 / vec2(512.0, 256.0);
+          vec2 atlasUv = (tile + clamp(viewUv, inset, 1.0 - inset)) / vec2(8.0, 6.0);
+          vec2 rain = texture2D(atlas, atlasUv).rg;
+          float warmth = smoothstep(0.02, 0.3, outside.r - outside.b);
+          vec3 glint = mix(vec3(0.23, 0.32, 0.40), vec3(0.60, 0.45, 0.28), warmth);
+          vec3 view = mix(outside, glint, mix(rain.r, rain.g, rainChannel) * rainOpacity);
+
+          // Stagger the short trails and let their brighter beads slip down the glass.
+          float column = viewUv.x * 39.0 + viewUv.y * 0.16;
+          float seed = fract((floor(column) + 0.5) * 0.618034);
+          float x = fract(column) - mix(0.24, 0.76, seed);
+          float y = fract(viewUv.y * 3.0 + glassPhase + seed * 7.0);
+          float length = mix(0.13, 0.43, fract(seed * 9.2));
+          float trail = smoothstep(0.02, 0.08, y) * (1.0 - smoothstep(0.08, length, y));
+          float bead = 1.0 - smoothstep(0.02, 0.12, abs(y - 0.075) * 2.3 + abs(x));
+          float streak = (1.0 - smoothstep(0.018, 0.085, abs(x))) * trail;
+          float edge = 1.0 - smoothstep(0.0, 0.28, min(viewUv.x, 1.0 - viewUv.x));
+          float reflection = edge * smoothstep(0.26, 0.93, viewUv.y)
+            + 0.45 * smoothstep(0.83, 1.0, viewUv.y);
+          // The street material also covers the paving outside the threshold.
+          float glass = smoothstep(pavingFraction, pavingFraction + 0.14, viewUv.y);
+          view += glass * (glint * (0.048 * streak + 0.063 * bead) * step(0.37, seed)
+            + vec3(0.024, 0.010, 0.003) * reflection);
+          gl_FragColor = vec4(view, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    return { material, backdrop };
+  }
 
   mat(name: MaterialName): THREE.Material {
     let m = this.materials.get(name);

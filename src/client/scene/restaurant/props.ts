@@ -14,7 +14,19 @@ export function shoji(b: Batch, kit: RestaurantKit, w: number, h: number, m: THR
   const rail = h * 0.31, kick = 0.54;
   const paperTop = sidelight ? rail : h / 2;
   b.add(new THREE.PlaneGeometry(w, h / 2 + paperTop), kit.mat('washi'), at(0, (paperTop - h / 2) / 2), { cast: false });
-  if (sidelight) b.add(new THREE.PlaneGeometry(w, h / 2 - rail), kit.mat('windowNight'), at(0, (h / 2 + rail) / 2), { cast: false });
+  if (sidelight) {
+    const glass = new THREE.PlaneGeometry(w, h / 2 - rail);
+    const uv = glass.getAttribute('uv');
+    const span = Math.min(1, w / ((h / 2 - rail) * 5));
+    const z = m.elements[14] ?? 0;
+    const offset = (1 - span) * (0.5 + 0.5 * Math.sin(z * 2.1));
+    const reverse = (m.elements[8] ?? 0) > 0;
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i);
+      uv.setX(i, offset + span * (reverse ? 1 - u : u));
+    }
+    b.add(glass, kit.windowNight.material, at(0, (h / 2 + rail) / 2), { cast: false, receive: false });
+  }
   const wood = kit.mat('hinoki'), trim = kit.mat('walnut');
   for (const x of [-w / 2, w / 2]) b.add(box(0.07, h, 0.07), wood, at(x, 0, 0.023), { uv: { scale: 2.5, grain: 1 } });
   for (const y of [-h / 2, h / 2]) b.add(box(w + 0.07, 0.075, 0.08), wood, at(0, y, 0.025), { uv: { scale: 2.5, grain: 0 } });
@@ -274,7 +286,7 @@ function chair(b: Batch, kit: RestaurantKit, parts: DiningFurniture, x: number, 
 }
 
 /** Hinoki table with a place setting at each chair. */
-export function diningTable(b: Batch, kit: RestaurantKit, parts: DiningFurniture, x: number, z: number, cols: 1 | 2): void {
+export function diningTable(b: Batch, kit: RestaurantKit, parts: DiningFurniture, x: number, z: number, cols: 1 | 2): number {
   const K = (n: MaterialName): THREE.Material => kit.mat(n);
   const top = FLOOR_Y + 1.45, w = cols === 2 ? 2.5 : 1.5, lx = w / 2 - 0.16, lz = 0.535;
   b.add(rbox(w, 0.102, 1.4, 0.04), K('hinoki'), tf(x, top - 0.051, z), { uv: { scale: 2, grain: 0 } });
@@ -297,6 +309,7 @@ export function diningTable(b: Batch, kit: RestaurantKit, parts: DiningFurniture
   const trayY = top + parts.trayHeight / 2;
   b.add(parts.tray, K('lacquerBlack'), tf(x, trayY, z));
   b.add(parts.server, K('inkGlaze'), tf(x, trayY + parts.trayHeight / 2 - 0.001, z));
+  return top;
 }
 
 
