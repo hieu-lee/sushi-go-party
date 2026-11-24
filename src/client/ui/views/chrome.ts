@@ -55,6 +55,11 @@ export function musicToggle(
   });
 }
 
+/** Landing only: look around the restaurant on foot before sitting down. */
+function photoButton(): string {
+  return button({ action: "photo-mode", label: "Photo mode", cls: "round-button tip", body: icon("camera") });
+}
+
 function fullscreenToggle(): string {
   if (!canFullscreen) return "";
   const on = document.fullscreenElement !== null;
@@ -102,7 +107,8 @@ export function topbar(
   left: string,
   inTable: boolean,
   voiceState: Readonly<VoiceState>,
-  opts: Partial<MoreMenuOptions> = {},
+  /** `photo` (landing only): the 3D restaurant is there to walk around in (no WebGL, no photo mode). */
+  opts: Partial<MoreMenuOptions> & { photo?: boolean } = {},
 ): string {
   const menu = inTable
     ? button({
@@ -117,6 +123,9 @@ export function topbar(
         cls: "round-button menu-button",
         body: `${icon("menu")}<span>MENU</span>`,
       });
-  // `with-fullscreen`: a fourth button, which the landing header makes room for at its narrowest (see styles/landing.css).
-  return `<header class="topbar${canFullscreen ? " with-fullscreen" : ""}">${left}<div class="top-actions">${inTable ? "" : `${soundToggle("round-button tip")}${musicToggle("round-button tip")}`}${fullscreenToggle()}${menu}${inTable ? `${emoteButton(opts.isSeated ?? false)}${micButton(voiceState)}${moreMenu(voiceState, { moreOpen: opts.moreOpen ?? false, canEnd: opts.canEnd ?? false, isSeated: opts.isSeated ?? false })}` : ""}</div></header>`;
+  const photo = !inTable && (opts.photo ?? false);
+  // A fourth button (photo mode, or full screen) and a fifth (both) crowd the wordmark at the narrowest widths.
+  const extra = !inTable && (photo || canFullscreen);
+  const five = photo && canFullscreen;
+  return `<header class="topbar${extra ? " with-extra" : ""}${five ? " with-five" : ""}">${left}<div class="top-actions">${inTable ? "" : `${soundToggle("round-button tip")}${musicToggle("round-button tip")}${photo ? photoButton() : ""}`}${fullscreenToggle()}${menu}${inTable ? `${emoteButton(opts.isSeated ?? false)}${micButton(voiceState)}${moreMenu(voiceState, { moreOpen: opts.moreOpen ?? false, canEnd: opts.canEnd ?? false, isSeated: opts.isSeated ?? false })}` : ""}</div></header>`;
 }

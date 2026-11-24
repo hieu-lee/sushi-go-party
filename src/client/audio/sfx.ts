@@ -16,7 +16,7 @@ export type SfxName =
   | 'reveal' | 'ding' | 'ready'
   | 'chopsticks' | 'spoon' | 'menu' | 'takeout' | 'specialOrder' | 'miso' | 'uramaki'
   | 'penalty' | 'tally' | 'dessertTally' | 'swoosh' | 'scoreOpen'
-  | 'gong' | 'fanfare' | 'join' | 'leave' | 'copied' | 'error'
+  | 'gong' | 'fanfare' | 'join' | 'leave' | 'copied' | 'error' | 'shutter'
   | 'micOn' | 'micOff' | 'voiceOn' | 'voiceOff' | 'offline' | 'online'
   | 'emoteSmug' | 'emoteRage' | 'emoteCry' | 'emoteLaugh' | 'emoteShock';
 
@@ -333,6 +333,12 @@ const RECIPES: Readonly<Record<SfxName, Recipe>> = {
   copied: (v) => {
     v.knock(800, 0.16);
     v.bell(1760, 0.1, 0.5, 0.05);
+  },
+  // A camera shutter: two quick mechanical clicks, the curtains opening and closing.
+  shutter: (v) => {
+    v.knock(1500, 0.14);
+    v.noise({ dur: 0.05, gain: 0.07, filter: 'highpass', f: 3500, to: 1800 });
+    v.knock(1000, 0.1, 0.07);
   },
   error: (v) => {
     v.tone({ f: 220, dur: 0.11, gain: 0.12, type: 'square', attack: 0.004 });

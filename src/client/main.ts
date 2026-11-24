@@ -15,6 +15,7 @@ import { FeedbackController, errorMessage } from "./ui/feedback";
 import { choiceIdentity, reconcileGameState } from "./ui/game-view";
 import { LandingOverlayWatcher, MenuHeaderWatcher } from "./ui/layout-watchers";
 import { LookController, typing, unmodified } from "./ui/look-controller";
+import { PhotoController } from "./ui/photo-controller";
 import {
   DomPatcher,
   FocusRestorer,
@@ -33,6 +34,7 @@ import { activeDialog, dialogCue, dialogRegion, type DialogId } from "./ui/views
 import { gameScreen } from "./ui/views/game";
 import { JOIN_DIVIDER, landing } from "./ui/views/landing";
 import { lobby } from "./ui/views/lobby";
+import { photoHud } from "./ui/views/photo";
 
 /* ------------------------------------------------------------------------------------------------
  * Mount & controllers
@@ -145,7 +147,16 @@ const actions = new ActionController({
   feedback,
   look,
   onToggleEmotes: () => emotes.toggleFromButton(),
+  onPhotoShutter: () => void photo.shoot(),
   render: () => render(),
+});
+
+const photo = new PhotoController({
+  stageEl,
+  uiEl,
+  feedback,
+  getScene: () => scene,
+  exit: () => actions.exitPhoto(),
 });
 
 try {
@@ -352,6 +363,10 @@ function render(): void {
     fx.clear();
   }
 
+  // A table (an invite resumed, or a seat reclaimed) ends the walk: the lobby takes the camera back.
+  if (room) ui.photoMode = false;
+  // (Without the 3D scene there is nothing to walk around in.)
+  const photoMode = ui.photoMode && scene !== null;
   if (ui.customOpen && !(room && !game && room.hostId === room.selfId)) ui.customOpen = false;
   const dialog = activeDialog(room, ui, actions.leavingTable);
   if (dialog) ui.moreOpen = false;
@@ -370,8 +385,11 @@ function render(): void {
 
   let screen: Region[];
   let screenClass: string;
-  if (!room) {
-    screen = [region(topbar(brand, false, voiceState)), region(landing(ui, state, connection.lastRoomCode()))];
+  if (photoMode) {
+    screen = [region(photoHud())];
+    screenClass = "photo-screen";
+  } else if (!room) {
+    screen = [region(topbar(brand, false, voiceState, { photo: scene !== null })), region(landing(ui, state, connection.lastRoomCode()))];
     screenClass = "landing-screen";
   } else if (!game) {
     screen = [
@@ -466,7 +484,9 @@ function render(): void {
   }
   lastDialog = dialog;
 
-  landingOverlayWatcher.watch(!room);
+  // The landing panels leave the picture in photo mode: the table is framed for the whole screen.
+  landingOverlayWatcher.watch(!room && !photoMode);
+  photo.sync(photoMode);
   syncScene(room, game, dialog !== null);
   look.syncLook(game, dialog !== null || emotes.isWheelOpen);
   look.syncShiftBlocked();
@@ -761,6 +781,7 @@ window.addEventListener("pagehide", () => {
   menuHeaderWatcher.dispose();
   landingOverlayWatcher.dispose();
   look.dispose();
+  photo.dispose();
   emotes.dispose();
   actions.dispose();
   feedback.dispose();

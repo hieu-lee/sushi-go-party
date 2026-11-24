@@ -42,6 +42,8 @@ export interface UiState {
   menuOpen: boolean;
   menuClosing: boolean;
   moreOpen: boolean;
+  /** Photo mode on the landing screen: the form gives way to a walk around the restaurant. */
+  photoMode: boolean;
   inspectedPlayer: string | null;
   customOpen: boolean;
   customDraft: Menu;
@@ -143,6 +145,7 @@ export function createUiState(): UiState {
     menuOpen: false,
     menuClosing: false,
     moreOpen: false,
+    photoMode: false,
     inspectedPlayer: null,
     customOpen: false,
     customDraft: structuredClone(DEFAULT_MENU),

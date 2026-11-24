@@ -56,6 +56,7 @@ export const SOUND_OWNED: ReadonlySet<ActionName> = new Set<ActionName>([
   "voice-allow",
   "copy-link",
   "fullscreen",
+  "photo-shutter",
   "toggle-sound",
   "toggle-music",
   "inspect-plate",
@@ -91,6 +92,8 @@ interface ActionControllerDeps {
   feedback: FeedbackController;
   look: LookController;
   onToggleEmotes?: () => void;
+  /** The shutter was pressed in photo mode. */
+  onPhotoShutter: () => void;
   render: () => void;
 }
 
@@ -196,6 +199,16 @@ export class ActionController {
       },
       start: () => void this.run(() => this.deps.connection.start()),
       fullscreen: () => this.toggleFullscreen(),
+      "photo-mode": () => {
+        this.deps.ui.photoMode = true;
+        this.deps.render();
+        this.deps.feedback.announce(
+          "Photo mode. Walk with W, A, S and D or the arrow keys, drag to look around, Space takes a photo, Escape leaves.",
+        );
+        this.deps.uiEl.querySelector<HTMLElement>('[data-action="photo-shutter"]')?.focus({ preventScroll: true });
+      },
+      "photo-exit": () => this.exitPhoto(),
+      "photo-shutter": () => this.deps.onPhotoShutter(),
       "toggle-sound": () => {
         sfx.setMuted(!sfx.muted);
         this.deps.feedback.announce(
@@ -718,6 +731,14 @@ export class ActionController {
 
   confirmed(done: Promise<boolean>): Promise<boolean> {
     return this.cueIfStillPlaying(done, "confirm");
+  }
+
+  /** Back from photo mode to the landing form, focus on the button that opened it. */
+  exitPhoto(): void {
+    if (!this.deps.ui.photoMode) return;
+    this.deps.ui.photoMode = false;
+    this.deps.render();
+    this.deps.uiEl.querySelector<HTMLElement>('[data-action="photo-mode"]')?.focus({ preventScroll: true });
   }
 
   /** Enter or leave full screen. A table being looked around keeps the mouse locked across the switch. */

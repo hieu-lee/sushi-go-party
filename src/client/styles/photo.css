@@ -1,0 +1,144 @@
+/* Photo mode (the landing's walk around the restaurant): the room fills the screen, with only a way out, the shutter
+   and, on touch screens, a walking pad over it. */
+#stage:has(~ #ui.photo-screen) canvas {
+  cursor: grab;
+}
+#stage.dragging:has(~ #ui.photo-screen) canvas {
+  cursor: grabbing;
+}
+.photo-hud {
+  position: absolute;
+  inset: 0;
+}
+.photo-exit {
+  position: absolute;
+  top: max(24px, env(safe-area-inset-top));
+  left: max(24px, env(safe-area-inset-left));
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 20px 0 15px;
+  border: 1px solid #173d3528;
+  border-radius: 24px;
+  background: #fff9ebdf;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  backdrop-filter: blur(6px);
+}
+.photo-exit:hover {
+  background: white;
+}
+.photo-shutter {
+  position: absolute;
+  /* Centred without a transform: the global :active rule sets one, which would move the button off the pointer. */
+  left: calc(50% - 38px);
+  bottom: max(28px, env(safe-area-inset-bottom));
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--green);
+}
+.photo-shutter-ring {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 4px solid #fff9eb;
+  border-radius: 50%;
+  background: #fff9ebdf;
+  box-shadow: 0 6px 24px #173d3540;
+  transition:
+    transform 0.12s,
+    background 0.12s;
+}
+.photo-shutter-ring svg {
+  width: 30px;
+  height: 30px;
+}
+.photo-shutter:hover .photo-shutter-ring {
+  background: white;
+}
+.photo-shutter:active .photo-shutter-ring {
+  transform: scale(0.92);
+}
+.photo-shutter:focus-visible {
+  outline: 2px solid var(--coral);
+  outline-offset: 3px;
+}
+.photo-pad {
+  display: none;
+  position: absolute;
+  left: max(28px, env(safe-area-inset-left));
+  bottom: max(28px, env(safe-area-inset-bottom));
+  width: 136px;
+  height: 136px;
+  border: 2px solid #fff9ebcc;
+  border-radius: 50%;
+  background: #173d3540;
+  backdrop-filter: blur(4px);
+  touch-action: none;
+  pointer-events: auto;
+}
+.photo-knob {
+  position: absolute;
+  left: calc(50% - 27px);
+  top: calc(50% - 27px);
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: #fff9ebee;
+  box-shadow: 0 3px 12px #173d3540;
+  pointer-events: none;
+}
+.photo-flash {
+  position: absolute;
+  inset: 0;
+  background: white;
+  opacity: 0;
+  pointer-events: none;
+}
+.photo-flash.fire {
+  animation: photo-flash 0.4s ease-out;
+}
+@keyframes photo-flash {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* Touch screens (also a laptop's) walk with the pad (left thumb) and drag the view with the other: the shutter moves
+   aside to the right. */
+@media (any-pointer: coarse) {
+  .photo-pad {
+    display: block;
+  }
+  .photo-shutter {
+    left: auto;
+    right: max(28px, env(safe-area-inset-right));
+  }
+}
+@media (max-width: 700px) {
+  .photo-exit {
+    top: max(14px, env(safe-area-inset-top));
+    left: max(14px, env(safe-area-inset-left));
+    height: 40px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* No flash at all for those who asked for less motion: the shutter sound and the saved toast say it was taken. */
+  .photo-flash.fire {
+    animation: none;
+  }
+  .photo-shutter-ring {
+    transition: none;
+  }
+}

@@ -48,6 +48,9 @@ import {
 import { GripSolver, type GripContext } from './grip-solver';
 import { TablePropKit } from './table-props';
 import { ScenePointer } from './pointer';
+import {
+  EYE_Y, NO_INPUT, PHOTO_FOV, PHOTO_GLIDE_S, PHOTO_START_PITCH, dragTurn, isMoving, makeWalker, stepWalker, type WalkInput, type Walker,
+} from './photo-walk';
 import type {
   Dish, HeroLook, LandingOverlay, Layout, SceneCard, ScenePlayedCard, ScenePlayer, Seat, SeatPlayer,
   Step, SushiSceneOptions, Tray,
@@ -208,6 +211,17 @@ export class SushiScene {
 
   /** The DOM paper menu is open over the table: nothing on it can be picked or hovered. */
   private menuOpen = false;
+
+  /** Photo mode: the camera is the walker's eye. Kept while the glide back to the landing view plays out. */
+  private photoWalker: Walker | null = null;
+  private photoWanted = false;
+  /** 0 = the landing view, 1 = the walker's eye; moves towards `photoWanted` over PHOTO_GLIDE_S. */
+  private photoBlend = 0;
+  private photoInput: WalkInput = NO_INPUT;
+  private readonly photoPos = new THREE.Vector3();
+  private readonly photoQ = new THREE.Quaternion();
+  private readonly photoEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly captures: ((blob: Blob | null) => void)[] = [];
 
   constructor(
     private readonly container: HTMLElement,
@@ -596,6 +610,7 @@ export class SushiScene {
     if (this.disposed) return;
     this.disposed = true;
     this.running = false;
+    for (const done of this.captures.splice(0)) done(null);
     cancelAnimationFrame(this.raf);
     this.cancelIdle?.();
     for (const off of this.disposers.splice(0)) off();
@@ -787,6 +802,18 @@ export class SushiScene {
       this.renderer.render(this.scene, this.camera);
     }
     if (!this.drawn) this.drawn = !this.renderer.getContext().isContextLost();
+    // Encoded in the task that drew it: the canvas is only readable until the browser presents it.
+    if (this.captures.length > 0) {
+      const waiting = this.captures.splice(0);
+      // No photo rather than a blank one (a lost context drew nothing) or the wrong view (photo mode ended since the press).
+      if (!this.photoWanted || this.renderer.getContext().isContextLost()) {
+        for (const done of waiting) done(null);
+        return;
+      }
+      this.renderer.domElement.toBlob((blob) => {
+        for (const done of waiting) done(blob);
+      }, 'image/png');
+    }
   }
 
   /**
@@ -2875,10 +2902,11 @@ export class SushiScene {
   private applyCamera(blend: number): void {
     const L = this.layout;
     const dist = this.layoutDistance();
-    const lens = this.camera.fov !== L.fov;
+    const fovGoal = this.photoBlend > 0 ? THREE.MathUtils.lerp(L.fov, PHOTO_FOV, this.photoBlend) : L.fov;
+    const lens = this.camera.fov !== fovGoal;
     if (lens) {
-      const fov = THREE.MathUtils.lerp(this.camera.fov, L.fov, blend);
-      this.camera.fov = Math.abs(fov - L.fov) < 1e-3 ? L.fov : fov;
+      const fov = THREE.MathUtils.lerp(this.camera.fov, fovGoal, blend);
+      this.camera.fov = Math.abs(fov - fovGoal) < 1e-3 ? fovGoal : fov;
       this.cameraMoving = true;
     }
     // A framing step rebuilds the projection (with the new lens too); a lens step alone rebuilds it here.
@@ -2900,6 +2928,91 @@ export class SushiScene {
       this.lookP.setFromAxisAngle(AXIS_X, this.look.pitch);
       this.camera.quaternion.premultiply(this.lookQ).multiply(this.lookP);
       this.camera.updateMatrixWorld();
+    }
+    if (this.photoWalker && this.photoBlend > 0) this.applyPhotoPose(this.photoWalker);
+  }
+
+  /** The camera, `photoBlend` of the way from the landing view (already set) to the walker's eye. */
+  private applyPhotoPose(w: Walker): void {
+    const e = this.photoBlend;
+    this.photoPos.set(w.x, EYE_Y, w.z);
+    this.photoQ.setFromEuler(this.photoEuler.set(w.pitch, w.yaw, 0));
+    if (e >= 1) {
+      this.camera.position.copy(this.photoPos);
+      this.camera.quaternion.copy(this.photoQ);
+    } else {
+      const eased = e * e * (3 - 2 * e);
+      this.camera.position.lerp(this.photoPos, eased);
+      this.camera.quaternion.slerp(this.photoQ, eased);
+    }
+    this.camera.updateMatrixWorld();
+  }
+
+  /**
+   * Photo mode: leave the landing view and walk the restaurant on foot (setPhotoMove, turnPhoto), starting where the
+   * landing camera stands. Only the empty table offers it: a table with players ends it.
+   */
+  setPhotoMode(on: boolean): void {
+    if (this.disposed || on === this.photoWanted) return;
+    if (on && !this.idle()) return;
+    this.photoWanted = on;
+    this.photoInput = NO_INPUT;
+    // A shot still waiting belongs to the walk it was taken in.
+    for (const done of this.captures.splice(0)) done(null);
+    if (on && !this.photoWalker) {
+      // From the landing camera's own spot and heading, so the glide only lowers and widens the view.
+      const dir = this.camera.getWorldDirection(this.photoPos);
+      const pos = this.camera.position;
+      // (A phone's landing view looks steeply down at the counter: the walk starts nearer to level.)
+      const pitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)), -PHOTO_START_PITCH, PHOTO_START_PITCH);
+      this.photoWalker = makeWalker(pos.x, pos.z, Math.atan2(-dir.x, -dir.z), pitch);
+    }
+    this.shadowsStale = true;
+    this.requestFrame();
+  }
+
+  /** Held movement for the walker: forward and strafe run -1..1 (strafe right is positive). */
+  setPhotoMove(input: Readonly<WalkInput>): void {
+    this.photoInput = input;
+    this.requestFrame();
+  }
+
+  /** Turns the walker's view by a drag of (dx, dy) screen pixels. */
+  turnPhoto(dx: number, dy: number): void {
+    if (!this.photoWanted || !this.photoWalker) return;
+    dragTurn(this.photoWalker, dx, dy, this.container.clientWidth || window.innerWidth);
+    this.requestFrame();
+  }
+
+  /** The view as it is drawn next, as a PNG (null where the browser cannot encode it). */
+  capturePhoto(): Promise<Blob | null> {
+    if (this.disposed) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      this.captures.push(resolve);
+      this.requestFrame();
+    });
+  }
+
+  /** The walker's step and the glide between the landing view and the walker's eye. */
+  private stepPhoto(dt: number, motion: number): void {
+    const w = this.photoWalker;
+    if (!w) return;
+    if (this.photoWanted && !this.idle()) this.photoWanted = false;
+    if (this.photoWanted) {
+      stepWalker(w, this.photoInput, dt);
+      if (isMoving(w)) this.cameraMoving = true;
+    } else {
+      w.vx = w.vz = 0;
+    }
+    const goal = this.photoWanted ? 1 : 0;
+    if (this.photoBlend !== goal) {
+      this.photoBlend = motion ? THREE.MathUtils.clamp(this.photoBlend + Math.sign(goal - this.photoBlend) * dt / PHOTO_GLIDE_S, 0, 1) : goal;
+      this.cameraMoving = true;
+    }
+    if (!this.photoWanted && this.photoBlend === 0) {
+      this.photoWalker = null;
+      // The seat view is back: its gaze is told to the table again (see reportLook).
+      this.lookDirty = true;
     }
   }
 
@@ -2942,6 +3055,7 @@ export class SushiScene {
     const sway = idleNow ? Math.sin(this.time * 0.25) * 0.08 * ambient : 0;
     this.parallax.x += sway * dt;
     if (this.reframe && this.restingAtResize) this.restSticks();
+    this.stepPhoto(dt, motion);
     this.applyCamera(this.reframe ? 1 : 1 - Math.exp(-(motion ? 2.6 : 30) * dt));
     this.reframe = false;
     this.restingAtResize = false;
@@ -3142,6 +3256,8 @@ export class SushiScene {
 
   /** Tell the table where the view centre is: the opponent it rests on, or the own tray (private), or neither. */
   private reportLook(): void {
+    // The walker's camera (also while it glides back, a table resumed meanwhile) says nothing of where the seat looks.
+    if (this.photoWalker) return;
     // The ray through the centre dot as drawn: while the landing framing eases out (an off-centre projection), the
     // camera's forward axis points elsewhere, and the tray check must judge where the player actually aims. updateCamera
     // has just updated the camera's matrices.

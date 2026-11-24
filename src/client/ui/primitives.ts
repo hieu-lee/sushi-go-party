@@ -41,6 +41,8 @@ export const ICON_PATHS = {
   more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
   expand: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   shrink: '<path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/>',
+  camera:
+    '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.6"/>',
   emote: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14.2q3.5 3.2 7 0"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/>',
 } as const;
 
@@ -71,6 +73,9 @@ export type ActionName =
   | "copy-link"
   | "start"
   | "fullscreen"
+  | "photo-mode"
+  | "photo-exit"
+  | "photo-shutter"
   | "toggle-sound"
   | "toggle-music"
   | "toggle-more"

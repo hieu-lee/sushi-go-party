@@ -22,9 +22,14 @@ export function mouseTurn(look: Look, dx: number, dy: number): Look {
   return turned(look, -dx * MOUSE_TURN, -dy * MOUSE_TURN);
 }
 
+/** Radians per pixel of a swipe on a screen `width` pixels wide. */
+export function swipeScale(width: number): number {
+  return (SWIPE_TURN * 1000) / Math.max(320, width);
+}
+
 /** A swipe drags the room with the finger: swiping right turns the view left, swiping down looks up. */
 export function swipeTurn(look: Look, dx: number, dy: number, width: number): Look {
-  const k = (SWIPE_TURN * 1000) / Math.max(320, width);
+  const k = swipeScale(width);
   return turned(look, dx * k, dy * k);
 }
 

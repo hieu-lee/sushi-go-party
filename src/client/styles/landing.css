@@ -220,7 +220,7 @@
   }
 }
 /* The landing screen's narrowest windows: the wordmark's tagline gives way to the top bar's buttons (sound, music,
-   menu), and with a fourth (full screen, where offered) or below 315 px the wordmark itself, keeping the mark. */
+   menu), and with a fourth (photo mode or full screen) or below 315 px the wordmark itself, keeping the mark. */
 @media (max-width: 360px) {
   .landing-screen .wordmark small {
     display: none;
@@ -230,12 +230,23 @@
   }
 }
 @media (max-width: 420px) {
-  .landing-screen .topbar.with-fullscreen .wordmark small {
+  .landing-screen .topbar.with-extra .wordmark small {
+    display: none;
+  }
+}
+/* Five buttons (photo mode and full screen both offered: a narrow desktop window) need more room still. */
+@media (max-width: 520px) {
+  .landing-screen .topbar.with-five .wordmark small {
+    display: none;
+  }
+}
+@media (max-width: 470px) {
+  .landing-screen .topbar.with-five .wordmark {
     display: none;
   }
 }
 @media (max-width: 380px) {
-  .landing-screen .topbar.with-fullscreen .wordmark {
+  .landing-screen .topbar.with-extra .wordmark {
     display: none;
   }
 }

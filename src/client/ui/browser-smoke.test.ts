@@ -1160,4 +1160,59 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       await page.close();
     }
   });
+
+  it("offers photo mode only where the 3D restaurant exists", async () => {
+    const page = await openBrowserPage(`${url}/`, { webgl: false, windowSize: "1280,800", ignoreWebglErrors: true });
+    try {
+      for (let i = 0; i < 40; i++) {
+        if (await page.evalJs<boolean>(`!!document.querySelector('[data-action="open-menu"]')`)) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.equal(await page.evalJs<boolean>(`!!document.querySelector('[data-action="photo-mode"]')`), false);
+      assert.equal(await page.evalJs<boolean>(`!!document.querySelector('#entry-form')`), true);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it("enters photo mode from the landing screen, shows only its controls, and leaves by Escape or the Exit button", async () => {
+    const page = await openBrowserPage(`${url}/`, { webgl: true, windowSize: "1280,800" });
+    const state = `({
+      screen: document.querySelector('#ui')?.className ?? '',
+      form: !!document.querySelector('#entry-form'),
+      topbar: !!document.querySelector('.topbar'),
+      shutter: !!document.querySelector('[data-action="photo-shutter"]'),
+      exit: !!document.querySelector('[data-action="photo-exit"]'),
+      focus: document.activeElement?.getAttribute('data-action') ?? null,
+    })`;
+    try {
+      for (let i = 0; i < 40; i++) {
+        if (await page.evalJs<boolean>(`!!document.querySelector('[data-action="photo-mode"]')`)) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      const landing = await page.evalJs<Record<string, unknown>>(state);
+      assert.deepEqual(landing, { screen: "landing-screen", form: true, topbar: true, shutter: false, exit: false, focus: null });
+
+      for (const leave of ["escape", "button"] as const) {
+        await page.evalJs(`document.querySelector('[data-action="photo-mode"]').click()`);
+        await new Promise((r) => setTimeout(r, 100));
+        const photo = await page.evalJs<Record<string, unknown>>(state);
+        assert.deepEqual(photo, { screen: "photo-screen", form: false, topbar: false, shutter: true, exit: true, focus: "photo-shutter" });
+
+        if (leave === "escape") {
+          await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+          await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+        } else {
+          await page.evalJs(`document.querySelector('[data-action="photo-exit"]').click()`);
+        }
+        await new Promise((r) => setTimeout(r, 100));
+        const back = await page.evalJs<Record<string, unknown>>(state);
+        assert.deepEqual(back, { screen: "landing-screen", form: true, topbar: true, shutter: false, exit: false, focus: "photo-mode" });
+      }
+
+      assert.deepEqual(page.errors, []);
+    } finally {
+      await page.close();
+    }
+  });
 });
