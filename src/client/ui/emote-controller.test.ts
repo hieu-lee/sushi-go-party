@@ -3,8 +3,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import * as THREE from "three";
-import { EMOTE_CATALOG, EMOTE_DURATION_MS, EMOTES, isEmote } from "../../shared/emotes";
+import { EMOTE_CATALOG, EMOTE_DURATION_MS, EMOTES } from "../../shared/emotes";
 import { disposeFoodResources } from "../scene/food";
+import { withMockCanvas } from "../scene/mock-canvas";
 import { ScenePointer } from "../scene/pointer";
 import { drawEmoteBubble, SeatAvatar } from "../scene/seat-avatar";
 import {
@@ -24,14 +25,12 @@ describe("emote domain & radial wheel geometry", () => {
       assert.ok(spec.label.length > 0);
       assert.ok(spec.callout.length > 0);
       assert.ok(EMOTE_SOUND[id], `missing sound for ${id}`);
-      assert.equal(isEmote(id), true);
       assert.equal(
         existsSync(join(process.cwd(), "public", spec.image)),
         true,
         `missing asset public/${spec.image}`,
       );
     });
-    assert.equal(isEmote("nope"), false);
   });
 
   it("maps radial drag vectors to the 5 GTA V-style wedges and cancels inside the deadzone", () => {
@@ -78,32 +77,10 @@ describe("emote domain & radial wheel geometry", () => {
     assert.equal(emoteFromKeyEvent({ ctrlKey: true, altKey: false, metaKey: false, key: "0", code: "Digit0" }), null);
   });
 
-  it("drives 3D SeatAvatar speech bubbles, custom buddy dances, and wall-clock expiry across all 5 emotes", () => {
-    const prevDoc = (globalThis as { document?: unknown }).document;
-    const drawCalls: string[] = [];
-    const stubCtx = new Proxy(
-      {},
-      {
-        get(_, prop) {
-          if (prop === "createLinearGradient" || prop === "createRadialGradient") {
-            return () => ({ addColorStop() {} });
-          }
-          if (prop === "measureText") return () => ({ width: 50 });
-          if (prop === "fillText") return (text: string) => drawCalls.push(text);
-          return () => {};
-        },
-        set() {
-          return true;
-        },
-      },
-    );
-    (globalThis as { document?: unknown }).document = {
-      createElement: () => ({ width: 0, height: 0, getContext: () => stubCtx }),
-    };
-    const origNow = performance.now.bind(performance);
+  it("drives 3D SeatAvatar speech bubbles, custom buddy dances, and wall-clock expiry across all 5 emotes", (t) => {
     let fakeNow = 10_000;
-    performance.now = () => fakeNow;
-    try {
+    t.mock.method(performance, "now", () => fakeNow);
+    withMockCanvas((drawCalls) => {
       const speaker = new THREE.Texture();
       const buddy = new SeatAvatar("miso", "Kenji", speaker, 0.25);
       const emoteTex = new THREE.Texture();
@@ -118,7 +95,9 @@ describe("emote domain & radial wheel geometry", () => {
 
       for (const id of EMOTES) {
         drawCalls.length = 0;
-        drawEmoteBubble(stubCtx as unknown as CanvasRenderingContext2D, 320, 360, id, null);
+        const ctx = document.createElement("canvas").getContext("2d");
+        assert.ok(ctx);
+        drawEmoteBubble(ctx, 320, 360, id, null);
         assert.ok(drawCalls.includes(EMOTE_CATALOG[id].callout), `bubble must draw callout for ${id}`);
 
         fakeNow += 500;
@@ -170,11 +149,7 @@ describe("emote domain & radial wheel geometry", () => {
       speaker.dispose();
       emoteTex.dispose();
       disposeFoodResources();
-    } finally {
-      performance.now = origNow;
-      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
-      else (globalThis as { document?: unknown }).document = prevDoc;
-    }
+    });
   });
 
   it("cancels an active canvas touch drag and suppresses trailing click when handing off to the emote wheel", () => {

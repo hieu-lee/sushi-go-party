@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { glaze, noShadow, noise3, std, Point2, smoothstep } from '../core';
 import type { Builder, Recipe, V3 } from '../core';
+import { vesselWall } from '../geometry';
 
 const DEG = Math.PI / 180;
 
@@ -63,39 +64,7 @@ function saucerHeight(r: number): number {
   return SAUCER_FLOOR;
 }
 
-const wallCurve = (): THREE.CatmullRomCurve3 =>
-  new THREE.CatmullRomCurve3(WALL.map(([r, y]) => new THREE.Vector3(r, y, 0)), false, 'centripetal');
-
-interface WallTable {
-  readonly y: Float64Array;
-  readonly r: Float64Array;
-}
-
-let wallTable: WallTable | null = null;
-
-/** The wall radius sampled densely by height. Built on first use; it holds plain numbers, not GPU resources. */
-function wall(): WallTable {
-  if (wallTable) return wallTable;
-  const points = wallCurve().getPoints(480);
-  wallTable = { y: Float64Array.from(points, (p) => p.y), r: Float64Array.from(points, (p) => p.x) };
-  return wallTable;
-}
-
-/** Outer wall radius at a bowl-local height, held constant beyond the wall's ends. */
-function wallRadius(y: number): number {
-  const table = wall();
-  const last = table.y.length - 1;
-  if (y <= (table.y[0] ?? 0)) return table.r[0] ?? 0;
-  if (y >= (table.y[last] ?? 0)) return table.r[last] ?? 0;
-  let lo = 0, hi = last;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if ((table.y[mid] ?? 0) <= y) lo = mid;
-    else hi = mid;
-  }
-  const y0 = table.y[lo] ?? 0, y1 = table.y[hi] ?? 1;
-  return THREE.MathUtils.lerp(table.r[lo] ?? 0, table.r[hi] ?? 0, (y - y0) / (y1 - y0));
-}
+const { wallCurve, wallRadius } = vesselWall(WALL, 480);
 
 /** Outward unit normal of the outer wall at angle `theta` (0 at the front, toward +x) and height `y`. */
 function wallNormal(theta: number, y: number, out: THREE.Vector3): THREE.Vector3 {

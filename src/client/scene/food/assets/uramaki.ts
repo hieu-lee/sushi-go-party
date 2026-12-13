@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Builder, FoodDetail, Recipe, canvasTexture, clipBelow, glaze, noShadow, noise3, std, Point2, smoothstep, paintBy, capsule, ellipse } from '../core';
+import { Builder, FoodDetail, Recipe, canvasTexture, clipBelow, glaze, noShadow, noise3, std, Point2, smoothstep, paint, capsule, ellipse } from '../core';
+import { merge, seeded } from '../geometry';
+import { projectDecal, type Decal, vertical, taperedStroke } from '../decals';
 
 /**
  * Uramaki card: tall inside-out rolls with a lumpy cream rice coat. The cut top shows a two-ring nori spiral around
@@ -112,14 +112,6 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   },
 };
 
-const seeded = (seed: number): (() => number) => {
-  let s = seed;
-  return () => {
-    s = (s * 16807) % 2147483647;
-    return s / 2147483647;
-  };
-};
-
 /** Tileable rice grains: a colour map and a matching height map for the bump. */
 function paintRice(ctx: CanvasRenderingContext2D, w: number, h: number, bump: boolean): void {
   ctx.fillStyle = bump ? '#505050' : '#ece5c9';
@@ -197,16 +189,9 @@ const mat = {
   wood: () => std('uramaki-wood', '#ffffff', 0.62, { map: woodTexture(), vertexColors: true }),
 } as const;
 
-const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
-  const merged = mergeGeometries(parts, false);
-  for (const part of parts) part.dispose();
-  if (!merged) throw new Error('uramaki: pieces with mismatched attributes cannot merge');
-  return merged;
-};
-
 const tint = (geometry: THREE.BufferGeometry, hex: THREE.ColorRepresentation): THREE.BufferGeometry => {
   const color = new THREE.Color(hex);
-  return paintBy(geometry, () => color);
+  return paint(geometry, () => color);
 };
 
 /** Lathe whose seam faces away from the viewer (-z), so texture and normal seams stay hidden. */
@@ -386,7 +371,7 @@ function slab(shape: THREE.Shape, bottom: number, top: number, softness: number,
 /** Lighter top, deeper sides, so each piece reads as a rounded chunk. */
 const twoTone = (geometry: THREE.BufferGeometry, top: number, upper: string, lower: string): THREE.BufferGeometry => {
   const a = new THREE.Color(lower), b = new THREE.Color(upper), c = new THREE.Color();
-  return paintBy(geometry, (p) => c.copy(a).lerp(b, smoothstep(top - 0.01, top, p.y)));
+  return paint(geometry, (p) => c.copy(a).lerp(b, smoothstep(top - 0.01, top, p.y)));
 };
 
 /** Card filling: tuna at the back, striped salmon on the right, avocado with its skin front left, a golden piece in front. */
@@ -410,49 +395,19 @@ function filling(detail: DetailSpec): THREE.BufferGeometry {
 
 // Face decals, drawn flat in (arc length, height) and bent onto the rice coat
 
-interface DecalSpec {
-  readonly shape: THREE.Shape;
+interface DecalSpec extends Decal {
   /** Arc position of the shape origin from the front centre line, and its height on the roll. */
   readonly x: number;
   readonly y: number;
-  readonly lift: number;
-  readonly color: (x: number, y: number) => THREE.Color;
 }
 
-function decal(spec: DecalSpec, { decalEdge, decalCurve }: DetailSpec): THREE.BufferGeometry {
-  const flat = new THREE.ShapeGeometry(spec.shape, decalCurve);
-  const fine = new TessellateModifier(decalEdge, 6).modify(flat);
-  flat.dispose();
-  fine.deleteAttribute('uv');
-  const pos = fine.getAttribute('position');
-  const colors = new Float32Array(pos.count * 3);
-  const normals = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const lx = pos.getX(i), ly = pos.getY(i);
-    spec.color(lx, ly).toArray(colors, i * 3);
+function decal(spec: DecalSpec, detail: DetailSpec): THREE.BufferGeometry {
+  return projectDecal(spec, detail, (lx, ly, point, normal) => {
     const angle = (lx + spec.x) / ROLL_R;
     const y = ly + spec.y;
-    const radius = sideRadius(y) + spec.lift;
-    pos.setXYZ(i, Math.sin(angle) * radius, y, Math.cos(angle) * radius);
-    normals.set([Math.sin(angle), 0, Math.cos(angle)], i * 3);
-  }
-  fine.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  fine.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  return fine;
-}
-
-/** Brush stroke along a polyline, full width in the middle and tapering to points. */
-function taperedStroke(points: readonly Point2[], width: number): THREE.Shape {
-  const left: THREE.Vector2[] = [], right: THREE.Vector2[] = [];
-  points.forEach(([x, y], i) => {
-    const prev = points[Math.max(0, i - 1)] ?? [x, y];
-    const next = points[Math.min(points.length - 1, i + 1)] ?? [x, y];
-    const t = new THREE.Vector2(next[0] - prev[0], next[1] - prev[1]).normalize();
-    const half = (width / 2) * Math.pow(Math.max(0.12, Math.sin((Math.PI * i) / (points.length - 1))), 0.6);
-    left.push(new THREE.Vector2(x - t.y * half, y + t.x * half));
-    right.push(new THREE.Vector2(x + t.y * half, y - t.x * half));
-  });
-  return new THREE.Shape([...left, ...right.reverse()]);
+    normal.set(Math.sin(angle), 0, Math.cos(angle));
+    point.copy(normal).multiplyScalar(sideRadius(y)).setY(y);
+  }, 'split');
 }
 
 /** Open grin: straight top edge, gently tapering sides, round bottom. Origin at the top centre. */
@@ -475,16 +430,8 @@ const CHEEK_Y = 0.116;
 
 /** The card face: "> <" squeezed eyes under smile-arc brows, an open grin, blush with three ticks and a white glint. */
 function faceGeometry(detail: DetailSpec): THREE.BufferGeometry {
-  const solid = (hex: string): (() => THREE.Color) => {
-    const c = new THREE.Color(hex);
-    return () => c;
-  };
-  const vertical = (topHex: string, bottomHex: string, top: number, bottom: number): ((x: number, y: number) => THREE.Color) => {
-    const a = new THREE.Color(topHex), b = new THREE.Color(bottomHex), c = new THREE.Color();
-    return (_x, y) => c.copy(b).lerp(a, smoothstep(bottom, top, y));
-  };
-  const ink = solid('#6a1a10');
-  const tick = solid('#85202e');
+  const ink = new THREE.Color('#6a1a10');
+  const tick = new THREE.Color('#85202e');
   const blushCore = new THREE.Color('#ec7c97'), riceTone = new THREE.Color('#efe8d0'), blushMix = new THREE.Color();
   const blushRx = 0.056, blushRy = 0.031;
   const blush = (x: number, y: number): THREE.Color => blushMix.copy(blushCore).lerp(riceTone, smoothstep(0.4, 1, Math.hypot(x / blushRx, y / blushRy)));
@@ -505,20 +452,20 @@ function faceGeometry(detail: DetailSpec): THREE.BufferGeometry {
       { shape: ellipse(blushRx, blushRy), x: side * CHEEK_X, y: CHEEK_Y, lift: 0.001, color: blush },
       { shape: capsule(outerTop, apex, eyeStroke), x: side * EYE_X, y: EYE_Y, lift: 0.0016, color: ink },
       { shape: capsule(apex, outerBottom, eyeStroke), x: side * EYE_X, y: EYE_Y, lift: 0.0016, color: ink },
-      { shape: taperedStroke(brow(-side), 0.0075), x: side * 0.1, y: 0.247, lift: 0.0016, color: ink },
+      { shape: taperedStroke(brow(-side), 0.0075, 0.12, 0.6), x: side * 0.1, y: 0.247, lift: 0.0016, color: ink },
     );
     if (!detail.fine) continue;
     specs.push(
       ...[-0.017, 0, 0.017].map((dx): DecalSpec => ({
         shape: capsule([-0.0012, -0.0075], [0.0012, 0.0075], 0.0048), x: side * CHEEK_X + dx, y: CHEEK_Y - 0.002, lift: 0.002, color: tick,
       })),
-      { shape: ellipse(0.0085, 0.0085), x: side * 0.196, y: 0.139, lift: 0.002, color: solid('#fffdf6') },
+      { shape: ellipse(0.0085, 0.0085), x: side * 0.196, y: 0.139, lift: 0.002, color: new THREE.Color('#fffdf6') },
     );
   }
   const w = MOUTH_W / 2, h = MOUTH_H;
   const mouth = mouthShape(w, h);
   const tongue = new THREE.Shape(clipBelow(mouth.getPoints(24), -h * 0.47).map((p) => new THREE.Vector2(p.x * 0.94, p.y + 0.0015)));
-  if (detail.fine) specs.push({ shape: mouthShape(w + 0.003, h + 0.005), x: 0, y: MOUTH_TOP + 0.0025, lift: 0.0012, color: solid('#6e1010') });
+  if (detail.fine) specs.push({ shape: mouthShape(w + 0.003, h + 0.005), x: 0, y: MOUTH_TOP + 0.0025, lift: 0.0012, color: new THREE.Color('#6e1010') });
   specs.push(
     { shape: mouth, x: 0, y: MOUTH_TOP, lift: 0.0022, color: vertical('#a2000f', '#d81822', 0, -h * 0.5) },
     { shape: tongue, x: 0, y: MOUTH_TOP, lift: 0.0032, color: vertical('#ff9a1c', '#ff6a00', -h * 0.47, -h) },
@@ -538,7 +485,7 @@ function log(radius: number, length: number, segments: number, side: string, end
   const uv = geometry.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * 3, uv.getX(i));
   const sideColor = new THREE.Color(side), endColor = new THREE.Color(end), c = new THREE.Color();
-  return paintBy(geometry, (_p, n) => c.copy(sideColor).lerp(endColor, smoothstep(0.5, 0.9, Math.abs(n.y))));
+  return paint(geometry, (_p, n) => c.copy(sideColor).lerp(endColor, smoothstep(0.5, 0.9, Math.abs(n.y))));
 }
 
 function board(b: Builder, detail: DetailSpec): void {

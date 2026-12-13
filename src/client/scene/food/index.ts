@@ -30,15 +30,15 @@ import { greenTeaIceCream } from './assets/green-tea-ice-cream';
 import { fruit } from './assets/fruit';
 import { fallback } from './assets/fallback';
 
-export const FOOD_KEYS = [
-  'nigiri', 'maki-roll', 'temaki', 'uramaki', 'tempura', 'sashimi', 'dumpling', 'eel', 'tofu', 'onigiri', 'edamame',
-  'miso-soup', 'chopsticks', 'soy-sauce', 'tea', 'menu', 'spoon', 'special-order', 'takeout-box', 'wasabi', 'pudding',
-  'green-tea-ice-cream', 'fruit', 'flipped',
-] as const;
+const RECIPES = {
+  nigiri, 'maki-roll': makiRoll, temaki, uramaki, tempura, sashimi, dumpling, eel, tofu, onigiri, edamame,
+  'miso-soup': misoSoup, chopsticks: chopsticksProp, 'soy-sauce': soySauce, tea, menu: menuProp, spoon: spoonProp,
+  'special-order': specialOrder, 'takeout-box': takeoutBox, wasabi, pudding, 'green-tea-ice-cream': greenTeaIceCream, fruit, flipped,
+} satisfies Record<string, Recipe>;
 
-export type FoodKey = (typeof FOOD_KEYS)[number];
+export type FoodKey = keyof typeof RECIPES;
 
-const isFoodKey = (value: string): value is FoodKey => (FOOD_KEYS as readonly string[]).includes(value);
+const isFoodKey = (value: string): value is FoodKey => Object.hasOwn(RECIPES, value);
 
 const ALIASES: Readonly<Record<string, FoodKey>> = {
   maki: 'maki-roll', makiroll: 'maki-roll', 'miso': 'miso-soup', misosoup: 'miso-soup', soysauce: 'soy-sauce', soy: 'soy-sauce',
@@ -48,8 +48,10 @@ const ALIASES: Readonly<Record<string, FoodKey>> = {
   'egg-nigiri': 'nigiri', 'salmon-nigiri': 'nigiri', 'squid-nigiri': 'nigiri',
 };
 
+const kebabCase = (type: string) => type.trim().toLowerCase().replace(/[\s_]+/g, '-');
+
 export function normalizeFoodKey(type: string): FoodKey | null {
-  const kebab = type.trim().toLowerCase().replace(/[\s_]+/g, '-');
+  const kebab = kebabCase(type);
   if (isFoodKey(kebab)) return kebab;
   return ALIASES[kebab] ?? ALIASES[kebab.replace(/-/g, '')] ?? null;
 }
@@ -59,18 +61,11 @@ const NIGIRI_FROM_NAME: Readonly<Record<string, number>> = { 'egg-nigiri': 1, 's
 const templates = new Map<string, THREE.Group>();
 const bounds = new Map<string, THREE.Box3>();
 
-const RECIPES: Readonly<Record<FoodKey, Recipe>> = {
-  nigiri, 'maki-roll': makiRoll, temaki, uramaki, tempura, sashimi, dumpling, eel, tofu, onigiri, edamame,
-  'miso-soup': misoSoup, chopsticks: chopsticksProp, 'soy-sauce': soySauce, tea, menu: menuProp, spoon: spoonProp,
-  'special-order': specialOrder, 'takeout-box': takeoutBox, wasabi, pudding, 'green-tea-ice-cream': greenTeaIceCream, fruit, flipped,
-};
-
 function template(type: string, variant: number | undefined, options: FoodOptions): THREE.Group {
   const detail = options.detail ?? 'high';
   const bare = options.bare ?? false;
   const key = normalizeFoodKey(type);
-  const kebab = type.trim().toLowerCase().replace(/[\s_]+/g, '-');
-  const v = key === 'nigiri' && variant === undefined ? NIGIRI_FROM_NAME[kebab] : variant;
+  const v = key === 'nigiri' && variant === undefined ? NIGIRI_FROM_NAME[kebabCase(type)] : variant;
   const cacheKey = `${key ?? 'fallback'}:${v ?? '-'}:${detail}${bare ? ':bare' : ''}`;
   let made = templates.get(cacheKey);
   if (!made) {
@@ -199,104 +194,30 @@ export function foodBounds(type: string, variant?: number, options: FoodOptions 
   return box;
 }
 
-function expandPartBounds(
-  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-  posArr: THREE.TypedArray | null,
-  vCount: number,
-  m0: number, m1: number, m2: number,
-  m4: number, m5: number, m6: number,
-  m8: number, m9: number, m10: number,
-  m12: number, m13: number, m14: number,
-  boundsOut: Float64Array,
-): void {
-  let minX = boundsOut[0]!, minY = boundsOut[1]!, minZ = boundsOut[2]!;
-  let maxX = boundsOut[3]!, maxY = boundsOut[4]!, maxZ = boundsOut[5]!;
-  if (posArr) {
-    const len = vCount * 3;
-    for (let i = 0; i < len; i += 3) {
-      const vx = posArr[i]!, vy = posArr[i + 1]!, vz = posArr[i + 2]!;
-      const x = m0 * vx + m4 * vy + m8 * vz + m12;
-      const y = m1 * vx + m5 * vy + m9 * vz + m13;
-      const z = m2 * vx + m6 * vy + m10 * vz + m14;
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (z < minZ) minZ = z;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-      if (z > maxZ) maxZ = z;
+/** compact() bakes every ordinary mesh into model coordinates. Only the rice grains have instance transforms. */
+function measureBounds(source: THREE.Group): THREE.Box3 {
+  const box = new THREE.Box3();
+  const matrix = new THREE.Matrix4();
+  const point = new THREE.Vector3();
+  for (const mesh of source.children) {
+    if (!(mesh instanceof THREE.Mesh)) continue;
+    const geometry: THREE.BufferGeometry = mesh.geometry;
+    if (!(mesh instanceof THREE.InstancedMesh)) {
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      if (geometry.boundingBox) box.union(geometry.boundingBox);
+      continue;
     }
-  } else {
-    for (let i = 0; i < vCount; i++) {
-      const vx = position.getX(i), vy = position.getY(i), vz = position.getZ(i);
-      const x = m0 * vx + m4 * vy + m8 * vz + m12;
-      const y = m1 * vx + m5 * vy + m9 * vz + m13;
-      const z = m2 * vx + m6 * vy + m10 * vz + m14;
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (z < minZ) minZ = z;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-      if (z > maxZ) maxZ = z;
+    // A transformed box would overestimate the rotated grains. Measure their actual vertices.
+    const position = geometry.getAttribute('position');
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      matrix.premultiply(mesh.matrix);
+      for (let v = 0; v < position.count; v++) {
+        box.expandByPoint(point.fromBufferAttribute(position, v).applyMatrix4(matrix));
+      }
     }
   }
-  boundsOut[0] = minX; boundsOut[1] = minY; boundsOut[2] = minZ;
-  boundsOut[3] = maxX; boundsOut[4] = maxY; boundsOut[5] = maxZ;
-}
-
-const scratchBounds = new Float64Array(6);
-
-/** Exact model-space AABB over every vertex of every mesh and instanced mesh in `source`. */
-function measureBounds(source: THREE.Group): THREE.Box3 {
-  scratchBounds[0] = Infinity; scratchBounds[1] = Infinity; scratchBounds[2] = Infinity;
-  scratchBounds[3] = -Infinity; scratchBounds[4] = -Infinity; scratchBounds[5] = -Infinity;
-  source.updateMatrixWorld(true);
-  source.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    const position = object.geometry.getAttribute('position');
-    if (!position || position.count === 0) return;
-    const vCount = position.count;
-    const flatPos = position instanceof THREE.BufferAttribute && position.itemSize === 3 && !position.normalized;
-    const posArr = flatPos ? position.array : null;
-    const we = object.matrixWorld.elements;
-    const w0 = we[0]!, w1 = we[1]!, w2 = we[2]!;
-    const w4 = we[4]!, w5 = we[5]!, w6 = we[6]!;
-    const w8 = we[8]!, w9 = we[9]!, w10 = we[10]!;
-    const w12 = we[12]!, w13 = we[13]!, w14 = we[14]!;
-
-    if (object instanceof THREE.InstancedMesh) {
-      const im = object.instanceMatrix.array;
-      const count = object.count;
-      for (let k = 0; k < count; k++) {
-        const o = k * 16;
-        const i0 = im[o]!, i1 = im[o + 1]!, i2 = im[o + 2]!;
-        const i4 = im[o + 4]!, i5 = im[o + 5]!, i6 = im[o + 6]!;
-        const i8 = im[o + 8]!, i9 = im[o + 9]!, i10 = im[o + 10]!;
-        const i12 = im[o + 12]!, i13 = im[o + 13]!, i14 = im[o + 14]!;
-        expandPartBounds(
-          position, posArr, vCount,
-          w0 * i0 + w4 * i1 + w8 * i2,
-          w1 * i0 + w5 * i1 + w9 * i2,
-          w2 * i0 + w6 * i1 + w10 * i2,
-          w0 * i4 + w4 * i5 + w8 * i6,
-          w1 * i4 + w5 * i5 + w9 * i6,
-          w2 * i4 + w6 * i5 + w10 * i6,
-          w0 * i8 + w4 * i9 + w8 * i10,
-          w1 * i8 + w5 * i9 + w9 * i10,
-          w2 * i8 + w6 * i9 + w10 * i10,
-          w0 * i12 + w4 * i13 + w8 * i14 + w12,
-          w1 * i12 + w5 * i13 + w9 * i14 + w13,
-          w2 * i12 + w6 * i13 + w10 * i14 + w14,
-          scratchBounds,
-        );
-      }
-    } else {
-      expandPartBounds(position, posArr, vCount, w0, w1, w2, w4, w5, w6, w8, w9, w10, w12, w13, w14, scratchBounds);
-    }
-  });
-  return new THREE.Box3(
-    new THREE.Vector3(scratchBounds[0]!, scratchBounds[1]!, scratchBounds[2]!),
-    new THREE.Vector3(scratchBounds[3]!, scratchBounds[4]!, scratchBounds[5]!),
-  );
+  return box;
 }
 
 /** Directions sampled by `foodOutlines`: sector k is centred on (cos θk, 0, sin θk), θk = k · 360° / OUTLINE_STEPS. */
@@ -353,41 +274,12 @@ function cutEdge(xyz: Float32Array, p: number, q: number, y: number, out: number
   out.push(xp + (xyz[q]! - xp) * t, zp + (xyz[q + 2]! - zp) * t);
 }
 
-/** Transform vertices of one mesh/instance and intersect its triangles with slice planes `[sliceStart, sliceEnd)`. */
+/** Intersect triangles in model coordinates with the slice planes in [sliceStart, sliceEnd). */
 function slicePartTriangles(
-  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-  posArr: THREE.TypedArray | null,
-  vCount: number,
-  indexArr: THREE.TypedArray | null,
-  corners: number,
-  xyz: Float32Array,
-  m0: number, m1: number, m2: number,
-  m4: number, m5: number, m6: number,
-  m8: number, m9: number, m10: number,
-  m12: number, m13: number, m14: number,
-  sortedY: Float64Array,
-  sortedIdx: Int32Array,
-  sliceStart: number,
-  sliceEnd: number,
-  step: number,
-  cuts: number[][],
+  xyz: Float32Array, indexArr: THREE.TypedArray | undefined, corners: number,
+  sortedY: Float64Array, sortedIdx: Int32Array, sliceStart: number, sliceEnd: number,
+  step: number, cuts: number[][],
 ): void {
-  if (posArr) {
-    const len = vCount * 3;
-    for (let i = 0; i < len; i += 3) {
-      const vx = posArr[i]!, vy = posArr[i + 1]!, vz = posArr[i + 2]!;
-      xyz[i] = m0 * vx + m4 * vy + m8 * vz + m12;
-      xyz[i + 1] = m1 * vx + m5 * vy + m9 * vz + m13;
-      xyz[i + 2] = m2 * vx + m6 * vy + m10 * vz + m14;
-    }
-  } else {
-    for (let i = 0, o = 0; i < vCount; i++, o += 3) {
-      const vx = position.getX(i), vy = position.getY(i), vz = position.getZ(i);
-      xyz[o] = m0 * vx + m4 * vy + m8 * vz + m12;
-      xyz[o + 1] = m1 * vx + m5 * vy + m9 * vz + m13;
-      xyz[o + 2] = m2 * vx + m6 * vy + m10 * vz + m14;
-    }
-  }
   const rangeMinY = sortedY[sliceStart]!, rangeMaxY = sortedY[sliceEnd - 1]!;
   for (let i = 0; i + 2 < corners; i += 3) {
     const a = 3 * (indexArr ? indexArr[i]! : i);
@@ -445,105 +337,62 @@ function sliceModel(source: THREE.Group, box: Readonly<THREE.Box3>, ats: readonl
   // Cut segments are sampled this finely, so a long straight edge lands in every sector it crosses.
   const step = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 256;
   const cuts: number[][] = Array.from({ length: nSlices }, () => []);
-  let xyz = new Float32Array(0);
-
-  source.updateMatrixWorld(true);
-  source.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    const geometry: THREE.BufferGeometry = object.geometry;
-    const position = geometry.getAttribute('position');
-    if (!position || position.count === 0) return;
+  const matrix = new THREE.Matrix4();
+  const center = new THREE.Vector3(), half = new THREE.Vector3();
+  let transformed = new Float32Array(0);
+  for (const mesh of source.children) {
+    if (!(mesh instanceof THREE.Mesh)) continue;
+    const geometry: THREE.BufferGeometry = mesh.geometry;
     if (!geometry.boundingBox) geometry.computeBoundingBox();
-    const bb = geometry.boundingBox;
-    if (!bb || bb.isEmpty()) return;
-    const cx = (bb.min.x + bb.max.x) * 0.5;
-    const cy = (bb.min.y + bb.max.y) * 0.5;
-    const cz = (bb.min.z + bb.max.z) * 0.5;
-    const hx = (bb.max.x - bb.min.x) * 0.5;
-    const hy = (bb.max.y - bb.min.y) * 0.5;
-    const hz = (bb.max.z - bb.min.z) * 0.5;
-
-    const vCount = position.count;
-    const flatPos = position instanceof THREE.BufferAttribute && position.itemSize === 3 && !position.normalized;
-    const posArr = flatPos ? position.array : null;
-    const index = geometry.getIndex();
-    const indexArr = index ? index.array : null;
-    const corners = index ? index.count : vCount;
-    const we = object.matrixWorld.elements;
-    const w0 = we[0]!, w1 = we[1]!, w2 = we[2]!;
-    const w4 = we[4]!, w5 = we[5]!, w6 = we[6]!;
-    const w8 = we[8]!, w9 = we[9]!, w10 = we[10]!;
-    const w12 = we[12]!, w13 = we[13]!, w14 = we[14]!;
-
-    if (object instanceof THREE.InstancedMesh) {
-      const im = object.instanceMatrix.array;
-      const count = object.count;
-      for (let k = 0; k < count; k++) {
-        const o = k * 16;
-        const i0 = im[o]!, i1 = im[o + 1]!, i2 = im[o + 2]!;
-        const i4 = im[o + 4]!, i5 = im[o + 5]!, i6 = im[o + 6]!;
-        const i8 = im[o + 8]!, i9 = im[o + 9]!, i10 = im[o + 10]!;
-        const i12 = im[o + 12]!, i13 = im[o + 13]!, i14 = im[o + 14]!;
-        const m1 = w1 * i0 + w5 * i1 + w9 * i2;
-        const m5 = w1 * i4 + w5 * i5 + w9 * i6;
-        const m9 = w1 * i8 + w5 * i9 + w9 * i10;
-        const m13 = w1 * i12 + w5 * i13 + w9 * i14 + w13;
-        const centerY = m1 * cx + m5 * cy + m9 * cz + m13;
-        const halfY = Math.abs(m1) * hx + Math.abs(m5) * hy + Math.abs(m9) * hz;
-        const instMinY = centerY - halfY - 1e-6;
-        const instMaxY = centerY + halfY + 1e-6;
-        if (instMaxY < minSliceY || instMinY > maxSliceY) continue;
-        // Skip instances that sit entirely in a gap between adjacent slice planes.
-        let sStart = 0, sHi = nSlices;
-        while (sStart < sHi) {
-          const mid = (sStart + sHi) >> 1;
-          if (sortedY[mid]! < instMinY) sStart = mid + 1;
-          else sHi = mid;
-        }
-        if (sStart >= nSlices || sortedY[sStart]! > instMaxY) continue;
-        let sEnd = sStart + 1;
-        while (sEnd < nSlices && sortedY[sEnd]! <= instMaxY) sEnd++;
-        if (xyz.length < vCount * 3) xyz = new Float32Array(vCount * 3);
-        slicePartTriangles(
-          position, posArr, vCount, indexArr, corners, xyz,
-          w0 * i0 + w4 * i1 + w8 * i2,
-          m1,
-          w2 * i0 + w6 * i1 + w10 * i2,
-          w0 * i4 + w4 * i5 + w8 * i6,
-          m5,
-          w2 * i4 + w6 * i5 + w10 * i6,
-          w0 * i8 + w4 * i9 + w8 * i10,
-          m9,
-          w2 * i8 + w6 * i9 + w10 * i10,
-          w0 * i12 + w4 * i13 + w8 * i14 + w12,
-          m13,
-          w2 * i12 + w6 * i13 + w10 * i14 + w14,
-          sortedY, sortedIdx, sStart, sEnd, step, cuts,
-        );
-      }
-    } else {
-      const centerY = w1 * cx + w5 * cy + w9 * cz + w13;
-      const halfY = Math.abs(w1) * hx + Math.abs(w5) * hy + Math.abs(w9) * hz;
-      const meshMinY = centerY - halfY - 1e-6;
-      const meshMaxY = centerY + halfY + 1e-6;
-      if (meshMaxY < minSliceY || meshMinY > maxSliceY) return;
-      let sStart = 0, sHi = nSlices;
-      while (sStart < sHi) {
-        const mid = (sStart + sHi) >> 1;
-        if (sortedY[mid]! < meshMinY) sStart = mid + 1;
-        else sHi = mid;
-      }
-      if (sStart >= nSlices || sortedY[sStart]! > meshMaxY) return;
-      let sEnd = sStart + 1;
-      while (sEnd < nSlices && sortedY[sEnd]! <= meshMaxY) sEnd++;
-      if (xyz.length < vCount * 3) xyz = new Float32Array(vCount * 3);
-      slicePartTriangles(
-        position, posArr, vCount, indexArr, corners, xyz,
-        w0, w1, w2, w4, w5, w6, w8, w9, w10, w12, w13, w14,
-        sortedY, sortedIdx, sStart, sEnd, step, cuts,
-      );
+    const box = geometry.boundingBox;
+    if (!box || box.isEmpty()) continue;
+    // compact() outputs packed Float32 positions for both merged surfaces and grain spheres.
+    const position = geometry.getAttribute('position');
+    const src = position.array;
+    if (!(src instanceof Float32Array)) throw new Error('Food positions must be packed floats');
+    const index = geometry.index?.array;
+    const corners = index?.length ?? position.count;
+    const instances = mesh instanceof THREE.InstancedMesh ? mesh : null;
+    if (instances) {
+      box.getCenter(center);
+      box.getSize(half).multiplyScalar(0.5);
     }
-  });
+    for (let k = 0; k < (instances?.count ?? 1); k++) {
+      let lo = box.min.y, hi = box.max.y;
+      if (instances) {
+        instances.getMatrixAt(k, matrix);
+        matrix.premultiply(instances.matrix);
+        const e = matrix.elements;
+        const y = e[1] * center.x + e[5] * center.y + e[9] * center.z + e[13];
+        const radius = Math.abs(e[1]) * half.x + Math.abs(e[5]) * half.y + Math.abs(e[9]) * half.z;
+        lo = y - radius;
+        hi = y + radius;
+      }
+      lo -= 1e-6;
+      hi += 1e-6;
+      if (hi < minSliceY || lo > maxSliceY) continue;
+      let start = 0, end = nSlices;
+      while (start < end) {
+        const mid = (start + end) >> 1;
+        if (sortedY[mid] < lo) start = mid + 1;
+        else end = mid;
+      }
+      // A grain can sit entirely in the gap between two planes.
+      while (end < nSlices && sortedY[end] <= hi) end++;
+      if (start === end) continue;
+      if (instances) {
+        if (transformed.length < src.length) transformed = new Float32Array(src.length);
+        const e = matrix.elements;
+        for (let i = 0; i < src.length; i += 3) {
+          const x = src[i], y = src[i + 1], z = src[i + 2];
+          transformed[i] = e[0] * x + e[4] * y + e[8] * z + e[12];
+          transformed[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+          transformed[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        }
+      }
+      slicePartTriangles(instances ? transformed : src, index, corners, sortedY, sortedIdx, start, end, step, cuts);
+    }
+  }
   return cuts.map((pts, j) => {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < pts.length; i += 2) {

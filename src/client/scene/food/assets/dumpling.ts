@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FoodDetail, Recipe, clipBelow, glaze, noShadow, std, Point2, smoothstep, paintBy, capsule, ellipse } from '../core';
+import { FoodDetail, Recipe, clipBelow, glaze, noShadow, std, Point2, smoothstep, paint, capsule, ellipse } from '../core';
+import { merge } from '../geometry';
+import { projectDecal, type Decal, vertical, taperedStroke } from '../decals';
 
 /**
  * Dumpling card: a plump pan-fried gyoza with a pleated crest, a drooping right ear and an orange fried glow on its
@@ -99,13 +99,6 @@ const mat = {
   leaf: () => std('dumpling-leaf', '#ffffff', 0.48, { vertexColors: true, side: THREE.DoubleSide }),
   tray: () => glaze('dumpling-tray', '#ffffff', { vertexColors: true, roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.14 }),
 } as const;
-
-const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
-  const merged = mergeGeometries(parts, false);
-  for (const part of parts) part.dispose();
-  if (!merged) throw new Error('dumpling: pieces with mismatched attributes cannot merge');
-  return merged;
-};
 
 // Gyoza body
 
@@ -300,56 +293,19 @@ function makeProjector(): Projector {
   };
 }
 
-interface DecalSpec {
-  readonly shape: THREE.Shape;
+interface DecalSpec extends Decal {
   /** Shape origin in the face frame, and the shape's own extra tilt. */
   readonly x: number;
   readonly y: number;
   readonly rot: number;
-  readonly lift: number;
-  readonly color: (x: number, y: number) => THREE.Color;
 }
 
-function decal(spec: DecalSpec, project: Projector, { decalEdge, decalCurve }: DetailSpec): THREE.BufferGeometry {
-  const flat = new THREE.ShapeGeometry(spec.shape, decalCurve);
-  const split = new TessellateModifier(decalEdge, 6).modify(flat);
-  flat.dispose();
-  split.deleteAttribute('uv');
-  split.deleteAttribute('normal');
-  // Weld the split triangles so each shared corner is projected once.
-  const fine = mergeVertices(split, 1e-7);
-  split.dispose();
-  const pos = fine.getAttribute('position');
-  const colors = new Float32Array(pos.count * 3);
-  const normals = new Float32Array(pos.count * 3);
-  const point = new THREE.Vector3(), normal = new THREE.Vector3();
+function decal(spec: DecalSpec, project: Projector, detail: DetailSpec): THREE.BufferGeometry {
   const cr = Math.cos(spec.rot), sr = Math.sin(spec.rot);
-  for (let i = 0; i < pos.count; i++) {
-    const lx = pos.getX(i), ly = pos.getY(i);
-    spec.color(lx, ly).toArray(colors, i * 3);
+  return projectDecal(spec, detail, (lx, ly, point, normal) => {
     const fx = spec.x + lx * cr - ly * sr, fy = spec.y + lx * sr + ly * cr;
     project(fx * FACE_COS - fy * FACE_SIN, fx * FACE_SIN + fy * FACE_COS, point, normal);
-    point.addScaledVector(normal, spec.lift);
-    pos.setXYZ(i, point.x, point.y, point.z);
-    normal.toArray(normals, i * 3);
-  }
-  fine.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  fine.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  return fine;
-}
-
-/** Brush stroke along a polyline, full width in the middle and tapering to rounded points. */
-function taperedStroke(points: readonly Point2[], width: number): THREE.Shape {
-  const left: THREE.Vector2[] = [], right: THREE.Vector2[] = [];
-  points.forEach(([x, y], i) => {
-    const prev = points[Math.max(0, i - 1)] ?? [x, y];
-    const next = points[Math.min(points.length - 1, i + 1)] ?? [x, y];
-    const t = new THREE.Vector2(next[0] - prev[0], next[1] - prev[1]).normalize();
-    const half = (width / 2) * Math.pow(Math.max(0.22, Math.sin((Math.PI * i) / (points.length - 1))), 0.5);
-    left.push(new THREE.Vector2(x - t.y * half, y + t.x * half));
-    right.push(new THREE.Vector2(x + t.y * half, y - t.x * half));
-  });
-  return new THREE.Shape([...left, ...right.reverse()]);
+  }, 'shared');
 }
 
 /** Open mouth: a nearly straight top edge and a round bowl below. Origin at the top centre. */
@@ -379,35 +335,27 @@ const MOUTH_AT: Point2 = [0.004, 0.006];
 /** The card face: closed smile-arc eyes, an open red mouth with an orange tongue, cheek ticks and a white glint. */
 function faceGeometry(detail: DetailSpec): THREE.BufferGeometry {
   const project = makeProjector();
-  const solid = (hex: string): (() => THREE.Color) => {
-    const c = new THREE.Color(hex);
-    return () => c;
-  };
-  const vertical = (topHex: string, bottomHex: string, top: number, bottom: number): ((x: number, y: number) => THREE.Color) => {
-    const a = new THREE.Color(topHex), b = new THREE.Color(bottomHex), c = new THREE.Color();
-    return (_x, y) => c.copy(b).lerp(a, smoothstep(bottom, top, y));
-  };
-  const ink = solid('#5a1414');
+  const ink = new THREE.Color('#5a1414');
   const specs: DecalSpec[] = [
     // The left eye reads level and the right eye droops outward, as on the card.
-    { shape: taperedStroke(eyeArc(-1), 0.0125), x: -EYE_X, y: 0, rot: 0.14, lift: 0.0018, color: ink },
-    { shape: taperedStroke(eyeArc(1), 0.0125), x: EYE_X, y: -0.004, rot: -0.24, lift: 0.0018, color: ink },
+    { shape: taperedStroke(eyeArc(-1), 0.0125, 0.22, 0.5), x: -EYE_X, y: 0, rot: 0.14, lift: 0.0018, color: ink },
+    { shape: taperedStroke(eyeArc(1), 0.0125, 0.22, 0.5), x: EYE_X, y: -0.004, rot: -0.24, lift: 0.0018, color: ink },
   ];
   const mouth = mouthShape(MOUTH_HALF_W, MOUTH_H);
   const tongue = new THREE.Shape(clipBelow(mouth.getPoints(24), -MOUTH_H * 0.38).map((p) => new THREE.Vector2(p.x * 0.94, p.y + 0.0012)));
-  if (detail.fine) specs.push({ shape: mouthShape(MOUTH_HALF_W + 0.004, MOUTH_H + 0.006), x: MOUTH_AT[0], y: MOUTH_AT[1] + 0.003, rot: 0, lift: 0.0014, color: solid('#7a0d12') });
+  if (detail.fine) specs.push({ shape: mouthShape(MOUTH_HALF_W + 0.004, MOUTH_H + 0.006), x: MOUTH_AT[0], y: MOUTH_AT[1] + 0.003, rot: 0, lift: 0.0014, color: new THREE.Color('#7a0d12') });
   specs.push(
     { shape: mouth, x: MOUTH_AT[0], y: MOUTH_AT[1], rot: 0, lift: 0.0024, color: vertical('#8a0012', '#b5091a', 0, -MOUTH_H * 0.4) },
     { shape: tongue, x: MOUTH_AT[0], y: MOUTH_AT[1], rot: 0, lift: 0.0034, color: vertical('#f26a00', '#e04a00', -MOUTH_H * 0.38, -MOUTH_H) },
   );
   if (detail.fine) {
-    const tick = solid('#8c2236');
+    const tick = new THREE.Color('#8c2236');
     for (const [cx, cy] of CHEEK) {
       for (const dx of [-0.0125, 0, 0.0125]) {
         specs.push({ shape: capsule([-0.003, -0.0075], [0.003, 0.0075], 0.0048), x: cx + dx, y: cy, rot: 0, lift: 0.002, color: tick });
       }
     }
-    specs.push({ shape: ellipse(0.0085, 0.0085), x: 0.19, y: -0.043, rot: 0, lift: 0.002, color: solid('#fffdf6') });
+    specs.push({ shape: ellipse(0.0085, 0.0085), x: 0.19, y: -0.043, rot: 0, lift: 0.002, color: new THREE.Color('#fffdf6') });
   }
   return merge(specs.map((spec) => decal(spec, project, detail)));
 }
@@ -492,7 +440,7 @@ function trayGeometry(detail: DetailSpec): THREE.BufferGeometry {
   const floor = extrudeY(roundedRect(TRAY_W - RIM_W * 2 + 0.03, TRAY_D - RIM_W * 2 + 0.03, TRAY_R - RIM_W * 0.4), 0.002, FLOOR, 0.004, detail);
   const top = new THREE.Color('#cc111a'), inside = new THREE.Color('#b30c14'), sideLow = new THREE.Color('#7a080c'), sideHigh = new THREE.Color('#a80f16');
   const under = new THREE.Color('#6a080b'), c = new THREE.Color();
-  return paintBy(merge([rim, floor]), (p, n) => {
+  return paint(merge([rim, floor]), (p, n) => {
     if (n.y > 0.5) return c.copy(p.y > FLOOR + 0.01 ? top : inside);
     if (n.y < -0.5) return c.copy(under);
     return c.copy(sideLow).lerp(sideHigh, smoothstep(0, RIM_TOP, p.y));

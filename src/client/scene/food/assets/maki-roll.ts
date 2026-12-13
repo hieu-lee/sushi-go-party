@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Builder, M, Recipe, canvasTexture, clipBelow, deform, flat, glaze, noShadow, noise3 } from '../core';
+import { merge, seeded } from '../geometry';
 
 /**
  * Maki roll card: squat, near-black nori rolls with a bumpy cream rice top, an orange filling with a green
@@ -48,11 +48,7 @@ const noriTexture = (): THREE.Texture =>
     g.addColorStop(1, '#101411');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
-    let seed = 17;
-    const rand = (): number => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
+    const rand = seeded(17);
     for (let i = 0; i < 260; i++) {
       ctx.strokeStyle = rand() > 0.5 ? '#26302a' : '#040605';
       ctx.globalAlpha = 0.18 + rand() * 0.3;
@@ -130,13 +126,6 @@ function riceTop(segments: number, ringSteps: number, seed: number): THREE.Buffe
     v.z *= pushed / radius;
   });
 }
-
-const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
-  const merged = mergeGeometries(parts, false);
-  for (const part of parts) part.dispose();
-  if (!merged) throw new Error('maki-roll: pieces with mismatched attributes cannot merge');
-  return merged;
-};
 
 /** Constant vertex colour, so several pieces can share one vertex-coloured material and merge into one draw. */
 function tint(geometry: THREE.BufferGeometry, hex: THREE.ColorRepresentation): THREE.BufferGeometry {

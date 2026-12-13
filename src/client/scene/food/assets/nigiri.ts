@@ -8,6 +8,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { NIGIRI_VARIANTS } from '../../../../game/catalog';
 import { Builder, canvasTexture, glaze, hashString, lerp, M, noise3, noShadow, Recipe, std } from '../core';
+import { clipAbove, convexHull, gridGeometry, gridIndex, sgnPow } from '../geometry';
 
 type NigiriKind = keyof typeof NIGIRI_VARIANTS;
 
@@ -16,8 +17,6 @@ const isNigiriKind = (key: string): key is NigiriKind => Object.hasOwn(NIGIRI_VA
 /** Card variant (base points) to topping. Unknown or missing variants fall back to salmon, the card art. */
 const kindOf = (variant: number | undefined): NigiriKind =>
   Object.keys(NIGIRI_VARIANTS).filter(isNigiriKind).find((kind) => NIGIRI_VARIANTS[kind] === variant) ?? 'salmon';
-
-const sgnPow = (v: number, e: number): number => Math.sign(v) * Math.pow(Math.abs(v), e);
 
 /* ---------------------------------------------------------------------------------------------
  * Materials and textures (cache keys carry the dish name)
@@ -132,35 +131,10 @@ interface Grid {
   readonly uv: Float32Array;
 }
 
-/** Index a (rows + 1) x (cols + 1) vertex grid whose rows advance along the outward-facing winding. */
-function gridIndex(rows: number, cols: number): number[] {
-  const index: number[] = [];
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < cols; j++) {
-      const a = i * (cols + 1) + j;
-      const up = a + cols + 1;
-      index.push(a, up, a + 1, up, up + 1, a + 1);
-    }
-  }
-  return index;
-}
-
-/** Smooth normals for a closed grid: the longitude seam is averaged and both pole rows share one normal. */
 function gridNormals(position: Float32Array, rows: number, cols: number, firstPole: THREE.Vector3, lastPole: THREE.Vector3): Float32Array {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  g.setIndex(gridIndex(rows, cols));
-  g.computeVertexNormals();
+  const g = gridGeometry(rows, cols, position, null, firstPole, lastPole);
   const normal = Float32Array.from(g.getAttribute('normal').array);
   g.dispose();
-  const n = new THREE.Vector3();
-  for (let i = 0; i <= rows; i++) {
-    const a = i * (cols + 1) * 3;
-    const b = a + cols * 3;
-    if (i === 0 || i === rows) n.copy(i === 0 ? firstPole : lastPole);
-    else n.set((normal[a] ?? 0) + (normal[b] ?? 0), (normal[a + 1] ?? 0) + (normal[b + 1] ?? 0), (normal[a + 2] ?? 0) + (normal[b + 2] ?? 0)).normalize();
-    for (const k of i === 0 || i === rows ? Array.from({ length: cols + 1 }, (_, j) => a + j * 3) : [a, b]) normal.set([n.x, n.y, n.z], k);
-  }
   return normal;
 }
 
@@ -386,33 +360,6 @@ function probe(targets: readonly THREE.Object3D[], origin: THREE.Vector3, direct
   if (!hit) return null;
   const normal = hit.normal?.clone() ?? hit.face?.normal.clone() ?? direction.clone().negate();
   return { point: hit.point.clone(), normal: normal.normalize() };
-}
-
-/** 2D convex hull (monotone chain), counter-clockwise. */
-function convexHull(points: THREE.Vector2[]): THREE.Vector2[] {
-  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
-  const cross = (o: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2): number => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const half = (list: THREE.Vector2[]): THREE.Vector2[] => {
-    const out: THREE.Vector2[] = [];
-    for (const p of list) {
-      while (out.length >= 2 && cross(out[out.length - 2] ?? p, out[out.length - 1] ?? p, p) <= 0) out.pop();
-      out.push(p);
-    }
-    out.pop();
-    return out;
-  };
-  return [...half(sorted), ...half([...sorted].reverse())];
-}
-
-/** Keep the part of a polygon at or above y = minY, preserving winding; the cut edge lies on the line. */
-function clipAbove(polygon: THREE.Vector2[], minY: number): THREE.Vector2[] {
-  const out: THREE.Vector2[] = [];
-  polygon.forEach((a, i) => {
-    const b = polygon[(i + 1) % polygon.length] ?? a;
-    if (a.y >= minY) out.push(a);
-    if (a.y >= minY !== b.y >= minY) out.push(new THREE.Vector2(a.x + ((b.x - a.x) * (minY - a.y)) / (b.y - a.y), minY));
-  });
-  return out;
 }
 
 /* ---------------------------------------------------------------------------------------------

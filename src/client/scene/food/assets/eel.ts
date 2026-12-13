@@ -7,9 +7,10 @@
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
-import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Builder, canvasTexture, capsule, FoodDetail, glaze, noise3, noShadow, paintBy, Point2, Recipe, smoothstep, std } from '../core';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { Builder, canvasTexture, capsule, ellipse, FoodDetail, glaze, noise3, noShadow, paint, Point2, Recipe, smoothstep, std } from '../core';
+import { clipAbove, convexHull, gridGeometry, merge, seeded, sgnPow } from '../geometry';
+import { projectDecal, type Decal, taperedStroke } from '../decals';
 
 /* ------------------------------------------------------------------------------------------------
  * Dimensions
@@ -76,68 +77,7 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
 };
 
 /* ------------------------------------------------------------------------------------------------
- * Small helpers
- * ---------------------------------------------------------------------------------------------- */
-
-const sgnPow = (v: number, e: number): number => Math.sign(v) * Math.pow(Math.abs(v), e);
-
-const seeded = (seed: number): (() => number) => {
-  let s = seed;
-  return () => {
-    s = (s * 16807) % 2147483647;
-    return s / 2147483647;
-  };
-};
-
-const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
-  const merged = mergeGeometries(parts, false);
-  for (const part of parts) part.dispose();
-  if (!merged) throw new Error('eel: pieces with mismatched attributes cannot merge');
-  return merged;
-};
-
-/** Index a (rows + 1) x (cols + 1) vertex grid; rows advance so that (row step x column step) faces outward. */
-function gridIndex(rows: number, cols: number): number[] {
-  const index: number[] = [];
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < cols; j++) {
-      const a = i * (cols + 1) + j;
-      const up = a + cols + 1;
-      index.push(a, up, a + 1, up, up + 1, a + 1);
-    }
-  }
-  return index;
-}
-
-/**
- * Closed grid surface: the duplicated seam column shares one averaged normal, and the first and last rows (which
- * collapse to a point) take the given pole normals.
- */
-function gridGeometry(rows: number, cols: number, position: Float32Array, uv: Float32Array, firstPole: THREE.Vector3, lastPole: THREE.Vector3): THREE.BufferGeometry {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geometry.setIndex(gridIndex(rows, cols));
-  geometry.computeVertexNormals();
-  const normal = geometry.getAttribute('normal');
-  const n = new THREE.Vector3(), m = new THREE.Vector3();
-  for (let i = 0; i <= rows; i++) {
-    const a = i * (cols + 1);
-    const b = a + cols;
-    if (i === 0 || i === rows) {
-      const pole = i === 0 ? firstPole : lastPole;
-      for (let j = 0; j <= cols; j++) normal.setXYZ(a + j, pole.x, pole.y, pole.z);
-      continue;
-    }
-    n.fromBufferAttribute(normal, a).add(m.fromBufferAttribute(normal, b)).normalize();
-    normal.setXYZ(a, n.x, n.y, n.z);
-    normal.setXYZ(b, n.x, n.y, n.z);
-  }
-  return geometry;
-}
-
-/* ------------------------------------------------------------------------------------------------
- * Textures and materials (cache keys carry the dish name)
+ * Textures and materials
  * ---------------------------------------------------------------------------------------------- */
 
 /** Tileable rice grains: a colour map and a matching height map for the bump. */
@@ -328,21 +268,21 @@ function log(radius: number, length: number, segments: number, side: string, end
   const uv = geometry.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * 2, uv.getX(i));
   const sideColor = new THREE.Color(side), endColor = new THREE.Color(end), c = new THREE.Color();
-  return paintBy(geometry, (_p, n) => c.copy(sideColor).lerp(endColor, smoothstep(0.5, 0.9, Math.abs(n.y))));
+  return paint(geometry, (_p, n) => c.copy(sideColor).lerp(endColor, smoothstep(0.5, 0.9, Math.abs(n.y))));
 }
 
 /** Box with lighter ends (faces pointing along x), so the bar ends read as rounded caps. */
 function bar(detail: DetailSpec): THREE.BufferGeometry {
   const geometry = new RoundedBoxGeometry(BAR_LEN, BAR_H, BAR_D, detail.fine ? 4 : 2, 0.03);
   const body = new THREE.Color('#a9592a'), end = new THREE.Color('#cf8a58'), c = new THREE.Color();
-  return paintBy(geometry, (_p, n) => c.copy(body).lerp(end, smoothstep(0.4, 0.85, Math.abs(n.x))));
+  return paint(geometry, (_p, n) => c.copy(body).lerp(end, smoothstep(0.4, 0.85, Math.abs(n.x))));
 }
 
 function board(b: Builder, detail: DetailSpec): void {
   const wood = mat.wood();
   const box = (w: number, h: number, d: number, radius: number, hex: string): THREE.BufferGeometry => {
     const color = new THREE.Color(hex);
-    return paintBy(detail.fine ? new RoundedBoxGeometry(w, h, d, 1, radius) : new THREE.BoxGeometry(w, h, d), () => color);
+    return paint(detail.fine ? new RoundedBoxGeometry(w, h, d, 1, radius) : new THREE.BoxGeometry(w, h, d), () => color);
   };
   const foot = log(FOOT_R, FOOT_LEN, detail.logSegments, '#bf7442', '#df9e6e').rotateX(Math.PI / 2);
   for (const x of [-FOOT_X, FOOT_X]) b.add(foot, wood, [x, FOOT_R, 0]);
@@ -540,33 +480,6 @@ function bandSection(geometry: THREE.BufferGeometry, toBand: THREE.Matrix4): THR
   return out;
 }
 
-/** 2D convex hull (monotone chain), counter-clockwise. */
-function convexHull(points: readonly THREE.Vector2[]): THREE.Vector2[] {
-  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
-  const cross = (o: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2): number => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const half = (list: readonly THREE.Vector2[]): THREE.Vector2[] => {
-    const out: THREE.Vector2[] = [];
-    for (const p of list) {
-      while (out.length >= 2 && cross(out[out.length - 2] ?? p, out[out.length - 1] ?? p, p) <= 0) out.pop();
-      out.push(p);
-    }
-    out.pop();
-    return out;
-  };
-  return [...half(sorted), ...half([...sorted].reverse())];
-}
-
-/** Keep the part of a polygon at or above y = minY, preserving winding; the cut edge lies on the line. */
-function clipAbove(polygon: readonly THREE.Vector2[], minY: number): THREE.Vector2[] {
-  const out: THREE.Vector2[] = [];
-  polygon.forEach((a, i) => {
-    const b = polygon[(i + 1) % polygon.length] ?? a;
-    if (a.y >= minY) out.push(a);
-    if (a.y >= minY !== b.y >= minY) out.push(new THREE.Vector2(a.x + ((b.x - a.x) * (minY - a.y)) / (b.y - a.y), minY));
-  });
-  return out;
-}
-
 /**
  * A taut strip in the tilted band plane, wrapped up the rice front, over the fillet and down the rice back. It follows
  * the convex hull of the dish within the band's width, so it bridges the crease under the fillet's edges.
@@ -611,55 +524,18 @@ function bandGeometry(sections: readonly THREE.Vector2[], samples: number): THRE
  * Face decals, drawn flat in face coordinates and laid onto the rice front
  * ---------------------------------------------------------------------------------------------- */
 
-interface DecalSpec {
-  readonly shape: THREE.Shape;
+interface DecalSpec extends Decal {
   /** Shape origin in face coordinates (before the face roll). */
   readonly at: Point2;
-  readonly lift: number;
-  readonly color: (x: number, y: number) => THREE.Color;
 }
 
-function decal(spec: DecalSpec, { decalEdge, decalCurve }: DetailSpec): THREE.BufferGeometry {
-  const flat = new THREE.ShapeGeometry(spec.shape, decalCurve);
-  const fine = new TessellateModifier(decalEdge, 6).modify(flat);
-  flat.dispose();
-  fine.deleteAttribute('uv');
-  const pos = fine.getAttribute('position');
-  const colors = new Float32Array(pos.count * 3);
-  const normals = new Float32Array(pos.count * 3);
-  const n = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    const lx = pos.getX(i), ly = pos.getY(i);
-    spec.color(lx, ly).toArray(colors, i * 3);
+function decal(spec: DecalSpec, detail: DetailSpec): THREE.BufferGeometry {
+  return projectDecal(spec, detail, (lx, ly, point, normal) => {
     const [x, y] = facePoint(spec.at[0] + lx, spec.at[1] + ly);
     if (!onFaceWindow(x, y)) throw new Error(`eel: face decal leaves the smooth rice front at (${x.toFixed(3)}, ${y.toFixed(3)})`);
-    frontNormal(x, y, n);
-    pos.setXYZ(i, x + n.x * spec.lift, y + n.y * spec.lift, frontZ(x, y) + n.z * spec.lift);
-    n.toArray(normals, i * 3);
-  }
-  fine.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  fine.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  return fine;
-}
-
-/** Brush stroke along a polyline, full width in the middle and tapering toward both ends. */
-function taperedStroke(points: readonly Point2[], width: number): THREE.Shape {
-  const left: THREE.Vector2[] = [], right: THREE.Vector2[] = [];
-  points.forEach(([x, y], i) => {
-    const prev = points[Math.max(0, i - 1)] ?? [x, y];
-    const next = points[Math.min(points.length - 1, i + 1)] ?? [x, y];
-    const t = new THREE.Vector2(next[0] - prev[0], next[1] - prev[1]).normalize();
-    const half = (width / 2) * Math.pow(Math.max(0.2, Math.sin((Math.PI * i) / (points.length - 1))), 0.55);
-    left.push(new THREE.Vector2(x - t.y * half, y + t.x * half));
-    right.push(new THREE.Vector2(x + t.y * half, y - t.x * half));
-  });
-  return new THREE.Shape([...left, ...right.reverse()]);
-}
-
-function ellipse(rx: number, ry: number, rotation = 0): THREE.Shape {
-  const shape = new THREE.Shape();
-  shape.absellipse(0, 0, rx, ry, 0, Math.PI * 2, false, rotation);
-  return shape;
+    frontNormal(x, y, normal);
+    point.set(x, y, frontZ(x, y));
+  }, 'split');
 }
 
 /** Arc of `count + 1` points across `width`, sagging by `dip` in the middle (negative dip arches up). */
@@ -678,11 +554,7 @@ const TONGUE: Point2 = [0.021, -0.04];
 
 /** The card face: closed sleepy eyes under thin brows, a small smile with a green tongue at its corner, pink cheeks. */
 function faceGeometry(detail: DetailSpec): THREE.BufferGeometry {
-  const solid = (hex: string): (() => THREE.Color) => {
-    const c = new THREE.Color(hex);
-    return () => c;
-  };
-  const ink = solid('#7a1c17');
+  const ink = new THREE.Color('#7a1c17');
   const blushRx = 0.03, blushRy = 0.019;
   const blushCore = new THREE.Color('#e9677b'), riceTone = new THREE.Color('#efe9d4'), blushMix = new THREE.Color();
   const blush = (x: number, y: number): THREE.Color => blushMix.copy(blushCore).lerp(riceTone, smoothstep(0.35, 1, Math.hypot(x / blushRx, y / blushRy)));
@@ -692,16 +564,16 @@ function faceGeometry(detail: DetailSpec): THREE.BufferGeometry {
   for (const side of [-1, 1]) {
     specs.push(
       { shape: ellipse(blushRx, blushRy), at: [side * BLUSH_X, BLUSH_Y], lift: 0.001, color: blush },
-      { shape: taperedStroke(arc(0.076, 0.013), 0.0138), at: [side * EYE_X, EYE_Y], lift: 0.0022, color: ink },
+      { shape: taperedStroke(arc(0.076, 0.013), 0.0138, 0.2, 0.55), at: [side * EYE_X, EYE_Y], lift: 0.0022, color: ink },
     );
     if (!detail.fine) continue;
     specs.push(
-      { shape: taperedStroke(arc(0.048, -0.005), 0.0072), at: [side * (EYE_X - 0.006), EYE_Y + 0.024], lift: 0.0022, color: ink },
-      { shape: capsule([-0.009, 0.001], [0.009, -0.001], 0.0068), at: [side * BLUSH_X, BLUSH_Y], lift: 0.002, color: solid('#b4323f') },
+      { shape: taperedStroke(arc(0.048, -0.005), 0.0072, 0.2, 0.55), at: [side * (EYE_X - 0.006), EYE_Y + 0.024], lift: 0.0022, color: ink },
+      { shape: capsule([-0.009, 0.001], [0.009, -0.001], 0.0068), at: [side * BLUSH_X, BLUSH_Y], lift: 0.002, color: new THREE.Color('#b4323f') },
     );
   }
-  specs.push({ shape: taperedStroke(arc(0.04, 0.008), 0.0086), at: MOUTH, lift: 0.0022, color: ink });
-  if (detail.fine) specs.push({ shape: ellipse(0.0246, 0.0142, -0.78), at: TONGUE, lift: 0.0024, color: solid('#4f8c25') });
+  specs.push({ shape: taperedStroke(arc(0.04, 0.008), 0.0086, 0.2, 0.55), at: MOUTH, lift: 0.0022, color: ink });
+  if (detail.fine) specs.push({ shape: ellipse(0.0246, 0.0142, -0.78), at: TONGUE, lift: 0.0024, color: new THREE.Color('#4f8c25') });
   specs.push({ shape: ellipse(0.0218, 0.0114, -0.78), at: TONGUE, lift: 0.0032, color: tongue });
   return merge(specs.map((spec) => decal(spec, detail)));
 }

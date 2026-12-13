@@ -172,34 +172,7 @@ export function deform(geometry: THREE.BufferGeometry, fn: (v: THREE.Vector3) =>
   return geometry;
 }
 
-export function paint(geometry: THREE.BufferGeometry, fn: (v: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
-  const pos = geometry.getAttribute('position');
-  const count = pos.count;
-  const colors = new Float32Array(count * 3);
-  const v = new THREE.Vector3();
-  if (pos instanceof THREE.BufferAttribute && pos.itemSize === 3 && !pos.normalized) {
-    const arr = pos.array;
-    for (let i = 0, o = 0; i < count; i++, o += 3) {
-      v.set(arr[o]!, arr[o + 1]!, arr[o + 2]!);
-      const c = fn(v);
-      colors[o] = c.r;
-      colors[o + 1] = c.g;
-      colors[o + 2] = c.b;
-    }
-  } else {
-    for (let i = 0, o = 0; i < count; i++, o += 3) {
-      v.fromBufferAttribute(pos, i);
-      const c = fn(v);
-      colors[o] = c.r;
-      colors[o + 1] = c.g;
-      colors[o + 2] = c.b;
-    }
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geometry;
-}
-
-export function paintBy(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3, n: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
+export function paint(geometry: THREE.BufferGeometry, color: (p: THREE.Vector3, n: THREE.Vector3) => THREE.Color): THREE.BufferGeometry {
   const pos = geometry.getAttribute('position');
   const nor = geometry.getAttribute('normal');
   const count = pos.count;
@@ -241,9 +214,9 @@ export function capsule(a: Point2, b: Point2, width: number): THREE.Shape {
   return shape;
 }
 
-export function ellipse(rx: number, ry: number): THREE.Shape {
+export function ellipse(rx: number, ry: number, rotation = 0): THREE.Shape {
   const shape = new THREE.Shape();
-  shape.absellipse(0, 0, rx, ry, 0, Math.PI * 2, false, 0);
+  shape.absellipse(0, 0, rx, ry, 0, Math.PI * 2, false, rotation);
   return shape;
 }
 

@@ -3,34 +3,7 @@ import { describe, it } from "node:test";
 import * as THREE from "three";
 import { createFood, disposeFoodResources, releaseFood } from "./food";
 import { buildRoom, RestaurantKit } from "./restaurant";
-
-function withMockCanvas<T>(fn: () => T): T {
-  const prevDoc = (globalThis as { document?: unknown }).document;
-  const stubCtx = new Proxy(
-    {},
-    {
-      get(_, prop) {
-        if (prop === "createLinearGradient" || prop === "createRadialGradient") {
-          return () => ({ addColorStop() {} });
-        }
-        if (prop === "measureText") return () => ({ width: 50 });
-        return () => {};
-      },
-      set() {
-        return true;
-      },
-    },
-  );
-  (globalThis as { document?: unknown }).document = {
-    createElement: () => ({ width: 0, height: 0, getContext: () => stubCtx }),
-  };
-  try {
-    return fn();
-  } finally {
-    if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
-    else (globalThis as { document?: unknown }).document = prevDoc;
-  }
-}
+import { withMockCanvas } from "./mock-canvas";
 
 describe("scene performance invariants", () => {
   it("shares immutable InstancedMesh buffers across food clones without disposing them on releaseFood", () => {

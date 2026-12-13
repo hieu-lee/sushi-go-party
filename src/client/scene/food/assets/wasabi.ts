@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { cached, canvasTexture, noShadow, noise3, Point2, smoothstep } from '../core';
 import type { Builder, FoodDetail, Recipe } from '../core';
+import { plateProfile, smoothProfile } from '../geometry';
 
 interface DetailSpec {
   /** Columns around the paste and rows along its profile. */
@@ -22,13 +23,6 @@ const DETAIL: Readonly<Record<FoodDetail, DetailSpec>> = {
   low: { columns: 36, rows: 18, plateSegments: 40, plateSamples: 14 },
 };
 
-/** Spline through (radius, height) points, resampled evenly along its length and kept on or above y = 0. */
-function smoothProfile(points: readonly Point2[], samples: number): THREE.Vector2[] {
-  return new THREE.SplineCurve(points.map(([r, y]) => new THREE.Vector2(r, y)))
-    .getSpacedPoints(samples)
-    .map((p) => new THREE.Vector2(Math.max(0, p.x), Math.max(0, p.y)));
-}
-
 // Plate: a glossy hot-pink disc with a foot ring, a rounded raised rim and a flat inner well.
 
 /** Height of the plate's flat well floor, where the paste sits. */
@@ -41,14 +35,6 @@ const PLATE_UNDERSIDE: readonly Point2[] = [[0, 0.004], [0.205, 0.004], [0.218, 
 const PLATE_RIM: readonly Point2[] = [
   [0.262, 0], [0.276, 0.005], [0.33, 0.014], [0.385, 0.022], [0.414, 0.028], [0.428, 0.035], [0.43, 0.041], [0.425, 0.0465],
   [0.412, 0.049], [0.39, 0.0485], [0.355, 0.0445], [0.318, 0.037], [0.296, 0.0322], [0.278, PLATE_FLOOR],
-];
-
-/** The plate's lathe profile: the underside and foot as given, the rim smoothed, and an exactly flat well floor. */
-const plateProfile = (samples: number): THREE.Vector2[] => [
-  ...PLATE_UNDERSIDE.map(([r, y]) => new THREE.Vector2(r, y)),
-  ...smoothProfile(PLATE_RIM, samples).slice(1),
-  new THREE.Vector2(0.14, PLATE_FLOOR),
-  new THREE.Vector2(0, PLATE_FLOOR),
 ];
 
 // Paste: rings of a (radius, height) profile with superellipse cross-sections, leaning a little to
@@ -327,7 +313,7 @@ const plateMaterial = (): THREE.MeshPhysicalMaterial =>
 
 export const wasabi: Recipe = (b: Builder) => {
   const spec = DETAIL[b.detail];
-  b.add(new THREE.LatheGeometry(plateProfile(spec.plateSamples), spec.plateSegments), plateMaterial());
+  b.add(new THREE.LatheGeometry(plateProfile(PLATE_UNDERSIDE, PLATE_RIM, PLATE_FLOOR, spec.plateSamples), spec.plateSegments), plateMaterial());
   const paste = pasteGeometry(spec);
   b.add(paste.geometry, pasteMaterial(), [0, PLATE_FLOOR, 0]);
   b.add(faceDecal(paste), faceMaterial(), [0, PLATE_FLOOR, 0]);

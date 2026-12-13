@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { canvasTexture, glaze, noShadow, rng, smoothstep } from '../core';
 import type { FoodDetail, Point2, Recipe } from '../core';
+import { vesselWall } from '../geometry';
 
 /** A profile point (radius, height), or a face point (angle round the cup in degrees, height). */
 const DEG = Math.PI / 180;
@@ -53,39 +54,7 @@ const V = { underside: 0, foot: 0.015, wall: 0.05, lip: 0.92, inner: 0.96, end: 
 /** Texture row of a height on the outer wall. */
 const wallV = (y: number): number => V.wall + ((V.lip - V.wall) * (y - WALL_BOTTOM)) / (WALL_TOP - WALL_BOTTOM);
 
-const wallCurve = (): THREE.CatmullRomCurve3 =>
-  new THREE.CatmullRomCurve3(WALL.map(([r, y]) => new THREE.Vector3(r, y, 0)), false, 'centripetal');
-
-interface WallTable {
-  readonly y: Float64Array;
-  readonly r: Float64Array;
-}
-
-let wallTable: WallTable | null = null;
-
-/** The wall radius sampled densely by height. Built on first use; it holds plain numbers, not GPU resources. */
-function wall(): WallTable {
-  if (wallTable) return wallTable;
-  const points = wallCurve().getPoints(400);
-  wallTable = { y: Float64Array.from(points, (p) => p.y), r: Float64Array.from(points, (p) => p.x) };
-  return wallTable;
-}
-
-/** Outer wall radius at a height, held constant beyond the wall's ends. */
-function wallRadius(y: number): number {
-  const table = wall();
-  const last = table.y.length - 1;
-  if (y <= (table.y[0] ?? 0)) return table.r[0] ?? 0;
-  if (y >= (table.y[last] ?? 0)) return table.r[last] ?? 0;
-  let lo = 0, hi = last;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if ((table.y[mid] ?? 0) <= y) lo = mid;
-    else hi = mid;
-  }
-  const y0 = table.y[lo] ?? 0, y1 = table.y[hi] ?? 1;
-  return THREE.MathUtils.lerp(table.r[lo] ?? 0, table.r[hi] ?? 0, (y - y0) / (y1 - y0));
-}
+const { wallCurve, wallRadius } = vesselWall(WALL, 400);
 
 /** Point on the outer wall at angle `theta` (0 at the front, toward +x) and height `y`, lifted along the wall normal. */
 function onWall(theta: number, y: number, lift: number, out: THREE.Vector3): THREE.Vector3 {

@@ -16,6 +16,7 @@ import { FRUIT_CARD_ICONS } from '../../../../game/catalog';
 import type { FruitType } from '../../../../game/catalog';
 import { cached, canvasTexture, smoothstep } from '../core';
 import type { Builder, FoodDetail, Point2, Recipe } from '../core';
+import { plateProfile, smoothProfile } from '../geometry';
 
 type Rgb = readonly [number, number, number];
 
@@ -62,13 +63,6 @@ const linear = ([r, g, b]: Rgb): Rgb => {
   const c = new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
   return [c.r, c.g, c.b];
 };
-
-/** Spline through (radius, height) points, resampled evenly along its length and kept on or above y = 0. */
-function smoothProfile(points: readonly Point2[], samples: number): THREE.Vector2[] {
-  return new THREE.SplineCurve(points.map(([r, y]) => new THREE.Vector2(r, y)))
-    .getSpacedPoints(samples)
-    .map((p) => new THREE.Vector2(Math.max(0, p.x), Math.max(0, p.y)));
-}
 
 /** Indexed geometry from flat position, normal and uv arrays (and optional colours). */
 function meshOf(positions: number[], normals: number[], uvs: number[] | null, colors: number[] | null, index: number[]): THREE.BufferGeometry {
@@ -833,13 +827,6 @@ const PLATE_RIM: readonly Point2[] = [
   [0.412, 0.053], [0.395, 0.0505], [0.372, 0.044], [0.35, 0.0362], [0.332, 0.0292], [PLATE_FLAT, PLATE_FLOOR],
 ];
 
-const plateProfile = (samples: number): THREE.Vector2[] => [
-  ...PLATE_UNDERSIDE.map(([r, y]) => new THREE.Vector2(r, y)),
-  ...smoothProfile(PLATE_RIM, samples).slice(1),
-  new THREE.Vector2(0.14, PLATE_FLOOR),
-  new THREE.Vector2(0, PLATE_FLOOR),
-];
-
 /* ---------------------------------------------------------------------------------------------
  * Layout: where each of the card's two fruits stands on the plate.
  * ------------------------------------------------------------------------------------------- */
@@ -949,7 +936,7 @@ function addPineapple(b: Builder, parts: PineappleParts, place: Extract<Placemen
 
 export const fruit: Recipe = (b: Builder, variant) => {
   const detail = DETAIL[b.detail];
-  b.add(new THREE.LatheGeometry(plateProfile(detail.plateSamples), detail.plateSegments), plateMaterial());
+  b.add(new THREE.LatheGeometry(plateProfile(PLATE_UNDERSIDE, PLATE_RIM, PLATE_FLOOR, detail.plateSamples), detail.plateSegments), plateMaterial());
   let pineapple: PineappleParts | null = null;
   for (const place of placements(pairOf(variant))) {
     if (place.kind === 'pineapple') {

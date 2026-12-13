@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FoodDetail, Recipe, glaze, noShadow, std, Point2, smoothstep, capsule, ellipse } from '../core';
+import { merge } from '../geometry';
+import { projectDecal, type Decal } from '../decals';
 
 /**
  * Edamame card: one glossy lime pod lying across a round red plate with a thin pink rim. The pod's upper shell swells
@@ -123,13 +123,6 @@ function smax(a: number, b: number, k: number): number {
   const h = Math.max(width - Math.abs(a - b), 0) / width;
   return Math.max(a, b) + (h * h * width) / 4;
 }
-
-const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
-  const merged = mergeGeometries(parts, false);
-  for (const part of parts) part.dispose();
-  if (!merged) throw new Error('edamame: pieces with mismatched attributes cannot merge');
-  return merged;
-};
 
 // Pod shell
 
@@ -305,12 +298,9 @@ function lobeGeometry(lobe: Lobe, { beanW, beanH }: DetailSpec): THREE.BufferGeo
 
 // Face decals: drawn in each bean's face plane and projected onto its lobe along the card view
 
-interface DecalSpec {
-  readonly shape: THREE.Shape;
+interface DecalSpec extends Decal {
   /** Shape origin in the face plane (before the face roll), relative to the eye line. */
   readonly at: Point2;
-  readonly lift: number;
-  readonly color: THREE.Color;
 }
 
 /**
@@ -329,30 +319,11 @@ function projectOnLobe(lobe: Lobe, s: number, t: number, point: THREE.Vector3, n
   o.addScaledVector(d, hit).applyMatrix3(lobe.normalMatrix).normalize();
 }
 
-function decal(spec: DecalSpec, lobe: Lobe, { decalEdge, decalCurve }: DetailSpec): THREE.BufferGeometry {
-  const flat = new THREE.ShapeGeometry(spec.shape, decalCurve);
-  const split = new TessellateModifier(decalEdge, 6).modify(flat);
-  flat.dispose();
-  split.deleteAttribute('uv');
-  split.deleteAttribute('normal');
-  // Weld the split triangles so each shared corner is projected once.
-  const fine = mergeVertices(split, 1e-7);
-  split.dispose();
-  const pos = fine.getAttribute('position');
-  const colors = new Float32Array(pos.count * 3);
-  const normals = new Float32Array(pos.count * 3);
-  const point = new THREE.Vector3(), normal = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    const [s, t] = faceOffset(lobe.bean.face, [spec.at[0] + pos.getX(i), spec.at[1] + pos.getY(i)]);
+function decal(spec: DecalSpec, lobe: Lobe, detail: DetailSpec): THREE.BufferGeometry {
+  return projectDecal(spec, detail, (x, y, point, normal) => {
+    const [s, t] = faceOffset(lobe.bean.face, [spec.at[0] + x, spec.at[1] + y]);
     projectOnLobe(lobe, s, t, point, normal);
-    point.addScaledVector(normal, spec.lift);
-    pos.setXYZ(i, point.x, point.y, point.z);
-    normal.toArray(normals, i * 3);
-    spec.color.toArray(colors, i * 3);
-  }
-  fine.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  fine.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  return fine;
+  }, 'shared');
 }
 
 /** The pink smile: an even-width arc with round ends, its ends turned up. */

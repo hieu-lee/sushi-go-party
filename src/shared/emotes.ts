@@ -6,8 +6,6 @@ export const EMOTES = ['smug', 'rage', 'cry', 'laugh', 'shock'] as const;
 
 export type EmoteId = (typeof EMOTES)[number];
 
-export const isEmote = (value: unknown): value is EmoteId => (EMOTES as readonly unknown[]).includes(value);
-
 export interface EmoteSpec {
   readonly id: EmoteId;
   /** Desktop Ctrl+1..5 shortcut slot (1-indexed). */
