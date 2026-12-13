@@ -82,7 +82,8 @@ const scoreShow = new ScoreShow({
 /** Effects that need the freshly rendered DOM (seat positions). Flushed at the end of render. */
 const afterRender: (() => void)[] = [];
 
-const connection = new RoomConnection();
+const serverOrigin = import.meta.env.VITE_SERVER_ORIGIN;
+const connection = new RoomConnection(serverOrigin ? { url: serverOrigin, path: "/sushi-go-party/socket.io" } : {});
 const voice = new VoiceChat(connection, { container: appRoot });
 const menuHeaderWatcher = new MenuHeaderWatcher();
 let scene: SushiScene | null = null;

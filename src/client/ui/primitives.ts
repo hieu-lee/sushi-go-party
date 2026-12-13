@@ -118,7 +118,7 @@ export type DialogId =
 
 export function dishImage(type: string, variant?: number): string {
   const file = `${encodeURIComponent(type)}${variant === undefined ? "" : `-${variant}`}`;
-  return `<img src="/icons/${file}.png" width="200" height="180" alt="" loading="lazy" decoding="async">`;
+  return `<img src="./icons/${file}.png" width="200" height="180" alt="" loading="lazy" decoding="async">`;
 }
 
 export function dishChip(type: DishKey | "flipped", variant?: number): string {
@@ -154,12 +154,12 @@ export const seatColors = [
 ];
 
 /** The home link (with an id, so a render that parses the header again keeps its focus). */
-export const brand = `<a class="brand" id="home-link" href="/" aria-label="Sushi Go Party home"><span class="brand-mark">${icon("sushi")}</span><span class="wordmark">Sushi Go!<small>PARTY AT THE TABLE</small></span></a>`;
+export const brand = `<a class="brand" id="home-link" href="./" aria-label="Sushi Go Party home"><span class="brand-mark">${icon("sushi")}</span><span class="wordmark">Sushi Go!<small>PARTY AT THE TABLE</small></span></a>`;
 
 /** A seat's chip: its buddy's picture on the seat colour (initials when the buddy is unknown). */
 export function avatar(name: string, index: number, extra = "", buddy?: Avatar): string {
   const face = buddy
-    ? `<img src="/avatars/${buddy}.png" width="256" height="256" alt="" decoding="async">`
+    ? `<img src="./avatars/${buddy}.png" width="256" height="256" alt="" decoding="async">`
     : escape(name.slice(0, 2).toUpperCase());
   return `<span class="avatar${buddy ? " buddy" : ""} ${extra}" style="--seat-color:${seatColors[index % seatColors.length]}">${face}</span>`;
 }

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -65,6 +65,9 @@ export interface ServerOptions {
   mode?: 'api' | 'production' | 'dev';
   /** Project root holding `dist/` and the Vite config. */
   root?: string;
+  releaseSha?: string;
+  /** Private, one-use handoff file outside the served directory, for managed restarts. */
+  restartFile?: string;
   /** Extra browser origins allowed to open a socket. Same-origin is always allowed. */
   allowedOrigins?: string[];
   registry?: Partial<RegistryLimits>;
@@ -126,11 +129,11 @@ type GameSocket = Socket<UntrustedListeners, ServerToClientEvents, Record<string
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
-/** Only a loopback peer (the local cloudflared) is trusted to name the real client. */
+/** Only a loopback peer (the local reverse proxy) is trusted to name the real client. */
 export function clientIp(remote: string | undefined, headers: IncomingMessage['headers']): string {
   const address = remote ?? 'unknown';
   if (!LOOPBACK.has(address)) return address;
-  const forwarded = headers['cf-connecting-ip'] ?? headers['x-forwarded-for'];
+  const forwarded = headers['x-forwarded-for'];
   const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
   return first ? first.slice(0, 64) : address;
 }
@@ -183,6 +186,8 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
   const log = options.log ?? (() => undefined);
   const rate: RateLimits = { ...DEFAULT_RATE_LIMITS, ...options.rate };
   const registry = new RoomRegistry({ ...DEFAULT_REGISTRY_LIMITS, ...options.registry });
+  const restartFile = options.restartFile;
+  if (restartFile && existsSync(restartFile)) registry.restore(readFileSync(restartFile), Date.now());
   const ice = options.ice ?? iceConfigFromEnv(process.env);
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
 
@@ -206,7 +211,7 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
     if (mode === 'production') res.setHeader('Content-Security-Policy', PRODUCTION_CSP);
     if (req.url === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end('{"ok":true}');
+      res.end(JSON.stringify({ ok: true, releaseSha: options.releaseSha }));
       return;
     }
     if (mode === 'dev' && vite) {
@@ -559,13 +564,19 @@ export function createSushiServer(options: ServerOptions = {}): SushiServer {
           resolve();
         });
       });
+      if (restartFile && existsSync(restartFile)) unlinkSync(restartFile);
       const address = httpServer.address() as AddressInfo;
       const shown = address.address === '::' || address.address === '0.0.0.0' ? 'localhost' : address.address;
       return { port: address.port, host: address.address, url: `http://${shown.includes(':') ? `[${shown}]` : shown}:${address.port}` };
     },
     async close() {
+      if (restartFile && httpServer.listening && registry.size > 0) {
+        writeFileSync(restartFile + '.next', registry.snapshot(Date.now()), { mode: 0o600 });
+        renameSync(restartFile + '.next', restartFile);
+      }
       clearInterval(sweeper);
-      io.disconnectSockets(true);
+      // A server-side disconnect disables automatic reconnect. A release only closes the transport.
+      if (!restartFile) io.disconnectSockets(true);
       await vite?.close();
       await new Promise<void>((resolve) => {
         void io.close(() => resolve());

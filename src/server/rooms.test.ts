@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { request, createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -10,7 +13,7 @@ import { EMOTE_DURATION_MS } from '../shared/emotes';
 import type { VoiceSignal } from '../shared/protocol';
 import { iceConfigFromEnv, iceServersFor } from './ice';
 import { Client, closeAll, connect, startServer, table, takeClients, until } from './net-testkit';
-import { Room, type Seat } from './rooms';
+import { Room, RoomRegistry, type Seat } from './rooms';
 import { assertClientIsClean } from './view-oracle';
 
 // Everything every raw client received, rematch lobby views included, keeps to the published shapes.
@@ -259,6 +262,20 @@ describe('rooms over real sockets', () => {
     assert.equal(host!.view.players.find((p) => p.id === guest!.selfId)?.connected, true, 'closing the stale socket must not mark the seat offline');
     assert.equal(back.socket.connected, false, 'replaced socket is cut off');
     assert.equal((await duplicate.pickFirst()).ok, true);
+  });
+
+  it('keeps the host when a guest reconnects first after an update, then migrates if the host stays offline', async () => {
+    const { url, server } = await startServer();
+    const [host, guest] = await table(url, ['Host', 'Guest']);
+    assert.ok((await host.ask('game:start', {})).ok);
+    const restored = new RoomRegistry();
+    restored.restore(server.registry.snapshot(1000), 1100);
+    const room = restored.get(host.code)!;
+    room.attach(room.seat(guest.selfId)!, 'new-guest');
+    room.migrateHost();
+    assert.equal(room.hostId, host.selfId);
+    const { changed } = restored.sweep(31_000);
+    assert.equal(changed[0]?.hostId, guest.selfId);
   });
 
   it('migrates the host in the lobby and drops offline lobby seats after the grace period', async () => {
@@ -1284,6 +1301,34 @@ describe('RoomConnection client', () => {
     const pending = assert.rejects(c.create('Host'), (error: unknown) => error instanceof RequestError && error.code === 'offline');
     queueMicrotask(() => c.dispose());
     await pending;
+  });
+
+  it('reclaims both private hands and the pending pick after a managed release', async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'sushi-handoff-'));
+    const options = { restartFile: join(dir, 'rooms.bin') };
+    let active = await startServer(options);
+    t.after(async () => {
+      await active.server.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const host = connection(active.url), guest = connection(active.url);
+    const { code } = await host.create('Host');
+    await guest.join(code, 'Guest');
+    await host.start();
+    await until(() => guest.state.view?.game != null && host.state.view?.game != null, 'dealt');
+    const hand = host.state.view!.game!.hand, other = guest.state.view!.game!.hand;
+    await host.act({ type: 'pick', cardIds: [hand[0]!.id] });
+    await until(() => host.state.view?.game?.myPick === hand[0]!.id, 'picked');
+    await active.server.close();
+    await until(() => !host.isSeated && !guest.isSeated, 'offline');
+    active = await startServer({ ...options, releaseSha: 'second' }, active.port);
+    await until(() => host.isSeated && guest.isSeated, 'rejoined', 8000);
+    assert.equal(host.state.view?.hostId, host.state.view?.selfId);
+    assert.deepEqual(host.state.view?.game?.hand, hand);
+    assert.deepEqual(guest.state.view?.game?.hand, other);
+    assert.equal(host.state.view?.game?.myPick, hand[0]!.id);
+    assert.equal(guest.state.view?.game?.myPick, null);
+    assert.deepEqual(await (await fetch(active.url + '/healthz')).json(), { ok: true, releaseSha: 'second' });
   });
 
   it('keeps reconnecting after a graceful server shutdown and reports the seat lost once the server is back without the table', async () => {

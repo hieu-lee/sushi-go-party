@@ -16,13 +16,7 @@ For local development:
 pnpm dev
 ```
 
-For friends on different networks, install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and run:
-
-```sh
-pnpm play:online
-```
-
-Keep the terminal open. Open the printed HTTPS link, set a table, and share its invite link with your friends. Everyone in the lobby sees tonight's menu, with what each dish does. The host taps Change menu to pick a set menu or build one course by course (each dish shows its effect and any player-count limit), then starts when everyone is seated. All players are human; there is no single-player mode. Use headphones and enable the microphone button to join voice chat.
+For online games, [play on GitHub Pages](https://hieu-lee.github.io/sushi-go-party/), set a table, and share its invite link with your friends. The laptop hosts the multiplayer server and must be online. See [hosting and releases](infra/README.md). Everyone in the lobby sees tonight's menu, with what each dish does. The host taps Change menu to pick a set menu or build one course by course (each dish shows its effect and any player-count limit), then starts when everyone is seated. All players are human; there is no single-player mode. Use headphones and enable the microphone button to join voice chat.
 
 ## At the table
 

@@ -1,0 +1,19 @@
+[Unit]
+Description=Sushi Go Party multiplayer server
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/.local/share/sushi-go-party-server/current
+EnvironmentFile=%h/.local/share/sushi-go-party-server/current/release.env
+EnvironmentFile=-%h/.config/sushi-go-party/voice.env
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=8788 SUSHI_API_ONLY=1
+Environment=ALLOWED_ORIGINS=https://hieu-lee.github.io
+Environment=SUSHI_RESTART_FILE=%h/.local/share/sushi-go-party-server/rooms.bin
+ExecStart=/usr/local/bin/node index.js
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

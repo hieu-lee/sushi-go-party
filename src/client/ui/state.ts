@@ -97,7 +97,7 @@ function readUrlCode(search = typeof location === "undefined" ? "" : location.se
 
 export function setUrlRoom(code: string | null): void {
   if (typeof location === "undefined" || typeof history === "undefined") return;
-  const next = code ? `/?room=${code}` : "/";
+  const next = location.pathname + (code ? `?room=${code}` : "");
   if (location.pathname + location.search !== next)
     history.replaceState(null, "", next);
 }

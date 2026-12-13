@@ -12,7 +12,7 @@ function avatarPicker(selected: Avatar): string {
   const options = AVATARS.map((id) => {
     const look = AVATAR_LOOKS[id];
     const checked = id === selected;
-    return `<label class="buddy-option" title="${escape(look.label)}"><input type="radio" id="buddy-${id}" name="avatar" value="${id}"${checked ? " checked" : ""}><span class="buddy-face"><img src="/avatars/${id}.png" width="256" height="256" alt="" decoding="async"></span><span class="sr-only">${escape(look.label)}</span></label>`;
+    return `<label class="buddy-option" title="${escape(look.label)}"><input type="radio" id="buddy-${id}" name="avatar" value="${id}"${checked ? " checked" : ""}><span class="buddy-face"><img src="./avatars/${id}.png" width="256" height="256" alt="" decoding="async"></span><span class="sr-only">${escape(look.label)}</span></label>`;
   }).join("");
   return `<fieldset class="buddy-picker"><legend>Sit as <b>${escape(AVATAR_LOOKS[selected].label)}</b><span class="buddy-swipe">Swipe for more</span></legend><div class="buddy-grid" data-scroll-key="landing-avatars">${options}</div></fieldset>`;
 }

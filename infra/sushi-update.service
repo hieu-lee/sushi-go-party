@@ -1,0 +1,9 @@
+[Unit]
+Description=Deploy a verified Sushi Go Party main release
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/.local/share/sushi-go-party-server/update.sh
+TimeoutStartSec=5min
+UMask=0077

@@ -4,7 +4,6 @@
     "dev": "tsx watch src/server/index.ts",
     "build": "tsc --noEmit && vite build && tsx src/server/precompress.ts dist",
     "start": "NODE_ENV=production tsx src/server/index.ts",
-    "play:online": "node scripts/play-online.mjs",
     "test:rules": "tsx --test src/game/*.test.ts",
     "test:rooms": "tsx --test src/server/*.test.ts",
     "test:client": "tsx --test \"src/client/**/*.test.ts\"",

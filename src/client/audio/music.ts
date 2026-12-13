@@ -6,7 +6,7 @@
  * one in view plays.
  */
 
-const MUSIC_SRC = '/audio/hot-spring-town.mp3';
+const MUSIC_SRC = './audio/hot-spring-town.mp3';
 export const MUSIC_STORAGE_KEY = 'sushi-go-party:music-muted';
 
 /** The part of an `<audio>` element the music uses. */

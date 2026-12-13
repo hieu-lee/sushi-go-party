@@ -48,6 +48,8 @@ export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'
 export interface ConnectionOptions {
   /** Server origin. Default: the page's own origin. */
   url?: string;
+  /** Public Socket.IO endpoint when a reverse proxy mounts the API under a prefix. */
+  path?: string;
   /** Where identity tokens live. Default: sessionStorage (in-memory when unavailable). */
   storage?: KeyValueStorage;
   /** Milliseconds before a request is reported as 'timeout'. */
@@ -114,7 +116,7 @@ export class RoomConnection {
   constructor(options: ConnectionOptions = {}) {
     this.storage = options.storage ?? defaultStorage();
     this.timeoutMs = options.requestTimeoutMs ?? 10_000;
-    const socketOptions = { autoConnect: false, reconnectionDelay: options.reconnectDelayMs ?? 1000, reconnectionDelayMax: 5000 };
+    const socketOptions = { path: options.path ?? '/socket.io', autoConnect: false, reconnectionDelay: options.reconnectDelayMs ?? 1000, reconnectionDelayMax: 5000 };
     this.socket = options.url ? io(options.url, socketOptions) : io(socketOptions);
 
     this.socket.on('connect', () => {

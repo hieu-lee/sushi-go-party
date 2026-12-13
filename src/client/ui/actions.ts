@@ -766,7 +766,7 @@ export class ActionController {
   }
 
   copyLink(code: string): void {
-    const link = `${location.origin}/?room=${code}`;
+    const link = `${location.origin}${location.pathname}?room=${code}`;
     const done = () => {
       sfx.play("copied");
       this.deps.feedback.toast("Invite link copied");

@@ -1,0 +1,89 @@
+name: Publish Sushi Go Party
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sushi-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      VITE_SERVER_ORIGIN: ${{ vars.VITE_SERVER_ORIGIN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - name: Check multiplayer, private views and the browser client
+        run: |
+          pnpm exec tsx --test src/server/{rooms,integrity,voice}.test.ts
+          pnpm exec tsx --test src/client/ui/{ui-architecture,emote-controller}.test.ts src/client/scene/perf-invariants.test.ts
+      - name: Compile the laptop server
+        run: |
+          pnpm exec vite build --ssr src/server/index.ts --outDir server
+          cp package.json pnpm-lock.yaml server/
+          echo "$GITHUB_SHA" > server/commit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sushi-server
+          overwrite: true
+          path: |
+            server/*.js
+            server/package.json
+            server/pnpm-lock.yaml
+            server/commit
+          if-no-files-found: error
+      - name: Build the project site
+        run: |
+          [[ "$VITE_SERVER_ORIGIN" =~ ^https://sts-[0-9-]+\.[0-9a-f-]+\.sslip\.io:18443$ ]]
+          pnpm exec vite build --base=/sushi-go-party/
+          grep -q '/sushi-go-party/assets/' dist/index.html
+          grep -Fq "$VITE_SERVER_ORIGIN" dist/assets/index-*.js
+          echo "$GITHUB_SHA" > dist/release.txt
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        with:
+          path: dist
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Require the matching laptop release
+        env:
+          ORIGIN: ${{ vars.VITE_SERVER_ORIGIN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..55}; do
+            if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+              echo 'Superseded by another push.'
+              exit 1
+            fi
+            if curl -fsS --max-time 5 "$ORIGIN/sushi-go-party/healthz" | jq -e --arg sha "$GITHUB_SHA" '.ok and .releaseSha == $sha' >/dev/null; then exit 0; fi
+            sleep 6
+          done
+          exit 1
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

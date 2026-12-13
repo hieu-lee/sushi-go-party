@@ -1,3 +1,4 @@
+import { deserialize, serialize } from 'node:v8';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_MENU, validateMenu, type Menu } from '../game/catalog';
 import { GameRuleError, act, createGame, nextRound, projectViews } from '../game/engine';
@@ -46,6 +47,8 @@ interface JoinOutcome {
 export class Room {
   readonly seats: Seat[] = [];
   hostId = '';
+  /** An online host gets the lobby reconnect window to reclaim after a managed restart. */
+  hostGraceUntil = 0;
   menu: Menu = structuredClone(DEFAULT_MENU);
   game: GameState | null = null;
   /** Revision at which the current game started: an end request from a view before it is for an earlier game. */
@@ -125,6 +128,7 @@ export class Room {
   attach(seat: Seat, socketId: string): string | null {
     const previous = seat.socketId !== socketId ? seat.socketId : null;
     seat.socketId = socketId;
+    if (seat.id === this.hostId) this.hostGraceUntil = 0;
     seat.disconnectedAt = null;
     return previous;
   }
@@ -141,7 +145,7 @@ export class Room {
   /** Hands the host role to the first connected seat when the host is offline. */
   migrateHost(): void {
     const host = this.seat(this.hostId);
-    if (host && host.socketId !== null) return;
+    if (host && (host.socketId !== null || this.hostGraceUntil)) return;
     const next = this.seats.find((s) => s.socketId !== null);
     if (next) this.hostId = next.id;
   }
@@ -282,6 +286,29 @@ export class RoomRegistry {
 
   constructor(readonly limits: RegistryLimits = DEFAULT_REGISTRY_LIMITS) {}
 
+  /** A private handoff between releases. V8 preserves seat hash Buffers and shared card references. */
+  snapshot(now: number): Buffer {
+    const rooms = Array.from(this.rooms.values(), ({ seating: _, ...room }) => ({
+      ...room,
+      hostGraceUntil: room.seats.some((seat) => seat.id === room.hostId && seat.socketId !== null)
+        ? now + this.limits.lobbyGraceMs : room.hostGraceUntil,
+      // Connected tables can have been talking for longer than the abandoned-table timeout.
+      lastActivity: room.seats.some((seat) => seat.socketId !== null) ? now : room.lastActivity,
+      seats: room.seats.map((seat) => ({ ...seat, socketId: null, disconnectedAt: seat.disconnectedAt ?? now })),
+    }));
+    return serialize({ version: 1, rooms });
+  }
+
+  restore(bytes: Buffer, now: number): void {
+    const saved = deserialize(bytes);
+    if (saved?.version !== 1 || !Array.isArray(saved.rooms)) throw new Error('Unsupported room snapshot');
+    for (const data of saved.rooms) {
+      const room = Object.assign(new Room(data.code, now), data);
+      this.rooms.set(room.code, room);
+    }
+    this.sweep(now);
+  }
+
   get size(): number {
     return this.rooms.size;
   }
@@ -317,11 +344,17 @@ export class RoomRegistry {
     const changed: Room[] = [];
     const closed: Room[] = [];
     for (const room of this.rooms.values()) {
+      const previousHost = room.hostId;
+      if (room.hostGraceUntil && now >= room.hostGraceUntil) {
+        room.hostGraceUntil = 0;
+        room.migrateHost();
+      }
+      const previousSize = room.seats.length;
       if (room.game === null) {
         const expired = room.seats.filter((s) => s.disconnectedAt !== null && now - s.disconnectedAt >= this.limits.lobbyGraceMs);
         for (const seat of expired) room.remove(seat);
-        if (expired.length > 0) changed.push(room);
       }
+      if (previousHost !== room.hostId || previousSize !== room.seats.length) changed.push(room);
       const idle = now - room.lastActivity;
       const abandoned = room.connectedCount === 0 && idle >= this.limits.abandonedMs;
       if (room.seats.length === 0 || abandoned || idle >= this.limits.idleMs) {
