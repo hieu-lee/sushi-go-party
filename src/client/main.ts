@@ -59,20 +59,22 @@ loadingProgress.value = 12;
 // A driver that stops making progress must not strand players in a resumed game.
 // Keep syncing the scene behind the keyboard/touch hand until it actually draws.
 const LOADING_STALL_MS = 15_000;
-let delayed = false;
-let loadingTimeout = window.setTimeout(onLoadingStall, LOADING_STALL_MS);
-function onLoadingStall(): void {
-  delayed = true;
+let loadingTimeout = window.setTimeout(useFallback, LOADING_STALL_MS);
+function useFallback(): void {
+  ui.photoMode = false;
+  scene?.cancelCanvasDrag();
+  scene?.releasePointer();
   stageEl.inert = true;
   look.setScene(null);
   actions.setScene(null);
-  showTable();
+  if (appRoot.inert) showTable();
+  else render();
 }
 function onProgress(percent: number): void {
   if (!appRoot.inert || percent <= loadingProgress.value) return;
   loadingProgress.value = percent;
   window.clearTimeout(loadingTimeout);
-  loadingTimeout = window.setTimeout(onLoadingStall, LOADING_STALL_MS);
+  loadingTimeout = window.setTimeout(useFallback, LOADING_STALL_MS);
 }
 function showTable(): void {
   window.clearTimeout(loadingTimeout);
@@ -82,11 +84,10 @@ function showTable(): void {
   loadingEl.classList.add("done");
   window.setTimeout(() => loadingEl.remove(), 550);
   // A pending choice may have mounted while inert, when the browser ignores focus().
-  if (delayed || uiEl.querySelector("[role=dialog]")) render();
+  if ((stageEl.inert && uiEl.childElementCount) || uiEl.querySelector("[role=dialog]")) render();
 }
 function onFirstFrame(): void {
-  if (!delayed) return showTable();
-  delayed = false;
+  if (!stageEl.inert) return showTable();
   stageEl.inert = false;
   look.setScene(scene);
   actions.setScene(scene);
@@ -154,7 +155,7 @@ const emotes = new EmoteController({
     if (!room || !connection.isSeated) return;
     const selfName = room.players.find((p) => p.id === room.selfId)?.name ?? "You";
     // During a 3D match, emotes render immersively in front of each player's face in-world (no top-left 2D cards).
-    const show2d = scene === null || delayed || !room.game;
+    const show2d = stageEl.inert || !room.game;
     emotes.showReaction(room.selfId, emote, selfName, true, show2d);
     if (room.game) scene?.showSeatEmote(room.selfId, emote);
     connection.sendEmote(emote);
@@ -202,6 +203,14 @@ try {
   scene = new SushiScene(stageEl, (id) => actions.onScenePick(id), {
     onProgress,
     onFirstFrame,
+    onContextLost: useFallback,
+    onRenderError: (error) => {
+      console.error("3D scene unavailable", error);
+      const failed = scene;
+      scene = null;
+      useFallback();
+      failed?.dispose();
+    },
     onOpenTray: () => {
       const game = connection.state.view?.game;
       if (game?.phase === "draft" && game.myPick === null) {
@@ -217,7 +226,7 @@ try {
   });
 } catch (error) {
   console.error("3D scene unavailable", error);
-  showTable();
+  useFallback();
 }
 look.setScene(scene);
 actions.setScene(scene);
@@ -407,7 +416,7 @@ function render(): void {
   // A table (an invite resumed, or a seat reclaimed) ends the walk: the lobby takes the camera back.
   if (room) ui.photoMode = false;
   // (Without the 3D scene there is nothing to walk around in.)
-  const hasScene = scene !== null && !delayed;
+  const hasScene = !stageEl.inert;
   const photoMode = ui.photoMode && hasScene;
   if (ui.customOpen && !(room && !game && room.hostId === room.selfId)) ui.customOpen = false;
   const dialog = activeDialog(room, ui, actions.leavingTable);
@@ -703,7 +712,7 @@ connection.onEmote((from, emote) => {
   if (!room) return;
   const sender = room.players.find((p) => p.id === from);
   if (!sender) return;
-  const show2d = scene === null || delayed || !room.game;
+  const show2d = stageEl.inert || !room.game;
   if (room.game) scene?.showSeatEmote(from, emote);
   emotes.showReaction(from, emote, sender.name, false, show2d);
 });

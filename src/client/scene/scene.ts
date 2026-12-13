@@ -20,7 +20,7 @@ import { DEFAULT_AVATAR, type SeatLook } from '../../shared/avatars';
 import { EMOTE_DURATION_MS, type EmoteId } from '../../shared/emotes';
 import { sameLook, type Look } from './look';
 import { buddyProgramKeepers, createEmoteTexture, SeatAvatar, speakerTexture } from './seat-avatar';
-import { createRenderer, halfFloatTargets, keepSharp, pickQuality, PostChain, TONE_MAPPING, type Quality } from './post';
+import { blankFrame, createRenderer, halfFloatTargets, keepSharp, pickQuality, PostChain, TONE_MAPPING } from './post';
 import { sfx } from '../audio/sfx';
 import {
   addCaddy, addGarnish, addHotWaterTap, addOshibori, Batch, BELT_R, BELT_W, BELT_Y, buildCounter, buildLighting, buildRoom,
@@ -33,7 +33,7 @@ import {
 } from './motion';
 import { lightRestaurant } from './restaurant/lighting';
 import { TrayView } from './tray-view';
-import { initialPostLevel, PostBudget } from './post-budget';
+import { PostBudget, rendererProfile } from './post-budget';
 import { FrameGate } from './frame-gate';
 import {
   AMBIENT_BUDGET, AMBIENT_PATIENCE, AMBIENT_REST, AXIS_X, AXIS_Y, CARRY, CARRY_CLEAR, CUSHION_TOP,
@@ -77,13 +77,8 @@ export class SushiScene {
   private readonly gripSolver = new GripSolver();
   private readonly pointerInput: ScenePointer;
   private envTarget: THREE.WebGLRenderTarget | null = null;
-  /** Rendering tier, fixed for the scene's life (lights and post select shader programs). */
-  private readonly quality: Quality = pickQuality();
-  /**
-   * Post-processing on the high tier, when the renderer can draw half floats; otherwise the scene renders straight to
-   * the (then multisampled) canvas.
-   */
-  private readonly post: PostChain | null;
+  private readonly software: boolean;
+  private post: PostChain | null;
   private readonly postBudget = new PostBudget();
 
   private raf = 0;
@@ -230,7 +225,10 @@ export class SushiScene {
     private readonly onPick: (id: string) => void,
     private readonly options: SushiSceneOptions = {},
   ) {
-    this.renderer = createRenderer(this.quality);
+    const quality = pickQuality();
+    this.renderer = createRenderer(quality);
+    const profile = rendererProfile(this.renderer.getContext());
+    this.software = profile === 'software';
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = TONE_MAPPING;
     this.renderer.toneMappingExposure = 1.1;
@@ -251,7 +249,7 @@ export class SushiScene {
     this.scene.matrixAutoUpdate = false; // Its identity transform never changes.
     this.scene.background = new THREE.Color('#2a1c13');
     this.scene.fog = new THREE.Fog('#2a1c13', 19, 46);
-    const halfFloat = halfFloatTargets(this.renderer);
+    const halfFloat = !this.software && halfFloatTargets(this.renderer);
     if (halfFloat) {
       this.buildEnvironment();
       this.scene.environmentIntensity = 0.25;
@@ -260,6 +258,12 @@ export class SushiScene {
     }
     // The environment and shadow maps live only on the GPU: a restored context needs them drawn again, or the room loses
     // its shadows and the faces turned away from the lanterns go black.
+    const lost = (): void => {
+      this.running = false;
+      cancelAnimationFrame(this.raf);
+      this.drawn = false;
+      this.options.onContextLost?.();
+    };
     const restore = (): void => {
       this.trayView?.dispose();
       this.trayView = undefined;
@@ -273,13 +277,16 @@ export class SushiScene {
       if (halfFloat) this.buildEnvironment();
       else this.requestFrame();
     };
+    this.renderer.domElement.addEventListener('webglcontextlost', lost);
+    this.disposers.push(() => this.renderer.domElement.removeEventListener('webglcontextlost', lost));
     this.renderer.domElement.addEventListener('webglcontextrestored', restore);
     this.disposers.push(() => this.renderer.domElement.removeEventListener('webglcontextrestored', restore));
-    this.post = this.quality === 'high' && halfFloat ? new PostChain(this.renderer, this.scene, this.camera) : null;
+    this.post = quality === 'high' && halfFloat ? new PostChain(this.renderer, this.scene, this.camera) : null;
 
-    buildLighting(this.scene, this.quality);
+    buildLighting(this.scene, this.software ? 'low' : quality);
     this.options.onProgress?.(20);
-    const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
+    const textures: Promise<void>[] = [];
+    const room = buildRoom(this.scene, this.kit, (path, onLoad) => textures.push(this.loadTexture(path, onLoad)));
     this.updateRain = room.updateRain;
     this.cullRoom = room.cullRoom;
     this.staticRoom = room.staticRoom;
@@ -298,7 +305,7 @@ export class SushiScene {
     this.pointerInput = this.createPointerInput();
     // Places the camera too (the table starts idle).
     this.resize();
-    this.post?.resume(initialPostLevel(this.renderer.getContext(), this.postBudget.restore(this.bufferSize())));
+    this.post?.resume(profile === 'fxaa' ? 3 : this.postBudget.restore(this.bufferSize()));
     this.selfEmoteSprite.center.set(0.5, 0.5);
     this.selfEmoteSprite.renderOrder = 10;
     this.selfEmoteSprite.visible = false;
@@ -312,7 +319,7 @@ export class SushiScene {
     // independently, so progress never runs backwards if one finishes well before the other.
     let linked = 0, prepared = 0;
     const progress = (): void => this.options.onProgress?.(40 + Math.round(30 * linked + 20 * prepared));
-    const warm = this.prewarm((fraction) => { prepared = fraction; progress(); });
+    const warm = this.prewarm(textures, (fraction) => { prepared = fraction; progress(); });
     this.compileThen(this.scene, () => {
       this.options.onProgress?.(95);
       this.compiling = false;
@@ -397,7 +404,7 @@ export class SushiScene {
    * the platters, every seat buddy's model, the opponents' tea cups and nigiri (every menu deals nigiri), and the seat
    * furniture; then their shader programs and the buddies' (see buddyProgramKeepers); last, the hero's fading copies.
    */
-  private prewarm(progress: (fraction: number) => void): () => boolean {
+  private prewarm(textures: Promise<void>[], progress: (fraction: number) => void): () => boolean {
     let seatsReady = false, fadeReady = false, texturesReady = false;
     const foods: [string, number | undefined, FoodOptions][] = [
       ...Object.values(AVATAR_LOOKS).map((a): [string, number | undefined, FoodOptions] => [a.type, a.variant, { detail: 'high', bare: true }]),
@@ -422,16 +429,17 @@ export class SushiScene {
         });
       },
       () => this.compileHeroFade(() => { fadeReady = true; }),
-      () => {
-        this.prewarmDone = true;
-        this.warmTextures(this.staticRoom);
-        this.whenIdle([() => { texturesReady = true; }]);
-      },
     ]);
+    // Scan after the downloads and decodes have settled, so even culled windows
+    // have their final textures uploaded before the first camera turn.
+    // Missing artwork keeps the room's built-in placeholder.
+    void Promise.allSettled(textures).then(() => {
+      if (this.disposed) return;
+      this.warmTextures(this.staticRoom);
+      this.whenIdle([() => { texturesReady = true; }]);
+    });
     return () => seatsReady && fadeReady && texturesReady;
   }
-
-  private prewarmDone = false;
 
   private isTextureUploaded(tex: THREE.Texture): boolean {
     return Boolean((this.renderer.properties.get(tex) as { __webglTexture?: unknown } | undefined)?.__webglTexture);
@@ -602,7 +610,9 @@ export class SushiScene {
     const w = Math.max(1, this.container.clientWidth || window.innerWidth);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     const coarse = window.matchMedia('(pointer: coarse)').matches;
-    const ratio = Math.min(window.devicePixelRatio || 1, coarse || w < 820 ? 1.5 : 1.75);
+    // Bound CPU rasterization to the pixel count of a 540p frame, keeping the camera and UI at CSS size.
+    const limit = this.software ? Math.min(1, Math.sqrt(960 * 540 / (w * h))) : coarse || w < 820 ? 1.5 : 1.75;
+    const ratio = Math.min(window.devicePixelRatio || 1, limit);
     if (ratio !== this.renderer.getPixelRatio() || `${w}x${h}` !== this.sizedAs) {
       this.trayView?.dispose();
       this.trayView = undefined;
@@ -701,7 +711,7 @@ export class SushiScene {
    * ------------------------------------------------------------------------------------------- */
 
   private start(): void {
-    if (this.running || this.disposed || this.compiling || document.hidden) return;
+    if (this.running || this.disposed || this.compiling || document.hidden || this.renderer.getContext().isContextLost()) return;
     this.running = true;
     this.clock.getDelta();
     this.loopStarted = true;
@@ -720,7 +730,8 @@ export class SushiScene {
       }
       this.cleared = false;
       this.frame();
-      if (this.needsContinuous()) this.raf = requestAnimationFrame(tick);
+      if (this.disposed) return;
+      if (!this.compiling && this.needsContinuous()) this.raf = requestAnimationFrame(tick);
       else this.running = false;
     };
     this.raf = requestAnimationFrame(tick);
@@ -873,8 +884,30 @@ export class SushiScene {
     this.moving ||= this.tilting;
     this.shadowsStale = false;
     this.cullRoom(this.camera);
-    if (this.post) this.post.render(dt, view);
-    else this.renderer.render(this.scene, this.camera);
+    try {
+      if (this.post) this.post.render(dt, view);
+      else this.renderer.render(this.scene, this.camera);
+      if (!this.drawn && !this.renderer.getContext().isContextLost() && blankFrame(this.renderer.domElement)) {
+        // A linked post program can still produce a solid canvas. Retry the room directly once.
+        if (!this.post) throw new Error('Blank WebGL frame');
+        this.post.dispose();
+        this.post = null;
+        this.programCacheGen++;
+        this.shadowsStale = true;
+        // The canvas uses different shader programs. Link them off the drawing path too.
+        this.compiling = true;
+        this.compileThen(this.scene, () => {
+          this.compiling = false;
+          this.requestFrame();
+        }, undefined, (fraction) => this.options.onProgress?.(95 + Math.round(4 * fraction)));
+        return;
+      }
+    } catch (error) {
+      if (this.renderer.getContext().isContextLost()) return;
+      if (!this.options.onRenderError) throw error;
+      this.options.onRenderError(error);
+      return;
+    }
     if (stable && !this.trayView?.ready) this.prepareTrayView(own);
     if (!this.drawn && !this.renderer.getContext().isContextLost()) {
       this.drawn = true;
@@ -1006,32 +1039,18 @@ export class SushiScene {
 
   private readonly textureLoader = new THREE.TextureLoader();
 
-  private loadTexture(path: string, onLoad: (t: THREE.Texture) => void): void {
+  private async loadTexture(path: string, onLoad: (t: THREE.Texture) => void): Promise<void> {
     const url = new URL(path, document.baseURI).href;
-    this.textureLoader.load(url, (t) => {
-      const finish = (): void => {
-        if (this.disposed) {
-          t.dispose();
-          return;
-        }
-        t.colorSpace = THREE.SRGBColorSpace;
-        t.anisotropy = 8;
-        let disposed = false;
-        t.addEventListener('dispose', () => { disposed = true; });
-        onLoad(t);
-        this.trayView?.invalidate();
-        if (!disposed && this.prewarmDone) {
-          this.whenIdle([() => {
-            if (!this.disposed && !disposed && t.image && !this.isTextureUploaded(t)) this.renderer.initTexture(t);
-          }]);
-        }
-        this.requestFrame();
-      };
-      const img = t.image as HTMLImageElement | undefined;
-      // Decode off the main thread before binding so large culled WebPs (e.g. rainy-street) never stall first camera turn.
-      if (img && typeof img.decode === 'function') void img.decode().catch(() => undefined).then(finish);
-      else finish();
-    }, undefined, () => undefined);
+    const texture = await this.textureLoader.loadAsync(url);
+    const image: unknown = texture.image;
+    if (image instanceof HTMLImageElement && typeof image.decode === 'function') await image.decode().catch(() => undefined);
+    if (this.disposed) {
+      texture.dispose();
+      return;
+    }
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    onLoad(texture);
   }
 
   /* ---------------------------------------------------------------------------------------------

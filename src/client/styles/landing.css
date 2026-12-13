@@ -73,6 +73,14 @@
     scrollbar-width: thin;
   }
 }
+.scene-notice {
+  display: none;
+}
+#stage[inert] ~ #ui .scene-notice {
+  display: block;
+  margin-bottom: 10px;
+  font-weight: 600;
+}
 .entry-title {
   display: flex;
   align-items: center;

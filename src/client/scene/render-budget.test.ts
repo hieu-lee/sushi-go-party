@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { POST_PATIENCE } from './constants';
 import { DepthPrepass } from './depth-prepass';
-import { initialPostLevel, PostBudget } from './post-budget';
+import { PostBudget, rendererProfile } from './post-budget';
 import { TrayView } from './tray-view';
 import { lightRestaurant } from './restaurant/lighting';
 
@@ -159,13 +159,15 @@ for (const height of [877, 1080]) test('tray view excludes private food, rejects
   assert.equal(dish.layers.mask, 1);
 });
 
-test('only the measured Direct3D adapter starts at its known FXAA fallback', () => {
-  const level = (name: string | null) => initialPostLevel({
+test('software renderers skip post, while hardware keeps its measured budget', () => {
+  const profile = (name: string | null) => rendererProfile({
     getExtension: () => name && { UNMASKED_RENDERER_WEBGL: 1 },
     getParameter: () => name,
-  } as unknown as WebGLRenderingContext, 1);
-  assert.equal(level('ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00003EA0) Direct3D11 vs_5_0 ps_5_0, D3D11)'), 3);
-  assert.equal(level('Intel(R) UHD Graphics 620 OpenGL'), 1);
-  assert.equal(level('ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11)'), 1);
-  assert.equal(level(null), 1);
+  } as unknown as WebGLRenderingContext);
+  assert.equal(profile('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)'), 'software');
+  assert.equal(profile('llvmpipe (LLVM 17.0.6, 256 bits)'), 'software');
+  assert.equal(profile('ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00003EA0) Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'fxaa');
+  assert.equal(profile('Intel(R) UHD Graphics 620 OpenGL'), 'default');
+  assert.equal(profile('ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11)'), 'default');
+  assert.equal(profile(null), 'default');
 });

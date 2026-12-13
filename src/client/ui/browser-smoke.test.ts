@@ -564,7 +564,8 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
             return timeout(() => {
               fn(...args);
               window.__fallback = !document.querySelector('#app[inert], [data-action="photo-mode"]')
-                && !!document.querySelector('#entry-form');
+                && !!document.querySelector('#entry-form')
+                && getComputedStyle(document.querySelector('#stage canvas')).visibility === 'hidden';
             }, 0);
           };
           const origGetCtx = HTMLCanvasElement.prototype.getContext;
@@ -572,6 +573,9 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
             const ctx = origGetCtx.apply(this, args);
             if (ctx && (args[0] === 'webgl2' || args[0] === 'webgl')) {
               glCtx = ctx;
+              // Exercise the desktop pipeline even on the test runner's software adapter.
+              const extension = ctx.getExtension.bind(ctx);
+              ctx.getExtension = (name) => name === 'WEBGL_debug_renderer_info' ? null : extension(name);
               if (typeof ctx.getInternalformatParameter === 'function') {
                 const origIfp = ctx.getInternalformatParameter.bind(ctx);
                 ctx.getInternalformatParameter = (target, fmt, pname) =>
@@ -791,7 +795,8 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       assert.equal(postFrame.contextLost, false, "WebGL context must not be lost");
 
       assert.equal(await page.evalJs('window.__fallback'), true, "stalled WebGL leaves the landing UI usable without photo mode");
-      assert.ok(await page.evalJs(`!!document.querySelector('[data-action="photo-mode"]')`), "late first draw restores photo mode");
+      assert.ok(await page.evalJs(`!!document.querySelector('[data-action="photo-mode"]')
+        && getComputedStyle(document.querySelector('#stage canvas')).visibility === 'visible'`), "late first draw restores the canvas and photo mode");
 
       // All five actions visible, including the camera, at Windows laptop and mobile sizes.
       for (const [width, height] of [[1280, 585], [1024, 768], [701, 360], [568, 320], [390, 844], [320, 568]]) {
@@ -1311,19 +1316,50 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
     }
   });
 
-  it("offers photo mode only where the 3D restaurant exists", async () => {
-    const page = await openBrowserPage(`${url}/`, { webgl: false, windowSize: "1280,800", ignoreWebglErrors: true });
-    try {
-      for (let i = 0; i < 40; i++) {
-        if (await page.evalJs<boolean>(`!!document.querySelector('[data-action="open-menu"]')`)) break;
-        await new Promise((r) => setTimeout(r, 100));
+  for (const webgl of [false, true]) {
+    it(`shows a playable restaurant backdrop when WebGL ${webgl ? "draws solid white" : "is unavailable"}`, async () => {
+      const page = await openBrowserPage("about:blank", { webgl, windowSize: "840,540", ignoreWebglErrors: true });
+      try {
+        await page.send("Page.enable");
+        if (webgl) {
+          await page.send("Page.addScriptToEvaluateOnNewDocument", {
+            source: `(() => {
+              // A live context, working shader links and draw calls, but no picture.
+              const gl = WebGL2RenderingContext.prototype;
+              for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+                gl[name] = function() {
+                  window.__white = true;
+                  this.clearColor(1, 1, 1, 1);
+                  this.clear(this.COLOR_BUFFER_BIT);
+                };
+              }
+            })();`,
+          });
+        }
+        await page.send("Page.navigate", { url: `${url}/` });
+        for (let i = 0; i < 100; i++) {
+          if (await page.evalJs(`!!document.querySelector('#app:not([inert]) #entry-form')`)) break;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        const state = await page.evalJs(`(async () => {
+          const image = new Image();
+          image.src = getComputedStyle(document.getElementById('stage')).backgroundImage.slice(5, -2);
+          await image.decode();
+          return {
+            drew: !!window.__white,
+            backdrop: image.naturalWidth > 0,
+            playable: !!document.querySelector('#app:not([inert]) #entry-form'),
+            camera: !!document.querySelector('[data-action="photo-mode"]'),
+            notice: document.querySelector('.scene-notice')?.checkVisibility(),
+          };
+        })()`);
+        assert.deepEqual(state, { drew: webgl, backdrop: true, playable: true, camera: false, notice: true });
+        assert.deepEqual(page.errors, []);
+      } finally {
+        await page.close();
       }
-      assert.equal(await page.evalJs<boolean>(`!!document.querySelector('[data-action="photo-mode"]')`), false);
-      assert.equal(await page.evalJs<boolean>(`!!document.querySelector('#entry-form')`), true);
-    } finally {
-      await page.close();
-    }
-  });
+    });
+  }
 
   // Rendering the buttons precedes the first scene draw. Click only after the loading overlay releases input.
   async function waitForPhotoButton(page: CdpSession): Promise<void> {

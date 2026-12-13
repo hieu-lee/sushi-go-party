@@ -45,11 +45,12 @@ export class PostBudget {
   }
 }
 
-/** On this Windows adapter even the first multisampled frame backs up Chrome's GPU queue.
- * Start directly at its measured FXAA setting. Other drivers keep the normal frame budget. */
-export function initialPostLevel(gl: WebGLRenderingContext, recent: number): number {
+/** Pick a safe first draw before allocating the environment and post targets. */
+export function rendererProfile(gl: WebGLRenderingContext): 'software' | 'fxaa' | 'default' {
   const info = gl.getExtension('WEBGL_debug_renderer_info');
-  if (!info) return recent;
+  if (!info) return 'default';
   const name = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
-  return /Intel.*UHD Graphics 620\b.*Direct3D11/i.test(name) ? 3 : recent;
+  if (/SwiftShader|llvmpipe|softpipe|Microsoft Basic Render Driver/i.test(name)) return 'software';
+  // On this adapter even the first multisampled frame backs up Chrome's GPU queue.
+  return /Intel.*UHD Graphics 620\b.*Direct3D11/i.test(name) ? 'fxaa' : 'default';
 }

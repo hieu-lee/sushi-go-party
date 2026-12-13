@@ -46,6 +46,26 @@ export function createRenderer(quality: Quality): THREE.WebGLRenderer {
   return make(true);
 }
 
+/** Check the canvas in the drawing task, before WebGL discards its contents. Only at
+ * startup or after context restoration: even a tiny read can wait for GPU work. */
+export function blankFrame(canvas: HTMLCanvasElement): boolean {
+  const sample = document.createElement('canvas');
+  sample.width = 16;
+  sample.height = 9;
+  if (canvas.width < sample.width || canvas.height < sample.height) return false;
+  const ctx = sample.getContext('2d');
+  if (!ctx) return false;
+  try {
+    ctx.drawImage(canvas, 0, 0, sample.width, sample.height);
+    const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
+    // A clear colour (including white or black) is uniform across the entire view.
+    return pixels.every((value, i) => Math.abs(value - pixels[i % 4]) <= 2);
+  } catch {
+    // A browser that blocks canvas inspection can still present the scene.
+    return false;
+  }
+}
+
 /** Linear HDR luminance above which a surface blooms: lantern paper and its brightest highlights, nothing else. */
 const BLOOM_THRESHOLD = 1.4;
 /** Multisampling of the scene draw, where its colour and depth formats both support it. */
