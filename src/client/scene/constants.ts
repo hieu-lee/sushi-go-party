@@ -138,11 +138,11 @@ export const MAX_DT = 0.25;
 export const AMBIENT_BUDGET = 1 / 24;
 export const AMBIENT_PATIENCE = 15;
 /**
- * Refresh interval (seconds) above which the high tier sheds post effects, one per POST_PATIENCE slow refreshes. Under 24 fps:
+ * Refresh interval (seconds) above which the high tier sheds post effects, measured over POST_PATIENCE refreshes. Under 24 fps:
  * well below the cap, which (as a power saver or display at 30 Hz) must not count as a slow renderer.
  */
 export const POST_BUDGET = 1 / 24;
-export const POST_PATIENCE = 40;
+export const POST_PATIENCE = 12;
 /** Ambient motion rests this long (ms) after anything last asked for a frame or the player last moved (see ambientRuns). */
 export const AMBIENT_REST = 60_000;
 /** Height of the bottom dock (seat bar and action) that the own plate must stay above, in CSS pixels. */

@@ -1,2 +1,8 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#142f2b"><meta name="description" content="A little sushi. A lot of good company. A private multiplayer sushi table for 2–8 friends."><link rel="icon" type="image/png" href="/avatars/nigiri.png"><title>Sushi Go! Party — a seat at the table</title></head><body><div id="app"></div><script type="module" src="/src/client/main.ts"></script></body></html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#142f2b"><meta name="description" content="A little sushi. A lot of good company. A private multiplayer sushi table for 2–8 friends."><link rel="icon" type="image/png" href="/avatars/nigiri.png"><title>Sushi Go! Party — a seat at the table</title></head><body><div id="app"></div>
+<div class="loading-state" id="loading" role="status" style="position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#102f2c;color:#fff5de">
+  <img alt="" src="/avatars/nigiri.png" width="112" height="112" style="margin:auto">
+  <strong>Sushi Go!</strong><span>Setting the table&hellip;</span>
+  <progress aria-label="Preparing the restaurant" id="loading-progress" max="100" value="4"></progress>
+</div>
+<script type="module" src="/src/client/main.ts"></script></body></html>

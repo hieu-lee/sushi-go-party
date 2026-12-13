@@ -2,6 +2,7 @@
  * Nighttime lantern lighting, environment map (PMREM), and Three.js direct-light culling patch.
  */
 import * as THREE from 'three';
+import { bakeFill } from './fill-light';
 import type { Quality } from '../post';
 import { ALL_LANTERNS, COUNTER_Y, LANTERNS } from './geometry';
 
@@ -125,3 +126,15 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
   }
 }
 
+
+/** Bake diffuse fill on the set only. Leave metal, glass, glossy glazes and the
+ * food on the full shader, where the individual lantern reflections matter. */
+export function lightRestaurant(scene: THREE.Scene): () => void {
+  const fill = bakeFill(FILL_LANTERNS, LANTERN_LIGHT);
+  const apply = (o: THREE.Object3D): void => {
+    if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshStandardMaterial &&
+        !o.material.transparent && o.material.metalness < 0.5 && o.material.roughness >= 0.3) fill.apply(o.material);
+  };
+  scene.traverse(apply);
+  return fill.dispose;
+}

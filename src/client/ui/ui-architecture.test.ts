@@ -16,7 +16,7 @@ import {
 } from "./game-view";
 import type { RoomConnection } from "../net/connection";
 import type { SushiScene } from "../scene/scene";
-import type { FeedbackController } from "./feedback";
+import { FeedbackController } from "./feedback";
 import { LookController } from "./look-controller";
 import { DomPatcher, FocusRestorer, captureFocus, region } from "./patcher";
 import { ICON_PATHS, button, escape, icon, type IconName } from "./primitives";
@@ -784,6 +784,40 @@ describe("DomPatcher and FocusRestorer", () => {
   });
 });
 
+describe("Startup feedback", () => {
+  it("waits for the table before timing a resume error and respects withdrawals", () => {
+    const saved = globalThis.window;
+    const timers: number[] = [];
+    Object.assign(globalThis, { window: {
+      clearTimeout() {},
+      setTimeout(_fn: unknown, ms: number) { return timers.push(ms); },
+    } });
+    try {
+      const toast = { className: "toast", textContent: "" } as HTMLElement;
+      const feedback = new FeedbackController(toast, {} as HTMLElement, true);
+      feedback.toast("Old game", "info", true);
+      feedback.clearGameToast();
+      feedback.toast("Dismissed");
+      feedback.dropToast("Dismissed");
+      feedback.finishLoading();
+      assert.deepEqual(timers, []);
+
+      const resumed = new FeedbackController(toast, {} as HTMLElement, true);
+      resumed.toast("Seat lost", "error");
+      resumed.clearGameToast();
+      resumed.dropClickToLook();
+      assert.deepEqual(timers, []);
+      assert.equal(toast.textContent, "");
+      resumed.finishLoading();
+      assert.equal(toast.textContent, "Seat lost");
+      assert.equal(toast.className, "toast show error");
+      assert.deepEqual(timers, [5200]);
+    } finally {
+      globalThis.window = saved;
+    }
+  });
+});
+
 describe("LookController Shift-to-look state machine", () => {
   it("releases pointer lock on Shift tap, relocks on next Shift tap, ignores Shift chords, and blocks relock under keyboard focus", () => {
     const saved = {
@@ -883,6 +917,7 @@ describe("LookController Shift-to-look state machine", () => {
       let locked = false;
       let locks = 0;
       let releases = 0;
+      const peerLooks: unknown[] = [];
       const fakeScene = {
         get pointerLocked() {
           return locked;
@@ -895,7 +930,7 @@ describe("LookController Shift-to-look state machine", () => {
           releases += 1;
           locked = false;
         },
-        setSeatLook() {},
+        setSeatLook(id: string, value: unknown) { peerLooks.push([id, value]); },
       } as unknown as SushiScene;
       const fakeFeedback = {
         announce: () => () => {},
@@ -914,7 +949,14 @@ describe("LookController Shift-to-look state machine", () => {
         currentGame: () => ({ room, game }),
         render: () => {},
       });
+      // A snapshot can arrive while the startup watchdog has detached look input. Applying
+      // it once keeps a stationary peer current without replaying it over newer live looks.
+      room.players[1]!.look = { yaw: 0.25, pitch: 0 };
+      controller.syncPeerLooks(room, fakeScene);
+      assert.deepEqual(peerLooks, [["p2", { yaw: 0.25, pitch: 0 }]]);
       controller.setScene(fakeScene);
+      controller.syncPeerLooks(room, fakeScene);
+      assert.equal(peerLooks.length, 1);
 
       const keyEvent = (key: string, code: string, extra: Record<string, unknown> = {}) => ({
         key,

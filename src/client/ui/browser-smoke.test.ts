@@ -78,7 +78,8 @@ function freePort(): Promise<number> {
 }
 
 const CHROMIUM = findChromium();
-const CDP_TIMEOUT_MS = 45_000;
+// Compiling the first frame with software WebGL can block a CDP evaluation on a cold shader cache.
+const CDP_TIMEOUT_MS = 120_000;
 
 interface CdpSession {
   send: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -283,6 +284,11 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
           let glCtx = null;
           let boundFb = null;
           let canvasDraws = 0;
+          window.__loadingValues = [];
+          new MutationObserver(() => {
+            const bar = document.getElementById('loading-progress');
+            if (bar) window.__loadingValues.push(bar.value);
+          }).observe(document, { subtree: true, attributes: true, attributeFilter: ['value'] });
           window.__firstFrame = null;
           window.__emoteSpritesDrawn = 0;
           window.__contextLost = false;
@@ -423,6 +429,12 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       assert.equal(state.frame.glError, 0, `Expected GL_NO_ERROR (0), got ${state.frame.glError}`);
       assert.equal(state.frame.contextLost, false, "WebGL context must not be lost");
 
+      const values = await page.evalJs<number[]>(`window.__loadingValues`);
+      assert.ok(values.some((n) => n > 0 && n < 100), "loading reports real preparation milestones");
+      assert.equal(values.at(-1), 100);
+      assert.deepEqual(values, [...values].sort((a, b) => a - b));
+      assert.ok(await page.evalJs<boolean>(`!document.querySelector('#loading:not(.done)')`));
+
       // Verify wheel sticker PNGs are NOT eagerly fetched on landing, then verify live 3D WebGL match emotes:
       // self-emote + relayed peer emote render in-world with 0 WebGL errors and 0 top-left 2D HUD cards.
       const landingImgs = await page.evalJs<number>(`document.querySelectorAll('.emote-slot img[src]').length`);
@@ -544,7 +556,17 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
           let canvasProgramWasFxaa = false;
           let fxaaSampledOutputSpare = false;
           let encodeSharpSetToOne = false;
+          // Expire the startup watchdog before the first draw to exercise late GPU recovery.
           window.__postFrame = null;
+          const timeout = window.setTimeout.bind(window);
+          window.setTimeout = (fn, ms, ...args) => {
+            if (ms !== 15000 || !document.querySelector('#app[inert]')) return timeout(fn, ms, ...args);
+            return timeout(() => {
+              fn(...args);
+              window.__fallback = !document.querySelector('#app[inert], [data-action="photo-mode"]')
+                && !!document.querySelector('#entry-form');
+            }, 0);
+          };
           const origGetCtx = HTMLCanvasElement.prototype.getContext;
           HTMLCanvasElement.prototype.getContext = function(...args) {
             const ctx = origGetCtx.apply(this, args);
@@ -767,6 +789,23 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       assert.equal(postFrame.encodeSharpSetToOne, true, "OutputShader must set encodeSharp = 1 when feeding FXAA");
       assert.equal(postFrame.glError, 0, "PostChain FXAA + GTAO frame must produce no WebGL errors");
       assert.equal(postFrame.contextLost, false, "WebGL context must not be lost");
+
+      assert.equal(await page.evalJs('window.__fallback'), true, "stalled WebGL leaves the landing UI usable without photo mode");
+      assert.ok(await page.evalJs(`!!document.querySelector('[data-action="photo-mode"]')`), "late first draw restores photo mode");
+
+      // All five actions visible, including the camera, at Windows laptop and mobile sizes.
+      for (const [width, height] of [[1280, 585], [1024, 768], [701, 360], [568, 320], [390, 844], [320, 568]]) {
+        await page.send("Emulation.setDeviceMetricsOverride", {
+          width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: false,
+        });
+        const clear = await page.evalJs<boolean>(`(() => {
+          const bounds = (s) => document.querySelector(s).getBoundingClientRect();
+          const panel = bounds('#entry-form'), rail = bounds('.top-actions'), brand = bounds('.brand');
+          return panel.top >= rail.bottom + 8 && panel.bottom <= innerHeight &&
+            rail.right <= innerWidth && rail.left >= brand.right;
+        })()`);
+        assert.ok(clear, `landing controls fit at ${width}x${height}`);
+      }
       assert.deepEqual(page.errors, []);
     } finally {
       await page.close();
@@ -856,6 +895,24 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       assert.equal(musicSync.sameNodeAfterNextRender, true, "rekeyed header node must survive the next render");
       assert.equal(musicSync.keptFocusAfterNextRender, true, "focus on music button must survive the next render");
 
+      // A late first draw rerenders even if the player has already started entering a code.
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 800, height: 320, deviceScaleFactor: 1, mobile: false });
+      const keptCode = await page.evalJs<boolean>(`(() => {
+        const field = document.querySelector('#room-code');
+        field.focus();
+        field.value = 'AB';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.form.scrollTop = field.form.scrollHeight;
+        document.dispatchEvent(new Event('fullscreenchange'));
+        const current = document.querySelector('#room-code');
+        const panel = current.form.getBoundingClientRect();
+        const rect = current.getBoundingClientRect();
+        return current.value === 'AB' && document.activeElement === current &&
+          rect.top >= panel.top && rect.bottom <= panel.bottom;
+      })()`);
+      assert.ok(keptCode, "a rebuilt landing form keeps the active code field in view");
+      await page.send("Emulation.clearDeviceMetricsOverride");
+
       // 3. Host Bob creates a room; browser Alice joins; Bob starts game.
       //    Verify DomPatcher preserves .seatbar + Alice's seat across Bob's pick, and verify that when Bob ends the
       //    game while Alice's focus is on the in-game-only Play button, focus lands inside .lobby.
@@ -911,6 +968,15 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
           smugCallout: string | null;
         }
       >(`(async () => {
+        // A seat can reconnect while the first 3D frame is still loading. Global shortcuts
+        // must leave the wheel closed and must not send a reaction behind the overlay.
+        const app = document.getElementById('app');
+        app.inert = true;
+        for (const init of [{ key: 'e', code: 'KeyE' }, { key: '1', code: 'Digit1', ctrlKey: true }]) {
+          const key = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+          if (!window.dispatchEvent(key)) throw new Error('emote shortcut intercepted while loading');
+        }
+        app.inert = false;
         // Focus an underlying control first, then press E -> wheel opens, shows "1–5 or click", steals focus, blocks M
         document.querySelector('[data-action="open-menu"]')?.focus();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true, cancelable: true }));
@@ -1097,6 +1163,90 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
         document.querySelector('[data-action="reveal-tray"]')?.click();
       })()`);
       await new Promise((r) => setTimeout(r, 100));
+      // No WebGL and a stalled first frame use the same visible hand. In a short window
+      // every dish of a full two-player deal must be reachable by touch, even at the ends.
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 568, height: 320, deviceScaleFactor: 1, mobile: false });
+      const accessible = await page.evalJs<boolean>(`(() => {
+        const hand = document.querySelector('.a11y-hand.visible');
+        if (!hand || hand.children.length !== 10 || getComputedStyle(hand).overflowY !== 'auto') return false;
+        const reachable = (button) => {
+          const r = button.getBoundingClientRect();
+          return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === button;
+        };
+        hand.scrollTop = hand.scrollHeight;
+        if (!reachable(hand.lastElementChild)) return false;
+        hand.lastElementChild.focus();
+        let current = hand;
+        for (const pressed of ['true', 'false']) {
+          current.lastElementChild.click();
+          current = document.querySelector('.a11y-hand.visible');
+          const last = current.lastElementChild;
+          if (last.getAttribute('aria-pressed') !== pressed || document.activeElement !== last || !reachable(last)) return false;
+        }
+        current.scrollTop = 0;
+        return reachable(current.firstElementChild);
+      })()`);
+      assert.ok(accessible, "both ends of the hand are reachable and selecting the last dish keeps focus visible");
+      // Model Special Order with a Chopsticks bonus without depending on the random deal.
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 680, deviceScaleFactor: 1, mobile: false });
+      const clearDock = await page.evalJs<boolean>(`(() => {
+        const dock = document.querySelector('.game-dock');
+        const hand = document.querySelector('.a11y-hand.visible');
+        const original = [...dock.childNodes];
+        try {
+          dock.innerHTML = '<button class="bonus-toggle"><svg></svg><span>1</span></button>' +
+            '<div class="dock-slot"><select><option>Salmon Nigiri</option></select></div>' +
+            '<button class="primary coral play"><svg></svg><span>Play <b>Special Order</b></span></button>';
+          const bonus = dock.firstElementChild;
+          const r = bonus.getBoundingClientRect();
+          return dock.lastElementChild.getBoundingClientRect().top > r.bottom &&
+            hand.getBoundingClientRect().bottom <= dock.getBoundingClientRect().top &&
+            bonus.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        } finally {
+          dock.replaceChildren(...original);
+        }
+      })()`);
+      assert.ok(clearDock, "the fallback hand leaves a wrapped bonus dock reachable");
+      const hudFits = await page.evalJs<boolean>(`(() => {
+        const screen = document.querySelector('#ui');
+        const turn = screen.querySelector('.status-pill > span:last-child');
+        const label = turn.textContent;
+        const banner = document.createElement('div');
+        banner.className = 'reconnect-banner';
+        banner.textContent = 'Reconnecting to the table...';
+        const calls = document.createElement('span');
+        calls.className = 'seat-calls';
+        calls.innerHTML = '<span class="seat-call"><svg></svg><b>1</b></span>';
+        const bounds = selector => screen.querySelector(selector).getBoundingClientRect();
+        try {
+          screen.append(banner);
+          if (bounds('.reconnect-banner').bottom > bounds('.a11y-hand').top) return false;
+          banner.remove();
+          turn.textContent = 'Round over';
+          if (bounds('.top-actions').right > innerWidth - 4 || !bounds('.round-dots .current').width) return false;
+          screen.querySelector('.seat').append(calls);
+          return !bounds('.look-hint').height || bounds('.seat-call').bottom <= bounds('.look-hint').top;
+        } finally {
+          turn.textContent = label;
+          banner.remove();
+          calls.remove();
+        }
+      })()`);
+      assert.ok(hudFits, "reconnect, round label and call badges fit the narrow HUD");
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+      const railFits = await page.evalJs<boolean>(`(() => {
+        const rail = document.querySelector('.seatbar');
+        const seats = [...rail.children];
+        try {
+          while (rail.children.length < 8) rail.append(seats[0].cloneNode(true));
+          const play = document.querySelector('.game-dock .play').getBoundingClientRect();
+          return rail.scrollWidth > rail.clientWidth && play.bottom < rail.getBoundingClientRect().top;
+        } finally {
+          rail.replaceChildren(...seats);
+        }
+      })()`);
+      assert.ok(railFits, "a scrolling eight-player rail leaves the entire Play button clear");
+      await page.send("Emulation.clearDeviceMetricsOverride");
       const capturedAlice = await page.evalJs<boolean>(`(() => {
         const rail = document.querySelector('.seatbar');
         const aliceSeat = rail?.querySelector('.seat.me')?.parentElement ?? null;
@@ -1175,6 +1325,15 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
     }
   });
 
+  // Rendering the buttons precedes the first scene draw. Click only after the loading overlay releases input.
+  async function waitForPhotoButton(page: CdpSession): Promise<void> {
+    for (let i = 0; i < 200; i++) {
+      if (await page.evalJs<boolean>(`!!document.querySelector('#app:not([inert]) [data-action="photo-mode"]')`)) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.fail("photo button unavailable after loading");
+  }
+
   it("enters photo mode from the landing screen, shows only its controls, and leaves by Escape or the Exit button", async () => {
     const page = await openBrowserPage(`${url}/`, { webgl: true, windowSize: "1280,800" });
     const state = `({
@@ -1186,10 +1345,7 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       focus: document.activeElement?.getAttribute('data-action') ?? null,
     })`;
     try {
-      for (let i = 0; i < 40; i++) {
-        if (await page.evalJs<boolean>(`!!document.querySelector('[data-action="photo-mode"]')`)) break;
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      await waitForPhotoButton(page);
       const landing = await page.evalJs<Record<string, unknown>>(state);
       assert.deepEqual(landing, { screen: "landing-screen", form: true, topbar: true, shutter: false, exit: false, focus: null });
 
@@ -1225,10 +1381,7 @@ describe("browser UI and WebGL integration", { skip: !CHROMIUM ? "Chromium binar
       page.evalJs<string | null>(`document.pointerLockElement ? document.pointerLockElement.id : null`);
     const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 150));
     try {
-      for (let i = 0; i < 40; i++) {
-        if (await page.evalJs<boolean>(`!!document.querySelector('[data-action="photo-mode"]')`)) break;
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      await waitForPhotoButton(page);
       // A real click (the browser grants the lock only after a user gesture), not a script's click().
       const [x, y] = await page.evalJs<[number, number]>(`(() => {
         const r = document.querySelector('[data-action="photo-mode"]').getBoundingClientRect();

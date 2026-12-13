@@ -81,7 +81,7 @@ function handList(
       }),
     )
     .join("");
-  return `<div class="a11y-hand${hasScene ? "" : " visible"}" role="group" aria-label="Your tray, pick a dish">${ui.covered ? "" : items}</div>`;
+  return `<div class="a11y-hand${hasScene ? "" : " visible"}" data-scroll-key="tray-hand" role="group" aria-label="Your tray, pick a dish">${ui.covered ? "" : items}</div>`;
 }
 
 function bonusToggles(

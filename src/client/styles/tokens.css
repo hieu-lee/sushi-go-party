@@ -26,6 +26,11 @@
   --cream: #fff9eb;
   --coral: #d65e42;
   --line: #173d3522;
+  --lacquer: #113831;
+  --gold: #efca87;
+  --paper: #fff5dd;
+  --stamp: #af402b;
+  --paper-shadow: 0 3px 0 #95613e, 0 9px 26px #28110640;
 }
 * {
   box-sizing: border-box;
@@ -56,27 +61,47 @@ svg {
   border: 0;
 }
 .loading-state {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: #eee5d0;
-  color: #173d35;
   z-index: 100;
-  transition: opacity 0.5s;
-  pointer-events: none;
-  font: 500 16px Outfit;
+  transition: opacity 0.35s 0.15s;
+  font: 500 15px Outfit, sans-serif;
 }
 .loading-state.done {
   opacity: 0;
+  pointer-events: none;
+}
+.loading-state strong {
+  font: 800 36px Outfit, sans-serif;
+  letter-spacing: -0.04em;
+  margin: -5px 0 8px;
 }
 .loading-state span {
+  color: #ffcf95;
   animation: breathe 1.3s infinite;
 }
+.loading-state progress {
+  appearance: none;
+  width: min(224px, 75vw);
+  height: 8px;
+  margin-top: 22px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 9px;
+  background: #ffffff24;
+  accent-color: #ff9366;
+}
+.loading-state progress::-webkit-progress-bar {
+  background: transparent;
+}
+.loading-state progress::-webkit-progress-value {
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ed7150, #ffd296);
+  transition: width 0.15s;
+}
+.loading-state progress::-moz-progress-bar {
+  background: #ff9366;
+}
 @keyframes breathe {
-  50% {
-    opacity: 0.3;
-  }
+  50% { opacity: 0.6; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,

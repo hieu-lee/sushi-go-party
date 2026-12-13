@@ -130,7 +130,7 @@
   position: absolute;
   left: 42px;
   right: 42px;
-  top: 30px;
+  top: 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -138,8 +138,39 @@
 }
 .top-actions {
   display: flex;
-  gap: 10px;
   align-items: center;
+  gap: 3px;
+  border-radius: 16px;
+  background: var(--lacquer);
+  box-shadow: 0 0 0 3px var(--lacquer), 0 0 0 4px #eec786aa, 0 5px 15px #170d0880;
+}
+.top-actions .round-button {
+  border: 0;
+  border-radius: 13px;
+  color: var(--paper);
+  background: transparent;
+}
+.top-actions .round-button:hover,
+.top-actions .round-button[aria-expanded="true"] {
+  background: #ffffff1f;
+  color: white;
+}
+.top-actions .menu-button,
+.top-actions .round-button.active {
+  background: var(--paper);
+  color: var(--green);
+}
+.top-actions .menu-button:hover,
+.top-actions .round-button.active:hover {
+  background: var(--gold);
+  color: var(--green);
+}
+.top-actions .round-button[aria-pressed="false"] {
+  color: #d8b696;
+}
+.top-actions .round-button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
 }
 .toast {
   position: absolute;

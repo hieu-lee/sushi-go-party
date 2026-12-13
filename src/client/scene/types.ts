@@ -35,6 +35,10 @@ export interface ScenePlayer {
 export type SeatPlayer = ScenePlayer & { desserts: SceneCard[] };
 
 export interface SushiSceneOptions {
+  /** Percentage of the initial scene preparation completed. */
+  onProgress?: (percent: number) => void;
+  /** The first live frame is ready to replace the loading screen. */
+  onFirstFrame?: () => void;
   /** Called when the player taps the closed cloche over their tray to open it. */
   onOpenTray?: () => void;
   /** Called when the player double-clicks (or taps again) a dish that is already selected. */

@@ -17,6 +17,7 @@ export function errorMessage(error: unknown): string {
 
 export class FeedbackController {
   private toastTimer: number | undefined;
+  private pendingToast: { message: string; kind: "info" | "error" } | null = null;
   /** The toast on screen is about the game (a reveal, a game request's failure): the end of the game takes it away. */
   private toastAboutGame = false;
   /** Announcements about the game on their way to the live region, so the end of a game can drop them. */
@@ -29,7 +30,17 @@ export class FeedbackController {
   constructor(
     private readonly toastEl: HTMLElement,
     private readonly announcerEl: HTMLElement,
+    private loading = false,
   ) {}
+
+  /** A seat can be lost while the renderer is starting. Start the toast's lifetime
+   * only once the table is visible and its live region is available. */
+  finishLoading(): void {
+    this.loading = false;
+    const pending = this.pendingToast;
+    this.pendingToast = null;
+    if (pending) this.toast(pending.message, pending.kind, this.toastAboutGame);
+  }
 
   toast(
     message: string,
@@ -37,6 +48,10 @@ export class FeedbackController {
     aboutGame = false,
   ): void {
     this.toastAboutGame = aboutGame;
+    if (this.loading) {
+      this.pendingToast = { message, kind };
+      return;
+    }
     if (kind === "error") sfx.play("error");
     this.toastEl.textContent = message;
     this.toastEl.className = `toast show${kind === "error" ? " error" : ""}`;
@@ -57,15 +72,15 @@ export class FeedbackController {
 
   /** Takes the toast away if it is showing exactly `message`. */
   dropToast(message: string): void {
-    if (this.toastEl.textContent !== message) return;
-    window.clearTimeout(this.toastTimer);
-    this.toastEl.className = "toast";
-    this.toastEl.textContent = "";
-    this.toastAboutGame = false;
+    if ((this.pendingToast?.message ?? this.toastEl.textContent) === message) this.clearToast();
   }
 
   clearGameToast(): void {
-    if (!this.toastAboutGame) return;
+    if (this.toastAboutGame) this.clearToast();
+  }
+
+  private clearToast(): void {
+    this.pendingToast = null;
     window.clearTimeout(this.toastTimer);
     this.toastEl.className = "toast";
     this.toastEl.textContent = "";
@@ -109,6 +124,7 @@ export class FeedbackController {
   }
 
   dispose(): void {
+    this.pendingToast = null;
     window.clearTimeout(this.toastTimer);
     this.toastTimer = undefined;
     for (const timer of this.announcingGame) window.clearTimeout(timer);

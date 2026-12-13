@@ -308,8 +308,17 @@ export class FoodFx {
     }
   }
 
+  /** Steam is drawn independently in world space. Ripples are attached to a dish. */
+  get steamMeshes(): THREE.Object3D[] {
+    return this.wisps.map(w => w.mesh);
+  }
+
+  get rippling(): boolean {
+    return this.ripples.some(r => r.mesh.parent !== null);
+  }
+
   get active(): boolean {
-    return this.wisps.some((w) => w.anchor !== null) || this.ripples.some((r) => r.mesh.parent !== null);
+    return this.wisps.some((w) => w.anchor !== null) || this.rippling;
   }
 
   update(dt: number): void {

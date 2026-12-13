@@ -424,11 +424,11 @@ export class LookController {
     );
   }
 
-  syncPeerLooks(view: RoomView | null): void {
+  syncPeerLooks(view: RoomView | null, target: SushiScene | null): void {
     if (view === this.lookView) return;
     this.lookView = view;
     for (const p of view?.players ?? []) {
-      if (p.id !== view?.selfId) this.scene?.setSeatLook(p.id, p.look);
+      if (p.id !== view?.selfId) target?.setSeatLook(p.id, p.look);
       // The table remembers a different look for this seat (a reload or a reclaimed seat starts facing the tray):
       // tell it where the view is now. One already on its way needs no repeat.
       else if (!this.lookPending && !sameLook(p.look, this.lookShared))

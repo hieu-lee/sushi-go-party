@@ -40,9 +40,8 @@ import { photoHud } from "./ui/views/photo";
  * Mount & controllers
  * ---------------------------------------------------------------------------------------------- */
 
-const appRoot = document.getElementById("app");
-if (!appRoot) throw new Error("Missing #app root.");
-appRoot.innerHTML = `<div id="stage"></div><div id="ui"></div><div id="emote-layer" class="emote-layer"></div><div id="overlay" style="position:fixed;inset:0;pointer-events:none;z-index:60"><div class="toast" role="status" id="toast"></div><div class="sr-only" id="announcer" aria-live="polite"></div></div><div class="loading-state" id="loading"><span>Setting the table…</span></div>`;
+const appRoot = requireEl("app");
+appRoot.innerHTML = `<div id="stage"></div><div id="ui"></div><div id="emote-layer" class="emote-layer"></div><div id="overlay" style="position:fixed;inset:0;pointer-events:none;z-index:60"><div class="toast" role="status" id="toast"></div><div class="sr-only" id="announcer" aria-live="polite"></div></div>`;
 
 function requireEl(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -54,6 +53,45 @@ const stageEl = requireEl("stage");
 const uiEl = requireEl("ui");
 const emoteLayerEl = requireEl("emote-layer");
 const loadingEl = requireEl("loading");
+const loadingProgress = requireEl("loading-progress") as HTMLProgressElement;
+appRoot.inert = true;
+loadingProgress.value = 12;
+// A driver that stops making progress must not strand players in a resumed game.
+// Keep syncing the scene behind the keyboard/touch hand until it actually draws.
+const LOADING_STALL_MS = 15_000;
+let delayed = false;
+let loadingTimeout = window.setTimeout(onLoadingStall, LOADING_STALL_MS);
+function onLoadingStall(): void {
+  delayed = true;
+  stageEl.inert = true;
+  look.setScene(null);
+  actions.setScene(null);
+  showTable();
+}
+function onProgress(percent: number): void {
+  if (!appRoot.inert || percent <= loadingProgress.value) return;
+  loadingProgress.value = percent;
+  window.clearTimeout(loadingTimeout);
+  loadingTimeout = window.setTimeout(onLoadingStall, LOADING_STALL_MS);
+}
+function showTable(): void {
+  window.clearTimeout(loadingTimeout);
+  appRoot.inert = false;
+  feedback.finishLoading();
+  loadingProgress.value = 100;
+  loadingEl.classList.add("done");
+  window.setTimeout(() => loadingEl.remove(), 550);
+  // A pending choice may have mounted while inert, when the browser ignores focus().
+  if (delayed || uiEl.querySelector("[role=dialog]")) render();
+}
+function onFirstFrame(): void {
+  if (!delayed) return showTable();
+  delayed = false;
+  stageEl.inert = false;
+  look.setScene(scene);
+  actions.setScene(scene);
+  render();
+}
 
 unlockOnFirstGesture(
   document,
@@ -73,7 +111,7 @@ startMusicOnGesture(
 const ui = createUiState();
 const patcher = new DomPatcher(uiEl);
 const focusRestorer = new FocusRestorer(uiEl);
-const feedback = new FeedbackController(requireEl("toast"), requireEl("announcer"));
+const feedback = new FeedbackController(requireEl("toast"), requireEl("announcer"), appRoot.inert);
 const fx = new TableFx(requireEl("overlay"));
 const scoreShow = new ScoreShow({
   settle: () => render(),
@@ -108,7 +146,7 @@ const look = new LookController({
 const emotes = new EmoteController({
   layer: emoteLayerEl,
   uiRoot: uiEl,
-  canEmote: () => connection.state.view !== null && connection.isSeated,
+  canEmote: () => !appRoot.inert && connection.state.view !== null && connection.isSeated,
   isDialogOpen: () => lastDialog !== null,
   isPointerLocked: () => scene?.pointerLocked === true,
   onTrigger: (emote) => {
@@ -116,7 +154,7 @@ const emotes = new EmoteController({
     if (!room || !connection.isSeated) return;
     const selfName = room.players.find((p) => p.id === room.selfId)?.name ?? "You";
     // During a 3D match, emotes render immersively in front of each player's face in-world (no top-left 2D cards).
-    const show2d = scene === null || !room.game;
+    const show2d = scene === null || delayed || !room.game;
     emotes.showReaction(room.selfId, emote, selfName, true, show2d);
     if (room.game) scene?.showSeatEmote(room.selfId, emote);
     connection.sendEmote(emote);
@@ -162,6 +200,8 @@ const photo = new PhotoController({
 
 try {
   scene = new SushiScene(stageEl, (id) => actions.onScenePick(id), {
+    onProgress,
+    onFirstFrame,
     onOpenTray: () => {
       const game = connection.state.view?.game;
       if (game?.phase === "draft" && game.myPick === null) {
@@ -177,6 +217,7 @@ try {
   });
 } catch (error) {
   console.error("3D scene unavailable", error);
+  showTable();
 }
 look.setScene(scene);
 actions.setScene(scene);
@@ -191,7 +232,6 @@ let lastRosterLayout = "";
 let lastChoiceShown: string | null = null;
 /** The music choice the toggles show (see showMusicChange). */
 let renderedMusicMuted = music.muted;
-let loadingDismissed = false;
 
 interface PlateSnapshot {
   id: string;
@@ -367,7 +407,8 @@ function render(): void {
   // A table (an invite resumed, or a seat reclaimed) ends the walk: the lobby takes the camera back.
   if (room) ui.photoMode = false;
   // (Without the 3D scene there is nothing to walk around in.)
-  const photoMode = ui.photoMode && scene !== null;
+  const hasScene = scene !== null && !delayed;
+  const photoMode = ui.photoMode && hasScene;
   if (ui.customOpen && !(room && !game && room.hostId === room.selfId)) ui.customOpen = false;
   const dialog = activeDialog(room, ui, actions.leavingTable);
   if (dialog) ui.moreOpen = false;
@@ -390,7 +431,7 @@ function render(): void {
     screen = [region(photoHud())];
     screenClass = "photo-screen";
   } else if (!room) {
-    screen = [region(topbar(brand, false, voiceState, { photo: scene !== null })), region(landing(ui, state, connection.lastRoomCode()))];
+    screen = [region(topbar(brand, false, voiceState, { photo: hasScene })), region(landing(ui, state, connection.lastRoomCode()))];
     screenClass = "landing-screen";
   } else if (!game) {
     screen = [
@@ -401,7 +442,7 @@ function render(): void {
   } else {
     screen = gameScreen(room, game, voiceState, {
       ui,
-      hasScene: scene !== null,
+      hasScene,
       isSeated: connection.isSeated,
       lookHint: (dock) => look.lookHint(dock),
     });
@@ -494,11 +535,6 @@ function render(): void {
   scene?.setMenuOpen(paper !== null && !ui.menuClosing);
   scoreShow.attach(uiEl);
   for (const effect of afterRender.splice(0)) effect();
-  if (!loadingDismissed) {
-    loadingDismissed = true;
-    loadingEl.classList.add("done");
-    window.setTimeout(() => loadingEl.remove(), 700);
-  }
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -597,6 +633,7 @@ document.addEventListener(
 );
 
 document.addEventListener("keydown", (event) => {
+  if (appRoot.inert) return;
   // A plain key press: not typing, no repeat and no shortcut modifier.
   const isPlain = (): boolean => !event.repeat && unmodified(event) && !typing(event);
   // M opens the menu (while looking) and closes it again, also before the browser has let the mouse go.
@@ -666,13 +703,14 @@ connection.onEmote((from, emote) => {
   if (!room) return;
   const sender = room.players.find((p) => p.id === from);
   if (!sender) return;
-  const show2d = scene === null || !room.game;
+  const show2d = scene === null || delayed || !room.game;
   if (room.game) scene?.showSeatEmote(from, emote);
   emotes.showReaction(from, emote, sender.name, false, show2d);
 });
 
 connection.subscribe((state) => {
-  look.syncPeerLooks(state.view);
+  // The scene keeps receiving snapshots even when its input is detached during a startup stall.
+  look.syncPeerLooks(state.view, scene);
   if (state.view && state.link !== ui.lastLink) {
     if (state.link === "offline") {
       sfx.play("offline");

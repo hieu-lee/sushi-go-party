@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { canvasTex, ISLAND_TOP, LANTERNS, rng } from './geometry';
 import type { RestaurantKit } from './kit';
 
-export function createAtmosphere(scene: THREE.Scene, kit: RestaurantKit, tea?: THREE.Object3D): { update(time: number, motion: number): void; dispose(): void } {
+export function createAtmosphere(scene: THREE.Scene, kit: RestaurantKit, tea?: THREE.Object3D): { objects: THREE.Object3D[]; update(time: number, motion: number): void; dispose(): void } {
   const time = { value: 0 };
   const kettleSource = new THREE.Vector3(3.5, ISLAND_TOP + 0.35, 0.35);
   const teaSource = { value: new THREE.Vector3() };
@@ -125,6 +125,7 @@ export function createAtmosphere(scene: THREE.Scene, kit: RestaurantKit, tea?: T
     },
   });
   return {
+    objects: [steam, dust],
     update(seconds, motion) {
       steam.visible = dust.visible = !disposed && motion > 0;
       if (!steam.visible) return;

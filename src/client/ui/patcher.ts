@@ -464,7 +464,7 @@ export class FocusRestorer {
 export function revealControlFocus(event: FocusEvent): void {
   if (
     event.target instanceof HTMLElement &&
-    event.target.matches(".seatbar .seat, .buddy-grid input:focus-visible")
+    event.target.matches(".seatbar .seat, .buddy-grid input:focus-visible, .a11y-hand button")
   )
     event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }

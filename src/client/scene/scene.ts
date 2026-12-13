@@ -31,13 +31,16 @@ import {
   ChopstickRig, copyPose, ease, FoodFx, lerpPose, makePose, STICK_LEN, stickRadius, traitsOf,
   type StickPose,
 } from './motion';
+import { lightRestaurant } from './restaurant/lighting';
+import { TrayView } from './tray-view';
+import { initialPostLevel, PostBudget } from './post-budget';
 import { FrameGate } from './frame-gate';
 import {
   AMBIENT_BUDGET, AMBIENT_PATIENCE, AMBIENT_REST, AXIS_X, AXIS_Y, CARRY, CARRY_CLEAR, CUSHION_TOP,
   DESSERT_BOARD, DISH_SCALE, DOME_CLOSE, DOME_FX_OPEN, DOME_OPEN, DOME_ROOM, DOME_SLICES, DOME_Y,
   GAZE_CONE, GRIP_STILL, HERO_PLATTER_HEIGHT_SCALE, HERO_WELL_Y, HOLD_LIFT, KAITEN_FOOD, KAITEN_FOOT_R,
-  KAITEN_SCALE, KAITEN_WELL, MAT_TOP, MAT_Y, MAX_DT, MAX_LAG, OWN_KEPT_BASE, OWN_MAT_DEPTH, POST_BUDGET,
-  POST_PATIENCE, REACH_CLEAR, REDUCED_SPEED, REST_GAP, REST_HALF_X, REST_HALF_Z, REST_S_MIN, SCREEN_CENTRE,
+  KAITEN_SCALE, KAITEN_WELL, MAT_TOP, MAT_Y, MAX_DT, MAX_LAG, OWN_KEPT_BASE, OWN_MAT_DEPTH,
+  REACH_CLEAR, REDUCED_SPEED, REST_GAP, REST_HALF_X, REST_HALF_Z, REST_S_MIN, SCREEN_CENTRE,
   SEAT_BOARD, SEAT_KEPT_BASE, SLOT_X, SLOT_Z, SOY_R, STICK_HOP, STICK_TIP, STOOL_Z, TEA_R, TRAY_L,
   TRAY_PRIVATE, WASABI_BACK, WASABI_SINK, WASABI_SQUASH, domeHeight, gripSlices, materialId, pathAt, programLinked,
   type PathPoint,
@@ -81,8 +84,7 @@ export class SushiScene {
    * the (then multisampled) canvas.
    */
   private readonly post: PostChain | null;
-  /** Consecutive refreshes over POST_BUDGET (see timeRefresh); -1 once the post chain has nothing left to drop. */
-  private slowFrames = 0;
+  private readonly postBudget = new PostBudget();
 
   private raf = 0;
   private readonly gate = new FrameGate();
@@ -259,10 +261,13 @@ export class SushiScene {
     // The environment and shadow maps live only on the GPU: a restored context needs them drawn again, or the room loses
     // its shadows and the faces turned away from the lanterns go black.
     const restore = (): void => {
+      this.trayView?.dispose();
+      this.trayView = undefined;
       this.shadowsStale = true;
       this.programCacheGen++;
       // Like a pause: the interval up to the next frame includes the rebuild, not a measure of the renderer.
       this.loopStarted = true;
+      this.postBudget.reset();
       // The old map's GPU objects died with the old context: disposing it would delete handles the new one never made.
       this.envTarget = null;
       if (halfFloat) this.buildEnvironment();
@@ -273,6 +278,7 @@ export class SushiScene {
     this.post = this.quality === 'high' && halfFloat ? new PostChain(this.renderer, this.scene, this.camera) : null;
 
     buildLighting(this.scene, this.quality);
+    this.options.onProgress?.(20);
     const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
     this.updateRain = room.updateRain;
     this.cullRoom = room.cullRoom;
@@ -292,6 +298,7 @@ export class SushiScene {
     this.pointerInput = this.createPointerInput();
     // Places the camera too (the table starts idle).
     this.resize();
+    this.post?.resume(initialPostLevel(this.renderer.getContext(), this.postBudget.restore(this.bufferSize())));
     this.selfEmoteSprite.center.set(0.5, 0.5);
     this.selfEmoteSprite.renderOrder = 10;
     this.selfEmoteSprite.visible = false;
@@ -299,11 +306,18 @@ export class SushiScene {
     copyPose(this.stickPose, this.restPose(this.stickGoal));
     // The first frame would link every program of the room in one long task (seconds on a cold shader cache), and the
     // page cannot paint its UI before that frame ends. Linking in parallel first keeps the main thread free meanwhile.
+    this.options.onProgress?.(40);
+    const postReady = this.post?.compile();
+    // Build the seated models while the room links. Count completed jobs and linked materials
+    // independently, so progress never runs backwards if one finishes well before the other.
+    let linked = 0, prepared = 0;
+    const progress = (): void => this.options.onProgress?.(40 + Math.round(30 * linked + 20 * prepared));
+    const warm = this.prewarm((fraction) => { prepared = fraction; progress(); });
     this.compileThen(this.scene, () => {
+      this.options.onProgress?.(95);
       this.compiling = false;
       this.start();
-      this.prewarm();
-    }, this.post?.compile());
+    }, () => warm() && (postReady?.() ?? true), (fraction) => { linked = fraction; progress(); });
   }
 
   /** (Re)build the environment map, the room's soft bounce light and the lanterns' reflections. */
@@ -323,14 +337,24 @@ export class SushiScene {
    * PostChain.compile), which it does in parallel (KHR_parallel_shader_compile), off the main thread. Unlike
    * renderer.compileAsync, it stops polling when the scene is disposed.
    */
-  private compileThen(root: THREE.Object3D, then: () => void, alsoReady: () => boolean = () => true): void {
+  private compileThen(
+    root: THREE.Object3D, then: () => void, alsoReady: () => boolean = () => true,
+    progress?: (fraction: number) => void,
+  ): void {
     // Programs depend on the target: the high tier draws the scene into the post chain's HDR target.
     this.renderer.setRenderTarget(this.post?.target ?? null);
-    const pending = this.renderer.compile(root, this.camera, this.scene);
-    this.renderer.setRenderTarget(null);
+    let pending: Set<THREE.Material>;
+    try {
+      pending = this.renderer.compile(root, this.camera, this.scene);
+    } finally {
+      this.renderer.setRenderTarget(null);
+    }
+    const total = pending.size;
     const poll = (): void => {
       if (this.disposed) return;
+      const before = pending.size;
       for (const m of pending) if (programLinked(this.renderer.properties.get(m))) pending.delete(m);
+      if (pending.size !== before) progress?.(1 - pending.size / total);
       if (pending.size > 0 || !alsoReady()) window.setTimeout(poll, 10);
       else then();
     };
@@ -346,13 +370,18 @@ export class SushiScene {
     this.idleJobs.push(...jobs);
     if (this.cancelIdle || this.idleJobs.length === 0) return;
     const run = (): void => {
-      this.cancelIdle = null;
       if (this.disposed) return;
+      // Keep the current slot marked busy while a job enqueues more work.
       this.idleJobs.shift()?.();
+      this.cancelIdle = null;
       if (this.idleJobs.length > 0) schedule();
     };
     const schedule = (): void => {
-      if (typeof window.requestIdleCallback === 'function') {
+      if (this.compiling) {
+        // A busy browser must still advance the loading screen. Yield between models.
+        const id = window.setTimeout(run, 0);
+        this.cancelIdle = () => window.clearTimeout(id);
+      } else if (typeof window.requestIdleCallback === 'function') {
         const id = window.requestIdleCallback(run, { timeout: 5000 });
         this.cancelIdle = () => window.cancelIdleCallback(id);
       } else {
@@ -368,7 +397,8 @@ export class SushiScene {
    * the platters, every seat buddy's model, the opponents' tea cups and nigiri (every menu deals nigiri), and the seat
    * furniture; then their shader programs and the buddies' (see buddyProgramKeepers); last, the hero's fading copies.
    */
-  private prewarm(): void {
+  private prewarm(progress: (fraction: number) => void): () => boolean {
+    let seatsReady = false, fadeReady = false, texturesReady = false;
     const foods: [string, number | undefined, FoodOptions][] = [
       ...Object.values(AVATAR_LOOKS).map((a): [string, number | undefined, FoodOptions] => [a.type, a.variant, { detail: 'high', bare: true }]),
       ['tea', undefined, { detail: 'low' }], ['nigiri', 1, { detail: 'low' }], ['nigiri', 2, { detail: 'low' }], ['nigiri', 3, { detail: 'low' }],
@@ -376,7 +406,10 @@ export class SushiScene {
     this.whenIdle([
       () => this.kit.ownPlatter({ width: 3.1, depth: 0.8 }),
       () => this.kit.seatPlatter(),
-      ...foods.map(([type, variant, options]) => () => foodBounds(type, variant, options)),
+      ...foods.map(([type, variant, options], i) => () => {
+        foodBounds(type, variant, options);
+        progress((i + 1) / foods.length);
+      }),
       () => {
         const staging = new THREE.Group();
         const clones = foods.map(([type, variant, options]) => createFood(type, variant, options));
@@ -385,14 +418,17 @@ export class SushiScene {
         this.compileThen(staging, () => {
           for (const clone of clones) releaseFood(clone);
           staging.clear();
+          seatsReady = true;
         });
       },
-      () => this.compileHeroFade(),
+      () => this.compileHeroFade(() => { fadeReady = true; }),
       () => {
         this.prewarmDone = true;
         this.warmTextures(this.staticRoom);
+        this.whenIdle([() => { texturesReady = true; }]);
       },
     ]);
+    return () => seatsReady && fadeReady && texturesReady;
   }
 
   private prewarmDone = false;
@@ -450,6 +486,8 @@ export class SushiScene {
     // frame next notices (a game left before its first frame would otherwise keep the fit measured while seated).
     if (this.idle() !== wasIdle) this.fitLandingView();
     if (players.length === 0) {
+      this.trayView?.dispose();
+      this.trayView = undefined;
       this.tableCleared = true;
       this.selfEmote = null;
       this.selfEmoteSprite.visible = false;
@@ -566,8 +604,11 @@ export class SushiScene {
     const coarse = window.matchMedia('(pointer: coarse)').matches;
     const ratio = Math.min(window.devicePixelRatio || 1, coarse || w < 820 ? 1.5 : 1.75);
     if (ratio !== this.renderer.getPixelRatio() || `${w}x${h}` !== this.sizedAs) {
+      this.trayView?.dispose();
+      this.trayView = undefined;
       this.renderer.setDrawingBufferSize(w, h, ratio);
       this.post?.setSize(w, h, ratio);
+      this.postBudget.reset();
       // Resizing the buffers cleared the canvas: even at the same view (only the pixel ratio changed) it needs a frame, and
       // on the next refresh rather than the next 60 Hz slot, or a window being dragged would show blank in between.
       this.cleared = true;
@@ -647,6 +688,7 @@ export class SushiScene {
     this.sticks.dispose();
     this.kit.dispose();
     this.envTarget?.dispose();
+    this.trayView?.dispose();
     this.post?.dispose();
     disposeFoodResources();
     this.renderer.dispose();
@@ -702,10 +744,17 @@ export class SushiScene {
   private moving = false;
   /** The camera is still easing (parallax, framing): frames continue, but shadows stay as they are. */
   private cameraMoving = false;
-  /** Rolling interval (seconds) between recent refreshes, for the post budget (see timeRefresh). */
-  private frameAvg = 1 / 60;
+
+  private bufferSize(): string {
+    const { width, height } = this.renderer.domElement;
+    return `${width}x${height}`;
+  }
+
   /** Refreshes in a row slower than AMBIENT_BUDGET (see timeRefresh). */
   private slowRefreshes = 0;
+  private trayView?: TrayView | null;
+  private tilting = false;
+  private lastShadow = 0;
   /** The loop has just started: its first interval runs from start() to the first refresh, not refresh to refresh. */
   private loopStarted = false;
   private lastRefresh = 0;
@@ -723,9 +772,11 @@ export class SushiScene {
       this.loopStarted = false;
       return;
     }
-    this.frameAvg += (Math.min(gap, 0.5) - this.frameAvg) * 0.1;
     this.slowRefreshes = gap > AMBIENT_BUDGET ? this.slowRefreshes + 1 : 0;
-    if (this.post && this.slowFrames >= 0) this.slowFrames = this.frameAvg > POST_BUDGET ? this.slowFrames + 1 : 0;
+    if (this.post && this.postBudget.overBudget(gap)) {
+      if (this.post.degrade()) this.postBudget.remember(this.bufferSize(), this.post.fallback);
+      else this.postBudget.stop();
+    }
   }
 
   /**
@@ -737,17 +788,30 @@ export class SushiScene {
     return this.ambientRuns();
   }
 
-  /**
-   * Ambient motion (lantern and noren sway, pointer parallax, the idle hero belt) is the table's steady state, so it only
-   * runs while someone is likely watching: motion allowed, the window focused, and something asked for a frame or the
-   * player moved within AMBIENT_REST. Resting freezes it where it is; the next request or movement resumes it, and moves
-   * from the server render either way. Seated, it also needs a renderer that keeps up (on a slow GPU it would only steal
-   * frames from the UI): one judged slow is judged again by the frames anything else asks for, or on refocus. The
-   * landing's hero belt runs regardless.
-   */
+  /** The landing belt keeps moving in a visible tab. Hidden tabs stop the entire loop.
+   * Once seated, save GPU time for input on a slow, unfocused or unattended table. */
   private ambientRuns(): boolean {
-    if (this.reducedMotion.matches || !document.hasFocus() || performance.now() - this.activeAt > AMBIENT_REST) return false;
-    return this.idle() || this.slowRefreshes < AMBIENT_PATIENCE;
+    if (this.reducedMotion.matches) return false;
+    return this.idle() || (document.hasFocus() && performance.now() - this.activeAt <= AMBIENT_REST &&
+      this.slowRefreshes < AMBIENT_PATIENCE);
+  }
+
+  /** Private dishes and everything animated are excluded from the restaurant image. */
+  private prepareTrayView(own: Tray): void {
+    if (this.trayView === undefined) {
+      const { width, height } = this.renderer.domElement;
+      this.trayView = TrayView.create(this.scene, this.camera, width, height);
+    }
+    if (!this.trayView) return;
+    const live = [
+      own.root, this.selfEmoteSprite, ...this.atmosphere.objects, ...this.fx.steamMeshes,
+      ...this.lanterns, ...this.norenStrips, ...this.beckoning,
+      ...this.staticRoom.children.filter(o => o instanceof THREE.Mesh &&
+        (o.material instanceof THREE.ShaderMaterial || o.material.transparent)),
+      ...this.scene.children.filter(o => o instanceof THREE.Light),
+    ];
+    for (const seat of this.seats.values()) live.push(seat.buddy.root);
+    if (this.trayView.prepare(this.renderer, this.seatCamera, live, this.cullRoom, this.camera)) this.wake = true;
   }
 
   private frame(): void {
@@ -758,6 +822,8 @@ export class SushiScene {
     const motion = this.reducedMotion.matches ? 0 : 1;
     this.wake = false;
     this.moving = false;
+    const wasTilting = this.tilting;
+    this.tilting = false;
     this.cameraMoving = false;
     // Ambient motion keeps its own clock (lanterns, noren, buddies' breathing, the landing's sway and belt drift): where it
     // rests (see ambientRuns), frames drawn for anything else (a move from the server) leave it where it stopped.
@@ -793,18 +859,27 @@ export class SushiScene {
     if (this.updateSelfEmote(dt, motion)) this.buddiesMoving = true;
     this.pointerInput.updateHover();
     // Shadows only change when something that casts one moved (ambient sway and camera parallax do not).
-    this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale;
+    const stable = own && this.post?.fallback === 3 && !this.moving && !this.cameraMoving &&
+      !this.shadowsStale && !this.steps.length && !this.fx.rippling && !this.photoWalker && this.heroAmount === 0 &&
+      !this.covered && own.domeOpen === 1 && !this.heldId && !this.selected;
+    if (!stable) this.trayView?.invalidate();
+    const view = this.trayView?.covers(this.camera) ? this.trayView : undefined;
+    // Plate tilts move the shadow edge only a few pixels. Refresh it at 15 Hz on slow GPUs
+    // while tracking the food at display rate. Deal, pickup and final poses always update.
+    const now = performance.now();
+    this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale ||
+      (this.tilting && (!view || now - this.lastShadow >= 1000 / 15)) || (wasTilting && !this.tilting);
+    if (this.renderer.shadowMap.needsUpdate) this.lastShadow = now;
+    this.moving ||= this.tilting;
     this.shadowsStale = false;
     this.cullRoom(this.camera);
-    if (this.post) {
-      // A renderer that cannot hold POST_BUDGET for POST_PATIENCE refreshes sheds effects for good, costliest first (see
-      // degrade() and timeRefresh).
-      if (this.slowFrames >= POST_PATIENCE) this.slowFrames = this.post.degrade() ? 0 : -1;
-      this.post.render(dt);
-    } else {
-      this.renderer.render(this.scene, this.camera);
+    if (this.post) this.post.render(dt, view);
+    else this.renderer.render(this.scene, this.camera);
+    if (stable && !this.trayView?.ready) this.prepareTrayView(own);
+    if (!this.drawn && !this.renderer.getContext().isContextLost()) {
+      this.drawn = true;
+      this.options.onFirstFrame?.();
     }
-    if (!this.drawn) this.drawn = !this.renderer.getContext().isContextLost();
     // Encoded in the task that drew it: the canvas is only readable until the browser presents it.
     if (this.captures.length > 0) {
       const waiting = this.captures.splice(0);
@@ -944,6 +1019,7 @@ export class SushiScene {
         let disposed = false;
         t.addEventListener('dispose', () => { disposed = true; });
         onLoad(t);
+        this.trayView?.invalidate();
         if (!disposed && this.prewarmDone) {
           this.whenIdle([() => {
             if (!this.disposed && !disposed && t.image && !this.isTextureUploaded(t)) this.renderer.initTexture(t);
@@ -991,6 +1067,7 @@ export class SushiScene {
     this.ownPlate.position.y = COUNTER_Y;
     this.ownPlate.visible = false;
     this.scene.add(this.ownPlate);
+    if (this.post) this.disposers.push(lightRestaurant(this.scene));
 
     // placeOwnPlate scales the ceramic saddle to meet the chopsticks.
     const rest = new THREE.Mesh(this.kit.chopstickRest(), this.kit.mat('stoneware'));
@@ -1252,6 +1329,9 @@ export class SushiScene {
       let copy = copies.get(solid);
       if (!copy) {
         copy = solid.clone();
+        // Three's clone omits shader hooks. The hero must keep its lighting while fading.
+        copy.onBeforeCompile = solid.onBeforeCompile;
+        copy.customProgramCacheKey = solid.customProgramCacheKey;
         copy.transparent = true;
         copies.set(solid, copy);
         this.heroFades.push({ solid, copy });
@@ -2492,7 +2572,7 @@ export class SushiScene {
       d.holder.rotation.x = -angle;
       d.holder.position.y = Math.sin(angle) * KAITEN_FOOT_R * d.base * grow;
       d.holder.scale.multiplyScalar(grow);
-      if (d.tilt > 1e-3 && d.tilt < 0.999) this.moving = true;
+      if (d.tilt > 1e-3 && d.tilt < 0.999) this.tilting = true;
     }
     for (const d of this.ownItems.values()) this.settleDish(d, dt);
     for (const d of this.ownKept.values()) this.settleDish(d, dt);
@@ -2787,14 +2867,15 @@ export class SushiScene {
    * Compile the hero's fading copies (worn only for the compile), which keep their programs from then on: one idle job
    * after the seat's (sitting down needs those more). A fade drawn before it links them on its first frame.
    */
-  private compileHeroFade(): void {
-    if (this.renderer.getContext().isContextLost()) return;
+  private compileHeroFade(ready: () => void): void {
+    if (this.renderer.getContext().isContextLost()) return ready();
     this.dressHero(true);
     try {
-      this.renderer.compile(this.heroGroup, this.camera, this.scene);
+      this.compileThen(this.heroGroup, ready);
     } catch (error) {
       // Lost mid-compile, the copies compile when first drawn and the idle queue goes on; anything else is a real fault.
       if (!this.renderer.getContext().isContextLost()) throw error;
+      ready();
     } finally {
       // three turns a two-sided transparent material one-sided per pass while compiling it.
       for (const { solid, copy } of this.heroFades) copy.side = solid.side;
@@ -3059,7 +3140,7 @@ export class SushiScene {
     this.parallax.x += sway * dt;
     if (this.reframe && this.restingAtResize) this.restSticks();
     this.stepPhoto(dt, motion);
-    this.applyCamera(this.reframe ? 1 : 1 - Math.exp(-(motion ? 2.6 : 30) * dt));
+    this.applyCamera(!this.drawn || this.reframe ? 1 : 1 - Math.exp(-(motion ? 2.6 : 30) * dt));
     this.reframe = false;
     this.restingAtResize = false;
   }
@@ -3225,7 +3306,7 @@ export class SushiScene {
       onPickDish: (id) => this.onPick(id),
       onSelectDish: (id) => this.setSelected(id),
       onRequestFrame: () => this.requestFrame(),
-      onMarkMoving: () => { this.moving = true; },
+      onMarkMoving: () => { this.tilting = true; },
       onPresence: () => {
         this.activeAt = performance.now();
         if (!this.running && this.ambientRuns()) this.start();

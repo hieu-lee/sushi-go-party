@@ -1,3 +1,4 @@
+import type { TrayView } from './tray-view';
 /**
  * Post-processing for the restaurant on capable screens: the scene renders linear HDR into a multisampled half-float
  * target, then screen-space ambient occlusion (half resolution, normals rebuilt from depth), bloom on the lantern paper
@@ -7,6 +8,7 @@
  * straight to a multisampled canvas.
  */
 import * as THREE from 'three';
+import { DepthPrepass } from './depth-prepass';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { FullScreenQuad, type Pass } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -180,6 +182,7 @@ export class PostChain {
   private readonly quad = new FullScreenQuad();
   private readonly output = new ShaderPass(OutputShader);
   /** Edge smoothing on the display-referred image, only while the scene draw is not multisampled (see applySamples). */
+  private readonly depth = new DepthPrepass();
   private readonly smooth = sharpAwareFxaa();
   private readonly passes: Pass[];
   /**
@@ -316,7 +319,20 @@ export class PostChain {
     }
   }
 
-  render(dt: number): void {
+  /** Restore only the measured cuts, even if multisampling is unavailable this time. */
+  resume(level: number): void {
+    if (level < 1) return;
+    this.msaaDropped = true;
+    this.applySamples();
+    while (this.fallback < level && this.degrade()) { /* AO, then bloom */ }
+  }
+
+  /** Explicit level, since some devices start without multisampling. */
+  get fallback(): number {
+    return !this.bloom.enabled ? 3 : !this.ao.enabled ? 2 : this.msaaDropped ? 1 : 0;
+  }
+
+  render(dt: number, view?: TrayView): void {
     const renderer = this.renderer;
     renderer.setRenderTarget(this.target);
     const gl = renderer.getContext();
@@ -330,7 +346,10 @@ export class PostChain {
         renderer.setRenderTarget(this.target);
       }
     }
-    renderer.render(this.scene, this.camera);
+    // Only on a measured slow GPU: the extra geometry pass can cost more than it saves elsewhere.
+    if (view) view.render(renderer, this.camera);
+    else if (this.msaaDropped) this.depth.render(renderer, this.scene, this.camera);
+    else renderer.render(this.scene, this.camera);
     const uniforms = this.output.material.uniforms;
     // GTAOPass with its output off writes only its own buffers: the buffer arguments go unread.
     if (this.ao.enabled) this.ao.render(renderer, this.spare, this.target, dt, false);
@@ -401,7 +420,7 @@ export class PostChain {
     // The effects still in use draw offscreen (one degrade() dropped never comes back), and so does the output under
     // FXAA; the output and FXAA, which turns on and off with multisampling, may end the chain on the canvas, which
     // selects other programs.
-    const offscreen: THREE.Material[] = [this.output.material];
+    const offscreen: THREE.Material[] = [this.output.material, this.depth.material];
     if (this.ao.enabled) offscreen.push(this.ao.gtaoMaterial, this.ao.pdMaterial);
     if (this.bloom.enabled) offscreen.push(this.bloom.materialHighPassFilter, ...this.bloom.separableBlurMaterials, this.bloom.compositeMaterial);
     this.renderer.setRenderTarget(this.target);
@@ -415,6 +434,7 @@ export class PostChain {
   dispose(): void {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onRestored);
     for (const pass of this.passes) this.disposePass(pass);
+    this.depth.material.dispose();
     this.nothing.dispose();
     this.quad.dispose();
     this.target.dispose();
