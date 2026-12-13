@@ -256,7 +256,11 @@ describe('voice mesh over the room socket', () => {
   it('tears down on disable (bye), on leaving the table and on dispose', async () => {
     const { rigs, ids } = await seatedRigs(['A', 'B', 'C']);
     const [a, b, c] = rigs as [Rig, Rig, Rig];
-    await Promise.all([a.voice.enable(), b.voice.enable(), c.voice.enable()]);
+    // Establish B-C first so the surviving connection is known regardless of signaling order.
+    await Promise.all([b.voice.enable(), c.voice.enable()]);
+    await until(() => b.voice.state.peers[ids[2]!] === 'connected', 'B-C connected');
+    const [toC] = b.peerConnections, [audioC] = b.sinks;
+    await a.voice.enable();
     await until(() => [a, b, c].every((r) => Object.values(r.voice.state.peers).filter((s) => s === 'connected').length === 2), 'mesh');
     a.voice.disable();
     assert.equal(a.voice.state.status, 'off');
@@ -264,13 +268,19 @@ describe('voice mesh over the room socket', () => {
     assert.equal(a.mic[0]!.track.stopped, true);
     assert.ok(a.peerConnections.every((pc) => pc.closed));
     await until(() => b.voice.state.peers[ids[0]!] === undefined && c.voice.state.peers[ids[0]!] === undefined, 'peers hear bye');
-    assert.equal(b.peerConnections[0]!.closed, true);
-    assert.equal(b.sinks[0]!.removed, true);
+    assert.equal(b.peerConnections.find((pc) => pc !== toC)?.closed, true);
+    assert.equal(b.sinks.find((sink) => sink !== audioC)?.removed, true);
+    assert.equal(toC.closed, false);
+    assert.equal(audioC.removed, false);
     assert.equal(b.voice.state.peers[ids[2]!], 'connected', 'B-C stays up');
 
     await c.connection.leave();
     await until(() => c.voice.state.status === 'off', 'leaving the table ends voice');
     await until(() => b.voice.state.peers[ids[2]!] === undefined, 'B drops C');
+    assert.equal(toC.closed, true);
+    assert.equal(audioC.removed, true);
+    b.voice.dispose();
+    assert.equal(b.mic[0]!.track.stopped, true);
   });
 
   it('stops a late microphone after disable, leaving the room, or disposal', async () => {
