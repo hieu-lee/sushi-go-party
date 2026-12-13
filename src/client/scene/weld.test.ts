@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { weldVertices } from './weld';
+import { batchMesh, weldVertices } from './weld';
 
 /** Every triangle corner's attribute values, in draw order, as raw float bits (so -0 and 0 differ). */
 function corners(g: THREE.BufferGeometry): Record<string, number[]> {
@@ -69,4 +69,11 @@ describe('weldVertices', () => {
     assert.ok(welded.index?.array instanceof Uint32Array);
     assert.equal(welded.getAttribute('position').count, n);
   });
+});
+
+it('drops unused batch UVs but keeps them for bump maps and custom shaders', () => {
+  const batch = (material: THREE.Material) => batchMesh(new THREE.BoxGeometry(), material).geometry;
+  assert.equal(batch(new THREE.MeshStandardMaterial()).hasAttribute('uv'), false);
+  assert.equal(batch(new THREE.MeshPhysicalMaterial({ bumpMap: new THREE.Texture() })).getAttribute('uv').count, 24);
+  assert.equal(batch(new THREE.ShaderMaterial()).getAttribute('uv').count, 24);
 });

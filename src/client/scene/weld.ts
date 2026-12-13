@@ -1,5 +1,19 @@
 import * as THREE from 'three';
 
+/** Batch transforms are baked into the vertices. Only the parent (a plate, seat or dish) moves. */
+export function batchMesh(joined: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+  const geometry = weldVertices(joined);
+  // These built-in shaders only read UVs for maps. Keep them for custom shaders and all textured surfaces.
+  if ((material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshBasicMaterial)
+      && material.onBeforeCompile === THREE.Material.prototype.onBeforeCompile
+      && !Object.values(material).some((value) => value instanceof THREE.Texture)) {
+    geometry.deleteAttribute('uv');
+  }
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.matrixAutoUpdate = false;
+  return mesh;
+}
+
 const MAX_SCRATCH_ELEMENTS = 600_000;
 let scratchRows = new Uint32Array(0);
 let scratchTable = new Int32Array(0);

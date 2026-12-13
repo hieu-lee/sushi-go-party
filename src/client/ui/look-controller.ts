@@ -3,7 +3,7 @@ import type { GameView } from "../../game/types";
 import type { Look, SeatLook } from "../../shared/avatars";
 import type { RoomView } from "../../shared/protocol";
 import type { RoomConnection } from "../net/connection";
-import { sharedLook } from "../scene/look";
+import { sameLook, sharedLook } from "../scene/look";
 import type { SushiScene } from "../scene/scene";
 import { CLICK_TO_LOOK, type FeedbackController } from "./feedback";
 import { fidOf } from "./patcher";
@@ -28,9 +28,6 @@ const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
   "PageUp",
   "PageDown",
 ]);
-
-const sameLook = (a: SeatLook, b: SeatLook): boolean =>
-  a.yaw === b.yaw && a.pitch === b.pitch && a.at === b.at;
 
 /** Typing in a text field, which keeps every key. */
 export function typing(event: Event): boolean {

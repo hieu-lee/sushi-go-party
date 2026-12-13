@@ -53,6 +53,10 @@ describe("scene performance invariants", () => {
         assert.ok(instFirst[i]!.boundingSphere !== null, "template InstancedMesh must precompute boundingSphere");
       }
 
+      const buddy = createFood("nigiri", 2, { bare: true });
+      const grains = buddy.children.find((o) => o instanceof THREE.InstancedMesh);
+      assert.equal(grains?.instanceMatrix, instFirst[0]!.instanceMatrix, "the buddy uses the dish's rice layout");
+
       const parent = new THREE.Group();
       parent.add(first, second);
       let cloneDisposeEvents = 0;
@@ -69,43 +73,40 @@ describe("scene performance invariants", () => {
     });
   });
 
-  it("culls front-of-house meshes behind a forward-facing camera and shows them when looking back", () => {
+  it("culls the far side of the room in both directions without losing overhead lanterns", () => {
     withMockCanvas(() => {
       const scene = new THREE.Scene();
       const kit = new RestaurantKit();
-      const { cullFront, lanterns } = buildRoom(scene, kit, () => {});
+      const { cullRoom, lanterns, staticRoom } = buildRoom(scene, kit, () => {});
       scene.updateMatrixWorld(true);
 
       const cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 80);
       cam.position.set(0, 2.35, 6.15);
       cam.lookAt(0, 0.3, 1.3);
       cam.updateMatrixWorld();
-      cullFront(cam);
+      cullRoom(cam);
 
-      let hiddenForward = 0;
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh && !o.visible) hiddenForward += 1;
-      });
-      assert.ok(hiddenForward >= 15, `expected >= 15 rear front-of-house meshes culled facing forward, got ${hiddenForward}`);
+      const meshes = staticRoom.children.filter((m): m is THREE.Mesh => m instanceof THREE.Mesh);
+      const rear = meshes.filter((m) => m.geometry.boundingBox && m.geometry.boundingBox.min.z > cam.position.z);
+      const back = meshes.filter((m) => m.geometry.boundingBox && m.geometry.boundingBox.max.z < -8 && m.visible);
+      assert.ok(rear.length > 0 && rear.every((m) => !m.visible));
+      assert.ok(back.length > 0);
       assert.ok(lanterns.slice(9).every((l) => !l.visible), "rear front-of-house lanterns must be culled when facing forward");
 
       // Looking up at the maximum permitted pitch keeps hanging lanterns whose cords remain onscreen visible.
       cam.lookAt(0, 0.3, 1.3);
       cam.rotateX(1.2);
       cam.updateMatrixWorld();
-      cullFront(cam);
+      cullRoom(cam);
       assert.ok(lanterns[0]!.visible && lanterns[1]!.visible && lanterns[2]!.visible, "lanterns with visible suspension cords must not be culled when looking upward");
 
       // Turn 180 degrees to face the front wall behind the guests.
       cam.lookAt(0, 2.35, 17);
       cam.updateMatrixWorld();
-      cullFront(cam);
+      cullRoom(cam);
 
-      let hiddenBackward = 0;
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh && !o.visible) hiddenBackward += 1;
-      });
-      assert.ok(hiddenBackward < hiddenForward, "front-of-house meshes must become visible when turning around");
+      assert.ok(rear.some((m) => m.visible));
+      assert.ok(back.every((m) => !m.visible));
       kit.dispose();
     });
   });

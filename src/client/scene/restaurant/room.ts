@@ -21,8 +21,8 @@ import { buildFrontOfHouse, PAVING_FRACTION } from './front-of-house';
 
 export interface RoomHandles {
   updateRain: (time: number) => void;
-  cullFront: (camera: THREE.Camera) => void;
-  frontGroup: THREE.Group;
+  cullRoom: (camera: THREE.Camera) => void;
+  staticRoom: THREE.Group;
   lanterns: THREE.Object3D[];
   norenStrips: THREE.Object3D[];
   /** The beckoning cat's raised paw, pivoting at the shoulder about x. */
@@ -118,22 +118,17 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   buildScreen(b, kit);
   // No planter in the back-left corner: that part of the room sits behind the DOM wordmark and must stay light.
   for (const [x, z] of [[12.1, -10.3], [-11.6, 5.5]] as const) bamboo(b, kit, x, z);
-  // Front of house sits behind the seated/landing camera (z >= FRONT_Z - 10): flushing it into its own Batch
-  // and culling its world-space AABBs against the active camera frustum removes ~43.5k rear triangles from the
-  // forward-facing main pass at the same room draw-call count, while rendering identically when turning back.
+  // Keep the two ends separate. A batch spanning both walls would intersect almost every view.
   const front = new Batch(false);
   const beckoning = buildFrontOfHouse(scene, front, kit, exterior.street);
-  b.flush(scene);
-  const frontGroup = new THREE.Group();
-  front.flush(frontGroup);
-  const frontMeshes: THREE.Mesh[] = [];
-  for (const child of frontGroup.children) {
-    if (child instanceof THREE.Mesh) {
-      child.geometry.computeBoundingBox();
-      frontMeshes.push(child);
-    }
-  }
-  scene.add(frontGroup);
+  const staticRoom = new THREE.Group();
+  staticRoom.matrixAutoUpdate = false;
+  b.flush(staticRoom);
+  front.flush(staticRoom);
+  // These vertices are already in world space. Offscreen shadow casters must still reach the light pass.
+  const panels = staticRoom.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && !o.castShadow);
+  for (const mesh of panels) mesh.geometry.computeBoundingBox();
+  scene.add(staticRoom);
   const lanterns = buildLanterns(scene, kit);
   // Cover each lantern's full assembly (tassel, 2.4-unit halo, sway, and cord up to CEILING_Y) so looking up never pops cords.
   const lanternBounds = lanterns.map((g) => new THREE.Box3(
@@ -142,19 +137,18 @@ export function buildRoom(scene: THREE.Scene, kit: RestaurantKit, loadTexture: L
   ));
   const cullProj = new THREE.Matrix4();
   const cullFrustum = new THREE.Frustum();
-  const cullFront = (camera: THREE.Camera): void => {
-    cullProj.copy(camera.matrixWorld).invert().premultiply(camera.projectionMatrix);
+  const cullRoom = (camera: THREE.Camera): void => {
+    cullProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     cullFrustum.setFromProjectionMatrix(cullProj);
-    for (let i = 0; i < frontMeshes.length; i++) {
-      const m = frontMeshes[i]!;
-      const box = m.geometry.boundingBox;
-      m.visible = box ? cullFrustum.intersectsBox(box) : true;
+    for (const mesh of panels) {
+      const box = mesh.geometry.boundingBox;
+      mesh.visible = !box || cullFrustum.intersectsBox(box);
     }
     for (let i = 0; i < lanterns.length; i++) {
       lanterns[i]!.visible = cullFrustum.intersectsBox(lanternBounds[i]!);
     }
   };
-  return { lanterns, norenStrips, beckoning, frontGroup, updateRain: exterior.updateRain, cullFront };
+  return { lanterns, norenStrips, beckoning, staticRoom, updateRain: exterior.updateRain, cullRoom };
 }
 
 

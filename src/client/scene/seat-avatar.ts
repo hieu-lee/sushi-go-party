@@ -302,7 +302,6 @@ export class SeatAvatar {
 
   /** World point between the buddy's eyes (roughly): where other buddies and gaze checks aim. */
   head(target: THREE.Vector3): THREE.Vector3 {
-    this.root.updateWorldMatrix(true, false);
     return this.root.localToWorld(target.set(0, this.height * 0.55, 0));
   }
 

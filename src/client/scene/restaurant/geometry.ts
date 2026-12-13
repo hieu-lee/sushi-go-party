@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { weldVertices } from '../weld';
+import { batchMesh } from '../weld';
 
 // World constants
 
@@ -258,7 +258,7 @@ export class Batch {
       const merged = mergeGeometries(group.geos);
       group.geos.forEach((g) => g.dispose());
       if (!merged) continue;
-      const mesh = new THREE.Mesh(weldVertices(merged), group.material);
+      const mesh = batchMesh(merged, group.material);
       mesh.castShadow = group.cast;
       mesh.receiveShadow = group.receive;
       parent.add(mesh);

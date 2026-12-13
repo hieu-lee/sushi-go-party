@@ -18,7 +18,7 @@ import { createFood, disposeFoodResources, foodBounds, foodOutlines, hashString,
 import { AVATAR_LOOKS } from '../avatars';
 import { DEFAULT_AVATAR, type SeatLook } from '../../shared/avatars';
 import { EMOTE_DURATION_MS, type EmoteId } from '../../shared/emotes';
-import type { Look } from './look';
+import { sameLook, type Look } from './look';
 import { buddyProgramKeepers, createEmoteTexture, SeatAvatar, speakerTexture } from './seat-avatar';
 import { createRenderer, halfFloatTargets, keepSharp, pickQuality, PostChain, TONE_MAPPING, type Quality } from './post';
 import { sfx } from '../audio/sfx';
@@ -192,8 +192,8 @@ export class SushiScene {
   private readonly heroItems: THREE.Group[] = [];
   private readonly lanterns: THREE.Object3D[] = [];
   private readonly updateRain: (time: number) => void;
-  private readonly cullFront: (camera: THREE.Camera) => void;
-  private readonly frontGroup: THREE.Group;
+  private readonly cullRoom: (camera: THREE.Camera) => void;
+  private readonly staticRoom: THREE.Group;
   private readonly norenStrips: THREE.Object3D[] = [];
   private readonly beckoning: THREE.Object3D[] = [];
 
@@ -246,6 +246,7 @@ export class SushiScene {
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.slatCount = Math.round(PERIMETER / 0.36);
 
+    this.scene.matrixAutoUpdate = false; // Its identity transform never changes.
     this.scene.background = new THREE.Color('#2a1c13');
     this.scene.fog = new THREE.Fog('#2a1c13', 19, 46);
     const halfFloat = halfFloatTargets(this.renderer);
@@ -274,8 +275,8 @@ export class SushiScene {
     buildLighting(this.scene, this.quality);
     const room = buildRoom(this.scene, this.kit, (path, onLoad) => this.loadTexture(path, onLoad));
     this.updateRain = room.updateRain;
-    this.cullFront = room.cullFront;
-    this.frontGroup = room.frontGroup;
+    this.cullRoom = room.cullRoom;
+    this.staticRoom = room.staticRoom;
     this.lanterns.push(...room.lanterns);
     this.norenStrips.push(...room.norenStrips);
     this.beckoning.push(...room.beckoning);
@@ -389,7 +390,7 @@ export class SushiScene {
       () => this.compileHeroFade(),
       () => {
         this.prewarmDone = true;
-        this.warmTextures(this.frontGroup);
+        this.warmTextures(this.staticRoom);
       },
     ]);
   }
@@ -401,7 +402,7 @@ export class SushiScene {
   }
 
   /**
-   * Upload textures on currently-culled meshes (front of house) during idle slots after prewarm completes,
+   * Upload textures on currently-culled room meshes during idle slots after prewarm completes,
    * so turning the camera never stalls on synchronous GPU texture upload / mipmap generation.
    */
   private warmTextures(root: THREE.Object3D): void {
@@ -460,8 +461,11 @@ export class SushiScene {
 
   /** Where another seat looks (its camera turn): its buddy turns to face the same way. */
   setSeatLook(id: string, look: SeatLook): void {
+    const previous = this.seatLooks.get(id);
+    if (previous && sameLook(previous, look)) return;
     this.seatLooks.set(id, { ...look });
-    this.requestFrame();
+    // A lobby view can arrive before its seats. Their first frame already applies the latest look.
+    if (this.seats.has(id)) this.requestFrame();
   }
 
   /** Seats heard talking right now: a speaker pops up over their buddies. */
@@ -562,8 +566,7 @@ export class SushiScene {
     const coarse = window.matchMedia('(pointer: coarse)').matches;
     const ratio = Math.min(window.devicePixelRatio || 1, coarse || w < 820 ? 1.5 : 1.75);
     if (ratio !== this.renderer.getPixelRatio() || `${w}x${h}` !== this.sizedAs) {
-      this.renderer.setPixelRatio(ratio);
-      this.renderer.setSize(w, h, false);
+      this.renderer.setDrawingBufferSize(w, h, ratio);
       this.post?.setSize(w, h, ratio);
       // Resizing the buffers cleared the canvas: even at the same view (only the pixel ratio changed) it needs a frame, and
       // on the next refresh rather than the next 60 Hz slot, or a window being dragged would show blank in between.
@@ -792,7 +795,7 @@ export class SushiScene {
     // Shadows only change when something that casts one moved (ambient sway and camera parallax do not).
     this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale;
     this.shadowsStale = false;
-    this.cullFront(this.camera);
+    this.cullRoom(this.camera);
     if (this.post) {
       // A renderer that cannot hold POST_BUDGET for POST_PATIENCE refreshes sheds effects for good, costliest first (see
       // degrade() and timeRefresh).

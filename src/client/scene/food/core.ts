@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { weldVertices } from '../weld';
+import { batchMesh } from '../weld';
 
 export type FoodDetail = 'high' | 'low';
 
@@ -13,7 +13,7 @@ export interface FoodOptions {
 
 const materials = new Map<string, THREE.Material>();
 const textures = new Map<string, THREE.Texture>();
-const grainLayouts = new Map<string, Float32Array>();
+const grainLayouts = new Map<string, THREE.InstancedBufferAttribute>();
 let grainGeometry: THREE.BufferGeometry | null = null;
 
 export function cached<T extends THREE.Material>(key: string, make: () => T): T {
@@ -351,10 +351,9 @@ export class Builder {
     }
     this.add(geometry, M.riceCore(), at, rot, [1, 1, 1], parent);
     const layout = grainLayout(key, geometry, density, skipBelow);
-    const grains = new THREE.InstancedMesh(sharedGrainGeometry(), M.grain(), layout.length / 16);
-    grains.instanceMatrix.array.set(layout);
-    grains.instanceMatrix.needsUpdate = true;
-    grains.computeBoundingSphere();
+    const grains = new THREE.InstancedMesh(sharedGrainGeometry(), M.grain(), 0);
+    grains.instanceMatrix = layout;
+    grains.count = layout.count;
     grains.position.set(...at);
     grains.rotation.set(...rot);
     grains.castShadow = false;
@@ -487,7 +486,7 @@ function surfaceSampler(geometry: THREE.BufferGeometry, random: () => number): {
   return { draw, totalArea: total };
 }
 
-function grainLayout(key: string, geometry: THREE.BufferGeometry, density: number, skipBelow: number): Float32Array {
+function grainLayout(key: string, geometry: THREE.BufferGeometry, density: number, skipBelow: number): THREE.InstancedBufferAttribute {
   const hit = grainLayouts.get(key);
   if (hit) return hit;
   const sample = geometry.index ? geometry.toNonIndexed() : geometry.clone();
@@ -523,7 +522,7 @@ function grainLayout(key: string, geometry: THREE.BufferGeometry, density: numbe
     written += 16;
   }
   sample.dispose();
-  const layout = written === out.length ? out : out.slice(0, written);
+  const layout = new THREE.InstancedBufferAttribute(written === out.length ? out : out.slice(0, written), 16);
   grainLayouts.set(key, layout);
   return layout;
 }
@@ -555,17 +554,12 @@ export function compact(root: THREE.Group): THREE.Group {
   root.updateMatrixWorld(true);
   const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const out = new THREE.Group();
+  const instances: THREE.InstancedMesh[] = [];
   const sources = new Set<THREE.BufferGeometry>();
   root.traverse((object) => {
     if (object instanceof THREE.InstancedMesh) {
-      const inst = new THREE.InstancedMesh(object.geometry, object.material, object.count);
-      inst.instanceMatrix.array.set(object.instanceMatrix.array);
-      inst.applyMatrix4(object.matrixWorld);
-      inst.castShadow = false;
-      inst.receiveShadow = true;
-      inst.computeBoundingSphere();
-      out.add(inst);
-      object.dispose();
+      // Instanced parts keep their own local matrix. Reparent after traversal to leave siblings intact.
+      instances.push(object);
       return;
     }
     if (!(object instanceof THREE.Mesh) || Array.isArray(object.material)) return;
@@ -576,13 +570,19 @@ export function compact(root: THREE.Group): THREE.Group {
     buckets.set(material, list);
     sources.add(object.geometry);
   });
+  for (const inst of instances) {
+    inst.matrixWorld.decompose(inst.position, inst.quaternion, inst.scale);
+    inst.updateMatrix();
+    inst.matrixAutoUpdate = false;
+    inst.computeBoundingSphere();
+    out.add(inst);
+  }
   for (const [material, list] of buckets) {
     const joined = mergeGeometries(list, false);
     for (const g of list) g.dispose();
     if (!joined) continue;
-    const merged = weldVertices(joined);
-    merged.computeBoundingSphere();
-    const mesh = new THREE.Mesh(merged, material);
+    const mesh = batchMesh(joined, material);
+    mesh.geometry.computeBoundingSphere();
     mesh.castShadow = material.userData.noShadow !== true;
     mesh.receiveShadow = true;
     out.add(mesh);

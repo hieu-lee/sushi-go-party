@@ -1,7 +1,10 @@
 /** First-person look from a seat: pointer-lock mouse movement or a swipe turns the view. */
-import { LOOK_DOWN, LOOK_UP, type Look } from '../../shared/avatars';
+import { LOOK_DOWN, LOOK_UP, type Look, type SeatLook } from '../../shared/avatars';
 
 export { LOOK_DOWN, LOOK_UP, type Look };
+
+export const sameLook = (a: SeatLook, b: SeatLook): boolean =>
+  a.yaw === b.yaw && a.pitch === b.pitch && a.at === b.at;
 
 /** Radians per pixel of locked mouse movement. */
 export const MOUSE_TURN = 0.0024;

@@ -182,6 +182,7 @@ export class ScenePointer {
       this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     };
     const clearHover = (): void => {
+      if (!this.pointerInside && this.hovered === null && !this.domeHover) return;
       this.pointerInside = false;
       this.hovered = null;
       this.domeHover = false;
@@ -223,8 +224,10 @@ export class ScenePointer {
         this.host.onTurn(swipeTurn(this.host.getLook(), dx, dy, el.clientWidth || window.innerWidth));
         return;
       }
+      // The landing has no picks. Window movement already drives its parallax when motion is enabled.
+      if (this.host.isIdle()) return;
       // An unlocked mouse only invites the click that locks it: dishes answer the centre dot, not the cursor.
-      if (this.aimsWithLock(e.pointerType) && !this.host.isIdle()) {
+      if (this.aimsWithLock(e.pointerType)) {
         if (this.pointerInside) clearHover();
         return;
       }
