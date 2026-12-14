@@ -33,6 +33,10 @@ export class FeedbackController {
     private loading = false,
   ) {}
 
+  beginLoading(): void {
+    this.loading = true;
+  }
+
   /** A seat can be lost while the renderer is starting. Start the toast's lifetime
    * only once the table is visible and its live region is available. */
   finishLoading(): void {

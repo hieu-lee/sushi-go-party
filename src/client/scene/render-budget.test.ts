@@ -5,7 +5,8 @@ import { POST_PATIENCE } from './constants';
 import { DepthPrepass } from './depth-prepass';
 import { PostBudget, rendererProfile } from './post-budget';
 import { TrayView } from './tray-view';
-import { lightRestaurant } from './restaurant/lighting';
+import { RestaurantView } from './restaurant-view';
+import { buildLighting, lightRestaurant } from './restaurant/lighting';
 
 test('slow rendering needs sustained misses, with a fresh window after each change', () => {
   const budget = new PostBudget();
@@ -86,10 +87,19 @@ test('baked fill replaces only diffuse set lighting, preserving the live spots a
   const glass = new THREE.MeshPhysicalMaterial({ transparent: true });
   const box = new THREE.BoxGeometry();
   for (const m of [wood, metal, glass]) room.add(new THREE.Mesh(box, m));
-  const release = lightRestaurant(room);
+  buildLighting(room, 'high');
+  const { lightDish, dispose: release } = lightRestaurant(room, true);
+  const glaze = new THREE.MeshPhysicalMaterial({ roughness: 0.22, clearcoat: 1 });
+  room.add(new THREE.Mesh(box, glaze));
+  lightDish(room);
+  assert.equal(glaze.customProgramCacheKey(), 'baked-fill-pcf');
   for (const m of [glass, metal]) assert.equal(m.onBeforeCompile, THREE.Material.prototype.onBeforeCompile);
   const shader = { uniforms: {}, fragmentShader: THREE.ShaderLib.standard.fragmentShader } as Parameters<typeof wood.onBeforeCompile>[0];
   wood.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const depths = shader.uniforms.softMaps.value as THREE.DepthTexture[];
+  assert.deepEqual(depths.map(d => d.image.width), [2048, 1024, 1024]);
+  assert.ok(depths.every(d => d.compareFunction === THREE.LessEqualCompare && d.minFilter === THREE.LinearFilter));
+  assert.match(shader.fragmentShader, /softShadow\( softMaps/);
   assert.match(shader.fragmentShader, /spotLights\[/);
   assert.doesNotMatch(shader.fragmentShader, /pointLights\[/);
   assert.match(shader.fragmentShader, /lights_fragment_maps/);
@@ -170,4 +180,96 @@ test('software renderers skip post, while hardware keeps its measured budget', (
   assert.equal(profile('Intel(R) UHD Graphics 620 OpenGL'), 'default');
   assert.equal(profile('ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11)'), 'default');
   assert.equal(profile(null), 'default');
+});
+
+for (const seated of [false, true]) test('restaurant exposure stays public across motion and re-deals, seated=' + seated, () => {
+  const scene = new THREE.Scene(), eye = new THREE.PerspectiveCamera(seated ? 54 : 50, 1920 / 877, 0.1, 80);
+  const centre = new THREE.Vector3(0, 2.1, seated ? 8.16 : 9.48);
+  const look = new THREE.Vector3(0, seated ? 0.4 : 0.75, seated ? 4.2 : 5.09);
+  eye.position.copy(centre);
+  eye.lookAt(look);
+  if (!seated) eye.setViewOffset(1920, 877, 160, 0, 1920, 877);
+  eye.updateMatrixWorld();
+  const wall = new THREE.Mesh(), plate = new THREE.Mesh(), hand = new THREE.Group(), culled = new THREE.Mesh();
+  culled.visible = false;
+  const lights = [new THREE.SpotLight(), new THREE.SpotLight(), new THREE.SpotLight()];
+  for (const l of lights) l.castShadow = true;
+  hand.add(new THREE.Mesh());
+  scene.add(wall, culled, plate, hand, ...lights);
+  const exposures = new Set<THREE.WebGLRenderTarget>();
+  const updated: number[] = [];
+  let target: THREE.WebGLRenderTarget | null = null;
+  let fail = false, complete = true;
+  const renderer = {
+    domElement: { width: 1920, height: 877 }, capabilities: { maxTextureSize: 8192 },
+    autoClear: true, getRenderTarget: () => target,
+    setRenderTarget(t: THREE.WebGLRenderTarget | null) { target = t; },
+    getContext: () => ({ isContextLost: () => false, checkFramebufferStatus: () => Number(complete), FRAMEBUFFER_COMPLETE: 1 }),
+    shadowMap: {
+      needsUpdate: true,
+      render(_lights: THREE.Light[], _scene: THREE.Scene, camera: THREE.Camera) {
+        assert.ok(camera.layers.test(plate.layers));
+        assert.ok(!camera.layers.test(hand.children[0].layers));
+      },
+    },
+    render(root: THREE.Scene, camera: THREE.Camera) {
+      if (root !== scene) {
+        if (target) root.onAfterRender(gl, root, camera, null as never, null as never, null as never);
+        return;
+      }
+      if (target) {
+        exposures.add(target);
+        assert.ok(camera.layers.test(wall.layers));
+        assert.ok(!camera.layers.test(plate.layers));
+        assert.ok(!camera.layers.test(hand.children[0].layers));
+      } else {
+        assert.equal(this.autoClear, false);
+        assert.equal(wall.visible, false);
+        assert.ok(camera.layers.test(hand.children[0].layers));
+        assert.equal(hand.visible, true);
+        updated.push(lights.findIndex(l => l.shadow.autoUpdate));
+      }
+      if (fail) throw new Error('driver');
+    },
+  };
+  const gl = renderer as unknown as THREE.WebGLRenderer;
+  const view = RestaurantView.create(gl, scene, eye, [wall, culled], seated);
+  assert.ok(view);
+  const prepare = () => view.prepare(gl, centre, look, [plate], () => {});
+  assert.equal(view.covers(eye), false);
+  complete = false;
+  assert.equal(prepare(), false);
+  assert.equal(target, null);
+  complete = true;
+  assert.ok(prepare() && view.covers(eye));
+  if (seated) {
+    eye.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), 0.3);
+    eye.rotateX(-0.14);
+  } else {
+    eye.position.add(new THREE.Vector3(0.25, -0.12, 0));
+    eye.lookAt(look);
+  }
+  eye.updateMatrixWorld();
+  assert.ok(view.covers(eye));
+  hand.clear().add(new THREE.Mesh());
+  view.dirty = true;
+  assert.equal(view.covers(eye), false);
+  assert.ok(prepare() && view.covers(eye));
+  assert.equal(exposures.size, 1);
+  view.stagger = true;
+  for (let i = 0; i < 3; i++) view.render(gl, eye);
+  assert.deepEqual(updated, [0, 1, 2]);
+  fail = true;
+  assert.throws(() => view.render(gl, eye), /driver/);
+  assert.ok(lights.every(l => l.shadow.autoUpdate));
+  assert.ok(renderer.autoClear && wall.visible && !culled.visible);
+  assert.throws(prepare, /driver/);
+  assert.equal(target, null);
+  for (const o of scene.children) assert.equal(o.layers.mask, 1);
+  eye.rotateY(Math.PI);
+  eye.updateMatrixWorld();
+  assert.equal(view.covers(eye), false);
+  view.dispose();
+  renderer.domElement.width = 7680;
+  assert.equal(RestaurantView.create(gl, scene, eye, [wall], seated), null);
 });

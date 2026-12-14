@@ -352,7 +352,7 @@ export class PostChain {
     return !this.bloom.enabled ? 3 : !this.ao.enabled ? 2 : this.msaaDropped ? 1 : 0;
   }
 
-  render(dt: number, view?: TrayView): void {
+  render(dt: number, view?: Pick<TrayView, 'render'>): void {
     const renderer = this.renderer;
     renderer.setRenderTarget(this.target);
     const gl = renderer.getContext();

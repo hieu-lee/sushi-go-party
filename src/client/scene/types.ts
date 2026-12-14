@@ -39,6 +39,8 @@ export interface SushiSceneOptions {
   onProgress?: (percent: number) => void;
   /** The first live frame is ready to replace the loading screen. */
   onFirstFrame?: () => void;
+  /** The next first frame will include the seated restaurant. */
+  onPreparingDeal?: () => void;
   onContextLost?: () => void;
   onRenderError?: (error: unknown) => void;
   /** Called when the player taps the closed cloche over their tray to open it. */

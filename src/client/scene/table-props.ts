@@ -268,6 +268,11 @@ export class TablePropKit {
     proxy.userData.dome = true;
     dome.add(shell, footRing, knob, proxy);
     dome.position.y = DOME_Y;
+    // The opaque dome hides nearly the whole tray. Fill depth with it first,
+    // then draw the insert before the lacquer underneath. The slats come last.
+    shell.renderOrder = 1;
+    inner.renderOrder = 2;
+    body.renderOrder = 3;
     root.add(body, inner, trim, content, dome);
     scene.add(root);
     return { root, content, dome, domeOpen: 0, domeTarget: 0, domeFrom: 0, domeT: 1, hover: 0, steamed: false, seat: 0 };

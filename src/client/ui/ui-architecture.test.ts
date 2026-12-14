@@ -812,6 +812,13 @@ describe("Startup feedback", () => {
       assert.equal(toast.textContent, "Seat lost");
       assert.equal(toast.className, "toast show error");
       assert.deepEqual(timers, [5200]);
+
+      resumed.beginLoading();
+      resumed.toast("Game ended");
+      assert.deepEqual(timers, [5200]);
+      resumed.finishLoading();
+      assert.equal(toast.textContent, "Game ended");
+      assert.deepEqual(timers, [5200, 3200]);
     } finally {
       globalThis.window = saved;
     }

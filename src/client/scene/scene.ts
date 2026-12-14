@@ -32,6 +32,7 @@ import {
   type StickPose,
 } from './motion';
 import { lightRestaurant } from './restaurant/lighting';
+import { RestaurantView } from './restaurant-view';
 import { TrayView } from './tray-view';
 import { PostBudget, rendererProfile } from './post-budget';
 import { FrameGate } from './frame-gate';
@@ -265,6 +266,7 @@ export class SushiScene {
       this.options.onContextLost?.();
     };
     const restore = (): void => {
+      this.releaseRoom();
       this.trayView?.dispose();
       this.trayView = undefined;
       this.shadowsStale = true;
@@ -283,6 +285,7 @@ export class SushiScene {
     this.disposers.push(() => this.renderer.domElement.removeEventListener('webglcontextrestored', restore));
     this.post = quality === 'high' && halfFloat ? new PostChain(this.renderer, this.scene, this.camera) : null;
 
+    this.compactFood = profile === 'fxaa' && !!this.post;
     buildLighting(this.scene, this.software ? 'low' : quality);
     this.options.onProgress?.(20);
     const textures: Promise<void>[] = [];
@@ -408,24 +411,42 @@ export class SushiScene {
     let seatsReady = false, fadeReady = false, texturesReady = false;
     const foods: [string, number | undefined, FoodOptions][] = [
       ...Object.values(AVATAR_LOOKS).map((a): [string, number | undefined, FoodOptions] => [a.type, a.variant, { detail: 'high', bare: true }]),
-      ['tea', undefined, { detail: 'low' }], ['nigiri', 1, { detail: 'low' }], ['nigiri', 2, { detail: 'low' }], ['nigiri', 3, { detail: 'low' }],
     ];
+    // All deals use the same compact models on the UHD 620. Build them from the
+    // public catalogue, never from a player's hand, before the loading bar clears.
+    const dishes = this.compactFood ? Object.values(DISHES) : [DISHES.tea, DISHES.nigiri];
+    for (const dish of dishes) {
+      const variants = dish.variants.length ? dish.variants.map(v => v.variant) : [undefined];
+      for (const v of variants) foods.push([dish.key, v, { detail: 'low' }]);
+    }
     this.whenIdle([
       () => this.kit.ownPlatter({ width: 3.1, depth: 0.8 }),
       () => this.kit.seatPlatter(),
       ...foods.map(([type, variant, options], i) => () => {
-        foodBounds(type, variant, options);
+        if (this.compactFood && !options.bare) {
+          foodOutlines(type, variant, options, [...DOME_SLICES, ...gripSlices(traitsOf(type).grip.at)]);
+        } else foodBounds(type, variant, options);
         progress((i + 1) / foods.length);
       }),
       () => {
-        const staging = new THREE.Group();
-        const clones = foods.map(([type, variant, options]) => createFood(type, variant, options));
+        const staging = new THREE.Scene();
+        const clones = foods.map(([type, variant, options]) => {
+          const food = createFood(type, variant, options);
+          if (!options.bare) this.lightDish?.(food);
+          return food;
+        });
         staging.add(this.props.makeSeatFurniture(), ...clones, ...this.buddyKeepers);
         // Clones share their templates' materials, which keep the programs; the keepers stay with the scene.
         this.compileThen(staging, () => {
-          for (const clone of clones) releaseFood(clone);
-          staging.clear();
-          seatsReady = true;
+          if (this.compactFood) {
+            this.warmTextures(staging);
+            this.whenIdle([() => this.uploadModels(staging)]);
+          }
+          this.whenIdle([() => {
+            for (const clone of clones) releaseFood(clone);
+            staging.clear();
+            seatsReady = true;
+          }]);
         });
       },
       () => this.compileHeroFade(() => { fadeReady = true; }),
@@ -439,6 +460,26 @@ export class SushiScene {
       this.whenIdle([() => { texturesReady = true; }]);
     });
     return () => seatsReady && fadeReady && texturesReady;
+  }
+
+  /** compile() links programs but never submits vertex or index buffers. A one-pixel
+   * draw uploads the shared catalogue geometry without rendering any player data. */
+  private uploadModels(staging: THREE.Scene): void {
+    const eye = new THREE.OrthographicCamera(-8, 8, 8, -8, 0.1, 32);
+    eye.position.z = 16;
+    const target = new THREE.WebGLRenderTarget(1, 1);
+    const previous = this.renderer.getRenderTarget();
+    const material = new THREE.MeshBasicMaterial();
+    staging.overrideMaterial = material;
+    try {
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(staging, eye);
+    } finally {
+      this.renderer.setRenderTarget(previous);
+      staging.overrideMaterial = null;
+      material.dispose();
+      target.dispose();
+    }
   }
 
   private isTextureUploaded(tex: THREE.Texture): boolean {
@@ -492,7 +533,15 @@ export class SushiScene {
     this.selfId = selfId;
     // The landing fit only applies to the idle table: measured again as soon as the table empties or fills, not when a
     // frame next notices (a game left before its first frame would otherwise keep the fit measured while seated).
-    if (this.idle() !== wasIdle) this.fitLandingView();
+    if (wasIdle && players.length > 0 && this.compactFood && this.post && this.drawn && this.options.onPreparingDeal) {
+      this.options.onPreparingDeal();
+      this.drawn = false;
+      this.dealPending = true;
+    }
+    if (this.idle() !== wasIdle) {
+      this.fitLandingView();
+      this.releaseRoom();
+    }
     if (players.length === 0) {
       this.trayView?.dispose();
       this.trayView = undefined;
@@ -614,6 +663,7 @@ export class SushiScene {
     const limit = this.software ? Math.min(1, Math.sqrt(960 * 540 / (w * h))) : coarse || w < 820 ? 1.5 : 1.75;
     const ratio = Math.min(window.devicePixelRatio || 1, limit);
     if (ratio !== this.renderer.getPixelRatio() || `${w}x${h}` !== this.sizedAs) {
+      this.releaseRoom();
       this.trayView?.dispose();
       this.trayView = undefined;
       this.renderer.setDrawingBufferSize(w, h, ratio);
@@ -699,6 +749,7 @@ export class SushiScene {
     this.kit.dispose();
     this.envTarget?.dispose();
     this.trayView?.dispose();
+    this.releaseRoom();
     this.post?.dispose();
     disposeFoodResources();
     this.renderer.dispose();
@@ -763,6 +814,13 @@ export class SushiScene {
 
   /** Refreshes in a row slower than AMBIENT_BUDGET (see timeRefresh). */
   private slowRefreshes = 0;
+  private readonly compactFood: boolean;
+  private lightDish?: (root: THREE.Object3D) => void;
+  private restaurant?: RestaurantView | null;
+  private readonly fixedRoom: THREE.Object3D[] = [];
+  private usingRoom = false;
+  private dealPending = false;
+  private shadowMotion = false;
   private trayView?: TrayView | null;
   private tilting = false;
   private lastShadow = 0;
@@ -795,7 +853,7 @@ export class SushiScene {
    * come to rest the loop stops, except for ambient motion (see ambientRuns).
    */
   private needsContinuous(): boolean {
-    if (this.steps.length > 0 || this.pendingHand || this.pendingPlates || this.wake || this.moving || this.cameraMoving || this.buddiesMoving || this.fx.active) return true;
+    if (this.shadowMotion || this.steps.length > 0 || this.pendingHand || this.pendingPlates || this.wake || this.moving || this.cameraMoving || this.buddiesMoving || this.fx.active) return true;
     return this.ambientRuns();
   }
 
@@ -825,7 +883,60 @@ export class SushiScene {
     if (this.trayView.prepare(this.renderer, this.seatCamera, live, this.cullRoom, this.camera)) this.wake = true;
   }
 
+  private releaseRoom(): void {
+    if (this.restaurant) {
+      this.restaurant.dispose();
+      this.shadowsStale = true;
+    }
+    this.restaurant = undefined;
+  }
+
+  private prepareRoom(): RestaurantView | null {
+    const seated = !this.idle();
+    const { mat, fittings, tea, rest, soy } = this.ownProps;
+    const fixed = [...this.fixedRoom, mat, fittings, tea];
+    const shadows: THREE.Object3D[] = [];
+    if (seated) {
+      // The fifth dish can push the rest and soy dish sideways without
+      // changing the number of rows. Keep them live with the sticks.
+      shadows.push(this.ownPlateMesh);
+    } else {
+      fixed.push(this.sticks.root, rest, soy);
+      for (const child of this.heroDisplay!.children) {
+        if (!this.heroItems.some(food => food === child)) fixed.push(child);
+      }
+      shadows.push(...this.heroItems);
+    }
+    const centre = this.layout.target.clone();
+    const dist = this.layoutDistance();
+    centre.y += Math.sin(this.layout.pitch) * dist;
+    centre.z += Math.cos(this.layout.pitch) * dist;
+    // Use the final lens even during a glide out of a match or photo mode.
+    // Preserve the landing offset so texels line up with the resting camera.
+    const eye = this.camera.clone();
+    eye.fov = this.layout.fov;
+    if (seated) eye.clearViewOffset();
+    else eye.updateProjectionMatrix();
+    const view = this.restaurant ?? RestaurantView.create(this.renderer, this.scene, eye, fixed, seated);
+    if (!view) return null;
+    let ready = false;
+    try {
+      ready = view.prepare(this.renderer, centre, this.layout.target, shadows, this.cullRoom);
+      return ready ? view : null;
+    } finally {
+      if (!ready) view.dispose();
+      this.cullRoom(this.camera);
+    }
+  }
+
   private frame(): void {
+    // Let Chrome paint the progress bar before allocating the seated buffers.
+    if (this.dealPending) {
+      this.dealPending = false;
+      this.options.onProgress?.(65);
+      this.wake = true;
+      return;
+    }
     const raw = this.clock.getDelta();
     // Real time since the last drawn frame (refreshes the frame gate skips run no frame), so motion keeps its pace under
     // the cap and on a slow renderer; a long stall (tab switch) is clamped instead of skipped.
@@ -870,26 +981,41 @@ export class SushiScene {
     if (this.updateSelfEmote(dt, motion)) this.buddiesMoving = true;
     this.pointerInput.updateHover();
     // Shadows only change when something that casts one moved (ambient sway and camera parallax do not).
-    const stable = own && this.post?.fallback === 3 && !this.moving && !this.cameraMoving &&
+    // Retain the smaller tray cache if the overscan allocation was declined.
+    const stable = own && (!this.compactFood || this.restaurant === null) && this.post?.fallback === 3 && !this.moving && !this.cameraMoving &&
       !this.shadowsStale && !this.steps.length && !this.fx.rippling && !this.photoWalker && this.heroAmount === 0 &&
       !this.covered && own.domeOpen === 1 && !this.heldId && !this.selected;
     if (!stable) this.trayView?.invalidate();
-    const view = this.trayView?.covers(this.camera) ? this.trayView : undefined;
-    // Plate tilts move the shadow edge only a few pixels. Refresh it at 15 Hz on slow GPUs
-    // while tracking the food at display rate. Deal, pickup and final poses always update.
-    const now = performance.now();
-    this.renderer.shadowMap.needsUpdate = this.moving || this.shadowsStale ||
-      (this.tilting && (!view || now - this.lastShadow >= 1000 / 15)) || (wasTilting && !this.tilting);
-    if (this.renderer.shadowMap.needsUpdate) this.lastShadow = now;
-    this.moving ||= this.tilting;
-    this.shadowsStale = false;
+    const cacheRoom = this.compactFood && this.post?.fallback === 3 && !this.photoWalker &&
+      (!this.idle() || (this.heroAmount === 1 && this.landingFits && this.landingView.equals(this.landingTarget)));
+    if (!cacheRoom) this.releaseRoom();
     this.cullRoom(this.camera);
     try {
+      if (cacheRoom && (this.restaurant === undefined || this.restaurant?.dirty)) {
+        this.restaurant = this.prepareRoom();
+        this.shadowsStale = true;
+      }
+      const room = this.restaurant?.covers(this.camera) ? this.restaurant : undefined;
+      if (this.usingRoom !== !!room) this.shadowsStale = true;
+      this.usingRoom = !!room;
+      const view = room ?? (this.trayView?.covers(this.camera) ? this.trayView : undefined);
+      // Update small plate tilts at 15 Hz on slow GPUs while tracking food at display rate.
+      const now = performance.now();
+      // The final pose refreshes all three maps, even if no more frames are requested.
+      const settled = this.shadowMotion && !this.moving;
+      if (room) room.stagger = this.moving && !this.shadowsStale;
+      this.shadowMotion = !!room && this.moving;
+      this.renderer.shadowMap.needsUpdate = this.moving || settled || this.shadowsStale ||
+        (this.tilting && (!view || now - this.lastShadow >= 1000 / 15)) || (wasTilting && !this.tilting);
+      if (this.renderer.shadowMap.needsUpdate) this.lastShadow = now;
+      this.moving ||= this.tilting;
+      this.shadowsStale = false;
       if (this.post) this.post.render(dt, view);
       else this.renderer.render(this.scene, this.camera);
       if (!this.drawn && !this.renderer.getContext().isContextLost() && blankFrame(this.renderer.domElement)) {
         // A linked post program can still produce a solid canvas. Retry the room directly once.
         if (!this.post) throw new Error('Blank WebGL frame');
+        this.releaseRoom();
         this.post.dispose();
         this.post = null;
         this.programCacheGen++;
@@ -1059,8 +1185,14 @@ export class SushiScene {
 
   private buildCounterAndBelt(): void {
     buildCounter(this.scene, this.kit);
+    // Capture the opaque restaurant and island only. The rain, glass, lanterns,
+    // noren, steam, belt and all player objects are drawn at display rate.
+    this.fixedRoom.push(...this.scene.children.filter(o => o instanceof THREE.Mesh),
+      ...this.staticRoom.children.filter(o => o instanceof THREE.Mesh &&
+        !(o.material instanceof THREE.ShaderMaterial) && !o.material.transparent));
     this.slats = new THREE.InstancedMesh(this.kit.slat(), this.kit.mat('slat'), this.slatCount);
     this.slats.receiveShadow = true;
+    this.slats.renderOrder = 4; // Let the dishes and opaque trays reject covered wood before shading it.
     this.slats.frustumCulled = false;
     this.scene.add(this.slats);
   }
@@ -1082,11 +1214,16 @@ export class SushiScene {
     this.ownPlate = new THREE.Group();
     this.ownPlateMesh = new THREE.Mesh(this.kit.own(new THREE.BufferGeometry()), this.kit.mat('stoneware'));
     this.ownPlateMesh.castShadow = this.ownPlateMesh.receiveShadow = true;
+    this.ownPlateMesh.renderOrder = 3; // Shade only the porcelain left exposed between dishes.
     this.ownPlate.add(this.ownPlateMesh);
     this.ownPlate.position.y = COUNTER_Y;
     this.ownPlate.visible = false;
     this.scene.add(this.ownPlate);
-    if (this.post) this.disposers.push(lightRestaurant(this.scene));
+    if (this.post) {
+      const fill = lightRestaurant(this.scene, this.compactFood);
+      this.disposers.push(fill.dispose);
+      if (this.compactFood) this.lightDish = fill.lightDish;
+    }
 
     // placeOwnPlate scales the ceramic saddle to meet the chopsticks.
     const rest = new THREE.Mesh(this.kit.chopstickRest(), this.kit.mat('stoneware'));
@@ -1202,6 +1339,10 @@ export class SushiScene {
     this.ownPlate.position.set(L.plateAt.x, seated ? MAT_TOP : COUNTER_Y, plateZ);
     this.ownPlate.rotation.y = L.plateYaw;
     this.ownPlate.scale.setScalar(k);
+    // Reuse the GPU allocation when an extra row moves the setting.
+    if (this.restaurant && seated && (this.ownPlate.userData.width !== width || this.ownPlate.userData.depth !== depth)) {
+      this.restaurant.dirty = true;
+    }
     this.ownPlate.userData.cols = cols;
     this.ownPlate.userData.width = width;
     this.ownPlate.userData.depth = depth;
@@ -1258,7 +1399,9 @@ export class SushiScene {
 
     const { mat, fittings, rest, tea, soy } = this.ownProps;
     const scaleZ = (matFront - matBack) / OWN_MAT_DEPTH;
-    mat.position.set(0, MAT_Y, (matBack + matFront) / 2);
+    const matZ = (matBack + matFront) / 2;
+    if (this.restaurant && seated && (mat.position.z !== matZ || mat.scale.z !== scaleZ)) this.restaurant.dirty = true;
+    mat.position.set(0, MAT_Y, matZ);
     mat.scale.z = scaleZ;
     // Keep the woven slats at their printed density on a longer mat.
     const uv = mat.geometry.getAttribute('uv');
@@ -1326,15 +1469,17 @@ export class SushiScene {
     ];
     const scale = 0.68;
     for (const [type, variant, x, z, yaw] of items) {
-      const food = createFood(type, variant);
+      const detail = this.compactFood ? 'low' : 'high';
+      const food = createFood(type, variant, { detail });
       food.scale.setScalar(scale);
       food.rotation.y = yaw;
       display.add(food);
-      const foot = foodBounds(type, variant).min.y;
+      const foot = foodBounds(type, variant, { detail }).min.y;
       food.position.set(x, wellY - foot * scale, z);
       food.userData.baseScale = scale;
       food.userData.phase = x * 3;
       food.userData.foot = foot;
+      this.lightDish?.(food);
       this.heroItems.push(food);
     }
     const garnish = new Batch();
@@ -1382,6 +1527,7 @@ export class SushiScene {
     for (let i = 0; i < count; i++) {
       const t = this.props.makeTray(this.scene);
       t.seat = i;
+      this.lightDish?.(t.root);
       this.trays.push(t);
     }
     this.trayShift = 0;
@@ -1420,11 +1566,13 @@ export class SushiScene {
       const plate = this.props.smallPlate(['#f2c14e', PALETTE.coral, '#89b3a4', PALETTE.emerald, '#e87f8f', '#6f8f5d'][i] ?? PALETTE.coral);
       plate.scale.setScalar(1.6);
       g.add(plate);
-      const food = createFood(type, variant);
+      const detail = this.compactFood ? 'low' : 'high';
+      const food = createFood(type, variant, { detail });
       food.scale.setScalar(0.62);
       food.position.y = 0.06;
       g.add(food);
       this.scene.add(g);
+      this.lightDish?.(g);
       this.decor.push({ obj: g, s: (i + 0.5) * (PERIMETER / 6) });
     });
   }
@@ -1449,8 +1597,9 @@ export class SushiScene {
   private makeDish(o: { id: string; type: string; variant: number | undefined; base: number; plate: boolean; detail: 'high' | 'low'; pickable: boolean; special?: boolean }): Dish {
     const root = new THREE.Group();
     const holder = new THREE.Group();
-    const food = createFood(o.type, o.variant, { detail: o.detail });
-    const bounds = foodBounds(o.type, o.variant, { detail: o.detail });
+    const detail = this.compactFood ? 'low' : o.detail;
+    const food = createFood(o.type, o.variant, { detail });
+    const bounds = foodBounds(o.type, o.variant, { detail });
     let plate: THREE.Object3D | null = null;
     let model = 1;
     let restY = -bounds.min.y;
@@ -1464,6 +1613,7 @@ export class SushiScene {
     food.scale.setScalar(model);
     food.position.y = restY;
     holder.add(food);
+    this.lightDish?.(holder);
     if (o.special) holder.add(this.props.specialFlag());
     holder.scale.setScalar(0.001);
     root.add(holder);
@@ -1475,7 +1625,7 @@ export class SushiScene {
       root.add(proxy);
     }
     return {
-      id: o.id, key: `${o.type}:${o.variant ?? ''}${o.special ? ':so' : ''}`, traits: traitsOf(o.type), bounds, visual: { type: o.type, variant: o.variant, detail: o.detail }, profile: null, gripPlan: null, root, holder, food, plate, proxy,
+      id: o.id, key: `${o.type}:${o.variant ?? ''}${o.special ? ':so' : ''}`, traits: traitsOf(o.type), bounds, visual: { type: o.type, variant: o.variant, detail }, profile: null, gripPlan: null, root, holder, food, plate, proxy,
       base: o.base, model, restY, slot: new THREE.Vector3(), scale: 0, scaleTarget: 1, tilt: 0, lift: 0, squash: 1, squashTarget: 1,
       impact: Infinity, flight: null, awaiting: false, leaving: false, restsOn: null, leaveDelay: 0,
     };
@@ -2809,6 +2959,7 @@ export class SushiScene {
       const visible = seatedOnly ? laid : idle || laid;
       if (object.visible === visible) continue;
       object.visible = visible;
+      this.releaseRoom();
       this.shadowsStale = true;
     }
   }

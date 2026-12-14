@@ -129,12 +129,42 @@ export function buildLighting(scene: THREE.Scene, quality: Quality): void {
 
 /** Bake diffuse fill on the set only. Leave metal, glass, glossy glazes and the
  * food on the full shader, where the individual lantern reflections matter. */
-export function lightRestaurant(scene: THREE.Scene): () => void {
-  const fill = bakeFill(FILL_LANTERNS, LANTERN_LIGHT);
+export function lightRestaurant(scene: THREE.Scene, hardwareShadows = false) {
+  // Three sorts shadowed spots first, stably. All our spots cast shadows and
+  // have no cookie, so their uniform order is the order they joined the scene.
+  const spots = scene.children.filter((o): o is THREE.SpotLight => o instanceof THREE.SpotLight && o.castShadow);
+  const depths = hardwareShadows ? spots.map(({ shadow }) => {
+    const { x, y } = shadow.mapSize;
+    const depthTexture = new THREE.DepthTexture(x, y);
+    depthTexture.compareFunction = THREE.LessEqualCompare;
+    depthTexture.minFilter = depthTexture.magFilter = THREE.LinearFilter;
+    // Keep Three's packed colour attachment for materials with custom shaders.
+    shadow.map = new THREE.WebGLRenderTarget(x, y, {
+      depthTexture, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+    });
+    shadow.camera.updateProjectionMatrix();
+    return depthTexture;
+  }) : [];
+  const fill = bakeFill(FILL_LANTERNS, LANTERN_LIGHT, depths);
   const apply = (o: THREE.Object3D): void => {
     if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshStandardMaterial &&
         !o.material.transparent && o.material.metalness < 0.5 && o.material.roughness >= 0.3) fill.apply(o.material);
   };
   scene.traverse(apply);
-  return fill.dispose;
+  // The integrated GPU also uses the volume on the moving dishes. The three key
+  // lights, including their clearcoat highlights, and the environment remain live.
+  const lightDish = (root: THREE.Object3D): void => {
+    root.traverse(o => {
+      if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshStandardMaterial &&
+          !o.material.transparent && o.material.metalness < 0.5 &&
+          o.material.onBeforeCompile === THREE.Material.prototype.onBeforeCompile) fill.apply(o.material);
+    });
+  };
+  return {
+    lightDish,
+    dispose() {
+      fill.dispose();
+      for (const spot of spots) spot.shadow.dispose();
+    },
+  };
 }

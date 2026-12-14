@@ -9,11 +9,16 @@ const origin = new THREE.Vector3(-14, FLOOR_Y, BACK_Z);
 
 type Fill = readonly [number, number, number];
 
-export function bakeFill(lamps: readonly Fill[], colour: string): {
+export function bakeFill(lamps: readonly Fill[], colour: string, depths: THREE.DepthTexture[]): {
   apply: (material: THREE.MeshStandardMaterial) => void;
   dispose: () => void;
 } {
-  const lighting = fillShader();
+  let lighting = fillShader();
+  if (depths.length) {
+    const sample = 'getShadow( spotShadowMap';
+    if (!lighting.includes(sample)) throw new Error('Update baked lighting for three.js spot shadows');
+    lighting = lighting.replace(sample, 'softShadow( softMaps');
+  }
   const positive = new Float32Array(NX * NY * NZ * 4);
   const negative = new Float32Array(positive.length);
   for (const [index, power, range] of lamps) {
@@ -56,9 +61,14 @@ export function bakeFill(lamps: readonly Fill[], colour: string): {
   };
   return {
     apply(m) {
-      m.customProgramCacheKey = () => 'baked-fill';
+      m.customProgramCacheKey = () => depths.length ? 'baked-fill-pcf' : 'baked-fill';
       m.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, uniforms);
+        if (depths.length) {
+          shader.uniforms.softMaps = { value: depths };
+          shader.fragmentShader = shader.fragmentShader.replace('#include <shadowmap_pars_fragment>',
+            '#include <shadowmap_pars_fragment>\n' + softShadows);
+        }
         shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', lighting)
           .replace('#include <common>', `#include <common>
             uniform highp sampler3D fillPos, fillNeg;
@@ -84,3 +94,27 @@ function fillShader(): string {
     reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * fillColor * dot(n * n, irradianceXYZ);
   ` + chunk.slice(spots);
 }
+
+// Three's soft PCF kernel has separable weights [1-f, 1, 1, f] per axis.
+// Pair adjacent taps at their weighted centre. Each hardware comparison then
+// interpolates four depth tests, reproducing the 4x4 kernel in four reads.
+const softShadows = /* glsl */ `
+#if defined(USE_SHADOWMAP) && NUM_SPOT_LIGHT_SHADOWS > 0
+uniform highp sampler2DShadow softMaps[ NUM_SPOT_LIGHT_SHADOWS ];
+float softShadow(highp sampler2DShadow tex, vec2 size, float intensity, float bias, float radius, vec4 coord) {
+  vec3 p = coord.xyz / coord.w;
+  p.z += bias;
+  if (any(lessThan(p.xy, vec2(0.))) || any(greaterThan(p, vec3(1.)))) return 1.;
+  vec2 f = fract(p.xy * size + .5);
+  vec2 base = p.xy - f / size;
+  vec2 a = 2. - f, b = 1. + f;
+  vec2 lo = base + (1. / a - 1.) / size;
+  vec2 hi = base + (2. - 1. / b) / size;
+  float s = a.x * a.y * texture(tex, vec3(lo, p.z))
+          + b.x * a.y * texture(tex, vec3(hi.x, lo.y, p.z))
+          + a.x * b.y * texture(tex, vec3(lo.x, hi.y, p.z))
+          + b.x * b.y * texture(tex, vec3(hi, p.z));
+  return mix(1., s / 9., intensity);
+}
+#endif
+`;

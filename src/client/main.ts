@@ -41,7 +41,7 @@ import { photoHud } from "./ui/views/photo";
  * ---------------------------------------------------------------------------------------------- */
 
 const appRoot = requireEl("app");
-appRoot.innerHTML = `<div id="stage"></div><div id="ui"></div><div id="emote-layer" class="emote-layer"></div><div id="overlay" style="position:fixed;inset:0;pointer-events:none;z-index:60"><div class="toast" role="status" id="toast"></div><div class="sr-only" id="announcer" aria-live="polite"></div></div>`;
+appRoot.innerHTML = `<div id="stage"></div><div class="table-touch" aria-hidden="true"></div><div id="ui"></div><div id="emote-layer" class="emote-layer"></div><div id="overlay" style="position:fixed;inset:0;pointer-events:none;z-index:60"><div class="toast" role="status" id="toast"></div><div class="sr-only" id="announcer" aria-live="polite"></div></div>`;
 
 function requireEl(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -76,13 +76,25 @@ function onProgress(percent: number): void {
   window.clearTimeout(loadingTimeout);
   loadingTimeout = window.setTimeout(useFallback, LOADING_STALL_MS);
 }
+let removeLoading: number | undefined;
+function prepareDeal(): void {
+  // The integrated renderer switches from the landing capture to the seated
+  // one once per match. Use the same timeout and accessible fallback as startup.
+  window.clearTimeout(removeLoading);
+  feedback.beginLoading();
+  appRoot.inert = true;
+  loadingEl.classList.remove("done");
+  loadingProgress.value = 0;
+  document.body.append(loadingEl);
+  onProgress(40);
+}
 function showTable(): void {
   window.clearTimeout(loadingTimeout);
   appRoot.inert = false;
   feedback.finishLoading();
   loadingProgress.value = 100;
   loadingEl.classList.add("done");
-  window.setTimeout(() => loadingEl.remove(), 550);
+  removeLoading = window.setTimeout(() => loadingEl.remove(), 550);
   // A pending choice may have mounted while inert, when the browser ignores focus().
   if ((stageEl.inert && uiEl.childElementCount) || uiEl.querySelector("[role=dialog]")) render();
 }
@@ -203,6 +215,7 @@ try {
   scene = new SushiScene(stageEl, (id) => actions.onScenePick(id), {
     onProgress,
     onFirstFrame,
+    onPreparingDeal: prepareDeal,
     onContextLost: useFallback,
     onRenderError: (error) => {
       console.error("3D scene unavailable", error);

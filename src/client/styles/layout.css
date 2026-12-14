@@ -17,6 +17,13 @@
 #stage:has(~ #ui:is(.game-screen, .lobby-screen)) {
   touch-action: none;
 }
+/* An inert stage cannot receive touches. Give the empty space behind the HUD
+   its own touch surface so a hold and drag stays on the emote wheel. */
+#stage[inert] + .table-touch:has(~ #ui:is(.game-screen, .lobby-screen)) {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+}
 #stage canvas {
   display: block;
   width: 100%;
